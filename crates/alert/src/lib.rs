@@ -30,7 +30,7 @@ CREATE TABLE alert_way(
   id INTEGER PRIMARY KEY, kind TEXT NOT NULL, name TEXT NOT NULL UNIQUE, lang TEXT NOT NULL, shown TEXT NOT NULL, config BLOB NOT NULL,
   only_major INTEGER NOT NULL, names INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, since INTEGER NOT NULL) STRICT;
 CREATE TABLE alert_fault(
-  ref TEXT PRIMARY KEY, began INTEGER NOT NULL, place TEXT NOT NULL, major INTEGER NOT NULL, everything INTEGER NOT NULL, assets TEXT NOT NULL,
+  ref TEXT PRIMARY KEY, began INTEGER NOT NULL, grew INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL, major INTEGER NOT NULL, everything INTEGER NOT NULL, assets TEXT NOT NULL,
   ended INTEGER) STRICT, WITHOUT ROWID;
 CREATE TABLE alert_told(
   way INTEGER NOT NULL REFERENCES alert_way(id) ON DELETE CASCADE, ref TEXT NOT NULL REFERENCES alert_fault(ref) ON DELETE CASCADE, stage INTEGER NOT NULL,
@@ -78,7 +78,7 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
     let known = |r: &str| -> Result<Option<String>> { Ok(db.query_row("SELECT assets FROM alert_fault WHERE ref=?1", [r], |r| r.get(0)).optional()?) };
     let grow = |r: &str, more: Vec<i64>| -> Result<()> {
         if let Some(had) = known(r)? {
-            db.execute("UPDATE alert_fault SET assets=?2 WHERE ref=?1", params![r, with(&had, more)?])?;
+            db.execute("UPDATE alert_fault SET assets=?2,grew=?3 WHERE ref=?1", params![r, with(&had, more)?, e.at])?;
         }
         Ok(())
     };
@@ -92,7 +92,10 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
         }
         "fault.more" => grow(&e.reference, numbers(&e.data["assets"]))?,
         "fault.major" => {
-            db.execute("UPDATE alert_fault SET major=1,everything=MAX(everything,?2),place=?3 WHERE ref=?1", params![e.reference, yes("everything"), place])?;
+            db.execute(
+                "UPDATE alert_fault SET major=1,everything=MAX(everything,?2),place=?3,grew=?4 WHERE ref=?1",
+                params![e.reference, yes("everything"), place, e.at],
+            )?;
         }
         "fault.joined" => {
             let into = e.data["into"].as_str().unwrap_or("");
@@ -123,6 +126,8 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
 struct Fault {
     key: String,
     began: i64,
+    /// When more devices joined or it became major: whoever is asked since then has not heard of that.
+    grew: i64,
     place: String,
     major: bool,
     everything: bool,
@@ -140,8 +145,11 @@ struct Way {
 
 /// Writes down what each way has to say now.
 fn decide(db: &Connection, now: i64) -> Result<()> {
+    // The clock may have been ahead: nothing begins in the future.
+    db.execute("UPDATE alert_way SET since=?1 WHERE since>?1", [now])?;
+    db.execute("UPDATE alert_fault SET began=MIN(began,?1),grew=MIN(grew,?1) WHERE MAX(began,grew)>?1", [now])?;
     let faults: Vec<Fault> = db
-        .prepare_cached("SELECT ref,began,place,major,everything,assets,ended FROM alert_fault ORDER BY began,ref")?
+        .prepare_cached("SELECT ref,began,place,major,everything,assets,ended,grew FROM alert_fault ORDER BY began,ref")?
         .query_map([], |r| {
             let assets: String = r.get(5)?;
             Ok(Fault {
@@ -152,6 +160,7 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 everything: r.get(4)?,
                 assets: serde_json::from_str(&assets).unwrap_or_default(),
                 ended: r.get(6)?,
+                grew: r.get(7)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -174,7 +183,7 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
             let kind = match f.ended {
                 Some(_) if told > 0 => "ended",
                 Some(_) => continue,
-                None if told >= stage || (told == 0 && (w.only_major && !f.major || f.began < w.since || now - f.began < wait)) => continue,
+                None if told >= stage || (told == 0 && (w.only_major && !f.major || f.began.max(f.grew) < w.since || now - f.began < wait)) => continue,
                 None if f.major => "major",
                 None => "began",
             };
@@ -246,9 +255,11 @@ fn words(db: &Connection, w: &Way, f: &Fault, kind: &str) -> Result<(String, Str
 const APART: usize = 3;
 const LINES: usize = 30;
 const GIVE_UP: i64 = DAY;
+const LONGEST: i64 = 15 * MINUTE;
 const KEEP: i64 = 90 * DAY;
 
-type Send = fn(&str, &Config, &str, &Text) -> Result<()>;
+/// Gives back what a person should know although the message went out.
+type Send = fn(&str, &Config, &str, &Text) -> Result<Option<String>>;
 
 struct Round {
     way: i64,
@@ -258,9 +269,21 @@ struct Round {
     texts: Vec<(Vec<i64>, Text)>,
 }
 
+/// Counts a try and says when the next one is. Nothing of this way goes out before that.
+fn later(db: &Connection, now: i64, way: i64, message: i64) -> Result<()> {
+    let tries: i64 = db.query_row("UPDATE alert_message SET tries=tries+1 WHERE id=?1 RETURNING tries", [message], |r| r.get(0)).optional()?.unwrap_or(1);
+    let pause = ((5 * SECOND) << tries.min(10)).min(LONGEST);
+    db.execute("UPDATE alert_message SET next=?2 WHERE way=?1 AND sent IS NULL AND given_up IS NULL", [way, now + pause])?;
+    Ok(())
+}
+
 /// Sends what is due. Every way on its own, the oldest message first; nothing is locked meanwhile.
 fn deliver(db: &mut Connection, now: i64, send: Send) -> Result<()> {
-    db.execute("UPDATE alert_message SET given_up=?1 WHERE sent IS NULL AND given_up IS NULL AND made<?2", [now, now - GIVE_UP])?;
+    // One that was never tried gets its turn first: the clock may have jumped, or the service stood still.
+    db.execute(
+        "UPDATE alert_message SET given_up=?1 WHERE sent IS NULL AND given_up IS NULL AND made<?2 AND (tries>0 OR way IN (SELECT id FROM alert_way WHERE NOT active))",
+        [now, now - GIVE_UP],
+    )?;
     db.execute("DELETE FROM alert_message WHERE made<?1", [now - KEEP])?;
     let proxy = db::setting(db, PROXY)?.unwrap_or_default();
     let ways: Vec<(i64, String, String, Vec<u8>)> = db
@@ -273,13 +296,19 @@ fn deliver(db: &mut Connection, now: i64, send: Send) -> Result<()> {
             .prepare_cached("SELECT id,next,kind,subject,body,made FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL ORDER BY id")?
             .query_map([way], |r| Ok((r.get(0)?, r.get(1)?, Text { kind: r.get(2)?, subject: r.get(3)?, body: r.get(4)?, at: r.get(5)? })))?
             .collect::<Result<_, _>>()?;
-        // A newer message does not overtake one that could not be sent.
-        if waits.first().is_none_or(|(_, next, _)| *next > now) {
+        // A newer message does not overtake one that could not be sent. A time that is too far away is from a clock that was ahead.
+        if waits.first().is_none_or(|(_, next, _)| *next > now && *next <= now + LONGEST) {
             continue;
         }
         let texts = if waits.len() > APART { vec![together(Lang::parse(&lang), waits)] } else { waits.into_iter().map(|(id, _, t)| (vec![id], t)).collect() };
         rounds.push(Round { way, kind, config, texts });
     }
+    // Written down before anything goes out: a message whose sending cannot be written down would go out again and again.
+    let tx = db.transaction_with_behavior(base::rusqlite::TransactionBehavior::Immediate)?;
+    for r in &rounds {
+        later(&tx, now, r.way, r.texts[0].0[0])?;
+    }
+    tx.commit()?;
     let db = &*db;
     std::thread::scope(|all| {
         let (say, hear) = std::sync::mpsc::channel();
@@ -287,10 +316,10 @@ fn deliver(db: &mut Connection, now: i64, send: Send) -> Result<()> {
             let (say, proxy) = (say.clone(), &proxy);
             all.spawn(move || {
                 let config = open(&r.config);
-                for (ids, t) in &r.texts {
+                for (n, (ids, t)) in r.texts.iter().enumerate() {
                     let sent = config.as_ref().map_err(|e| base::anyhow!("{e:#}")).and_then(|c| send(&r.kind, c, proxy, t));
                     let failed = sent.is_err();
-                    let _ = say.send((r.way, ids, sent));
+                    let _ = say.send((r.way, n, ids, sent));
                     if failed {
                         break;
                     }
@@ -299,18 +328,18 @@ fn deliver(db: &mut Connection, now: i64, send: Send) -> Result<()> {
         }
         drop(say);
         // Written down as soon as it is known, so that a stop in between repeats as little as possible.
-        for (way, ids, sent) in hear {
+        for (way, n, ids, sent) in hear {
             match sent {
-                Ok(()) => {
+                Ok(note) => {
                     for id in ids {
-                        db.execute("UPDATE alert_message SET sent=?2,why=NULL WHERE id=?1", [*id, now])?;
+                        db.execute("UPDATE alert_message SET sent=?2,why=?3 WHERE id=?1", params![*id, now, note])?;
                     }
                 }
                 Err(e) => {
-                    db.execute("UPDATE alert_message SET why=?2,tries=tries+1 WHERE id=?1", params![ids[0], format!("{e:#}")])?;
-                    let tries: i64 = db.query_row("SELECT tries FROM alert_message WHERE id=?1", [ids[0]], |r| r.get(0)).optional()?.unwrap_or(1);
-                    let pause = ((5 * SECOND) << tries.min(10)).min(15 * MINUTE);
-                    db.execute("UPDATE alert_message SET next=?2 WHERE way=?1 AND sent IS NULL AND given_up IS NULL", [way, now + pause])?;
+                    db.execute("UPDATE alert_message SET why=?2 WHERE id=?1", params![ids[0], format!("{e:#}")])?;
+                    if n > 0 {
+                        later(db, now, way, ids[0])?;
+                    }
                 }
             }
         }

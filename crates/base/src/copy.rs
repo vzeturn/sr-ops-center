@@ -3,6 +3,7 @@
 use crate::{DAY, Result, db, job, say, text};
 use rusqlite::{Connection, OpenFlags};
 use std::{
+    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -11,7 +12,7 @@ use std::{
 pub const SECOND: &str = "copy.second";
 /// The copy is made at the first look after this hour.
 pub const HOUR: (&str, i64) = ("copy.hour", 23);
-/// So many are kept in each folder.
+/// The copies of so many days are kept in each folder.
 pub const KEPT: usize = 30;
 pub const JOB: job::Job = job::Job { name: "base.copy", every: 10 * crate::MINUTE, work: job::Work::Short(|db, now| run(db, now)) };
 
@@ -38,6 +39,12 @@ pub fn list(folder: &Path) -> Vec<String> {
     all
 }
 
+/// The newest copy. One that was named while the clock was ahead says nothing about the last night.
+fn newest(all: &[String], now: i64) -> Option<&String> {
+    let limit = name(now);
+    all.iter().find(|n| **n <= limit)
+}
+
 pub fn folder(db: &Connection) -> Option<PathBuf> {
     home(db).map(|h| h.join("copies"))
 }
@@ -50,22 +57,27 @@ fn run(db: &Connection, now: i64) -> Result<()> {
     if due > now {
         due -= DAY;
     }
-    if list(&folder).first().is_none_or(|newest| *newest < name(due)) {
+    if newest(&list(&folder), now).is_none_or(|n| *n < name(due)) {
         make(db, &folder, now)?;
     }
     let second = db::setting(db, SECOND)?.unwrap_or_default();
-    if let (false, Some(newest)) = (second.is_empty(), list(&folder).first()) {
+    if let (false, Some(newest)) = (second.is_empty(), newest(&list(&folder), now)) {
         let second = Path::new(&second);
         let to = second.join(newest);
         if !to.is_file() {
             let half = second.join(format!("{newest}.part"));
-            let done = fs::copy(folder.join(newest), &half).and_then(|_| fs::rename(&half, &to));
+            let done = (|| {
+                fs::copy(folder.join(newest), &half)?;
+                fs::OpenOptions::new().write(true).open(&half)?.sync_all()?;
+                whole(&half)?;
+                anyhow::Ok(fs::rename(&half, &to)?)
+            })();
             if let Err(e) = done {
                 let _ = fs::remove_file(&half);
                 anyhow::bail!("copy to {}: {e}", second.display());
             }
         }
-        tidy(second);
+        tidy(second, now);
     }
     Ok(())
 }
@@ -78,6 +90,7 @@ pub fn make(db: &Connection, folder: &Path, now: i64) -> Result<PathBuf> {
     let _ = fs::remove_file(&half);
     let done = (|| {
         db.execute("VACUUM INTO ?1", [half.to_str().ok_or_else(|| anyhow::anyhow!("the name of the folder cannot be used"))?])?;
+        fs::OpenOptions::new().write(true).open(&half)?.sync_all()?;
         whole(&half)?;
         fs::rename(&half, &to)?;
         Ok(to)
@@ -85,14 +98,21 @@ pub fn make(db: &Connection, folder: &Path, now: i64) -> Result<PathBuf> {
     if done.is_err() {
         let _ = fs::remove_file(&half);
     } else {
-        tidy(folder);
+        tidy(folder, now);
     }
     done
 }
 
-fn tidy(folder: &Path) {
-    for old in list(folder).iter().skip(KEPT) {
-        let _ = fs::remove_file(folder.join(old));
+/// Counts days and not copies: many made by hand on one day do not push out those of the nights before.
+/// Names from a clock that was ahead come last, otherwise they would stay for ever and the new ones would go.
+fn tidy(folder: &Path, now: i64) {
+    let (limit, mut days) = (name(now), HashSet::new());
+    let (past, ahead): (Vec<String>, Vec<String>) = list(folder).into_iter().partition(|n| *n <= limit);
+    for one in past.iter().chain(&ahead) {
+        days.insert(&one[..one.len() - "-000000.db".len()]);
+        if days.len() > KEPT {
+            let _ = fs::remove_file(folder.join(one));
+        }
     }
 }
 
@@ -107,19 +127,33 @@ fn whole(path: &Path) -> Result<Connection> {
     Ok(db)
 }
 
+/// Keeps the files as they are, when what is in them cannot be read any more. Returns the first of them.
+fn keep(db: &Connection, folder: &Path) -> Result<PathBuf> {
+    let from = db.path().filter(|p| !p.is_empty()).ok_or_else(|| anyhow::anyhow!("no file"))?;
+    fs::create_dir_all(folder)?;
+    let to = folder.join("damaged.db");
+    fs::copy(from, &to)?;
+    let changes = format!("{from}-wal");
+    if Path::new(&changes).is_file() {
+        fs::copy(&changes, folder.join("damaged.db-wal"))?;
+    }
+    Ok(to)
+}
+
 /// Puts a copy in the place of the data. What was there is copied first; returns where.
 pub fn back(db: &mut Connection, modules: &[crate::Module], from: &Path, now: i64) -> Result<PathBuf> {
     let source = whole(from)?;
-    let newer = |c: &Connection| -> Result<Vec<(String, i64)>> {
-        Ok(c.prepare("SELECT module,step FROM base_step")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
-    };
-    let known = newer(db)?;
+    let steps: Vec<(String, i64)> =
+        source.prepare("SELECT module,step FROM base_step")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let known = db::known(modules);
     anyhow::ensure!(
-        newer(&source)?.iter().all(|(m, s)| known.iter().any(|(k, t)| k == m && s <= t)),
+        steps.iter().all(|(m, s)| known.iter().any(|(k, t)| k == m && s <= t)),
         "this copy is from a newer version of the product: install that version first"
     );
     let before = folder(db).ok_or_else(|| anyhow::anyhow!("no folder"))?.join(format!("before-going-back-{}", text::local(now).format("%Y%m%d-%H%M%S")));
-    let before = make(db, &before, now)?;
+    // The data may be damaged, and that is why somebody goes back.
+    let before = make(db, &before, now)
+        .or_else(|why| keep(db, &before).map_err(|e| anyhow::anyhow!("what is there now cannot be kept, so nothing was changed: {why}; {e}")))?;
     rusqlite::backup::Backup::new(&source, db)?.run_to_completion(1000, std::time::Duration::ZERO, None)?;
     db::migrate(db, modules)?;
     db::audit(db, now, "server console", "data.back", "base", &from.display().to_string())?;
@@ -134,7 +168,7 @@ pub fn state(v: &crate::desk::Visit) -> Result<(bool, String)> {
         return Ok((false, say!(v, "Lần sao lưu gần nhất không thành: {why}", "The last copy failed: {why}")));
     }
     let all = folder(v.db).map(|f| list(&f)).unwrap_or_default();
-    let Some(newest) = all.first() else {
+    let Some(newest) = newest(&all, v.now) else {
         return Ok((
             true,
             say!(
@@ -197,6 +231,60 @@ mod tests {
         assert_eq!(list(&here).len(), KEPT);
         assert!(here.join("mine.db").is_file(), "a file of somebody else stays");
         assert!(!fs::read_dir(&here).unwrap().any(|f| f.unwrap().file_name().to_string_lossy().ends_with(".part")));
+    }
+
+    #[test]
+    fn a_clock_that_was_ahead_stops_no_copy() {
+        let (f, db) = place("clock");
+        let here = f.0.join("copies");
+        let now = crate::now();
+        for day in 40..44 {
+            make(&db, &here, now + day * DAY).unwrap();
+        }
+        let ahead = list(&here);
+        for day in 0..KEPT as i64 + 5 {
+            run(&db, now + day * DAY).unwrap();
+            assert_eq!(newest(&list(&here), now + day * DAY), Some(&name(now + day * DAY)), "night {day}");
+        }
+        let left = list(&here);
+        assert!(left.len() == KEPT && !ahead.iter().any(|n| left.contains(n)), "the new ones stay, not the ones ahead: {left:?}");
+    }
+
+    #[test]
+    fn copies_by_hand_push_out_no_night() {
+        let (f, db) = place("hand");
+        let here = f.0.join("copies");
+        let noon = text::day_start(crate::now(), 0) + 12 * crate::HOUR;
+        for day in 0..3 {
+            make(&db, &here, noon + day * DAY).unwrap();
+        }
+        for n in 1..=KEPT as i64 + 2 {
+            make(&db, &here, noon + 2 * DAY + n * 1000).unwrap();
+        }
+        assert_eq!(list(&here).len(), 3 + KEPT + 2);
+    }
+
+    #[test]
+    fn back_from_damaged_data() {
+        let (f, mut db) = place("damaged");
+        let now = crate::now();
+        let path = f.0.join("sr-ops-center.db");
+        for n in 0..2000 {
+            crate::asset::site(&db, &format!("building {n} {}", "x".repeat(200))).unwrap();
+        }
+        let copy = make(&db, &f.0.join("copies"), now).unwrap();
+        db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+        drop(db);
+        let mut bytes = fs::read(&path).unwrap();
+        let half = bytes.len() / 8192 * 4096;
+        bytes[half..half + 8 * 4096].fill(0xff);
+        fs::write(&path, &bytes).unwrap();
+        db = db::open(&path).unwrap();
+        assert!(make(&db, &f.0.join("copies"), now + 1000).is_err(), "damaged data makes no copy");
+        let before = back(&mut db, &[], &copy, now + 5000).unwrap();
+        assert_eq!(fs::read(before).unwrap(), bytes, "the files are kept as they were");
+        assert_eq!(db.query_row("SELECT COUNT(*) FROM base_site", [], |r| r.get::<_, i64>(0)).unwrap(), 2000);
+        assert_eq!(db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
     }
 
     #[test]

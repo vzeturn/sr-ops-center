@@ -273,9 +273,25 @@ Check 'back to that copy while the site is open' ($done -eq 0 -and $a.Code -eq 2
 $was = [regex]::Match($text, '(?m)^What was there before: (.+?)\s*$').Groups[1].Value
 Check 'and what was there is kept' ($was -and (Test-Path $was) -and [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($was)).Contains('192.0.2.88')) $was
 Set-Content "$env:TEMP\strange.db" 'no database'
-& $service back "$env:TEMP\strange.db" 2>&1 | Out-Null
+# Through cmd: PowerShell 5.1 would take the words of the program on the error output for a fault of this script.
+cmd /c "`"$service`" back `"$env:TEMP\strange.db`" 2>nul" | Out-Null
+$done = $LASTEXITCODE
 $a = Ask '/base/devices' ($signed)
-Check 'a strange file changes nothing' ($LASTEXITCODE -ne 0 -and $a.Body -like '*192.0.2.77*') "$($a.Code)"
+Check 'a strange file changes nothing' ($done -ne 0 -and $a.Body -like '*192.0.2.77*') "$done $($a.Code)"
+Stop-Service SROpsCenter
+Stop-WebAppPool 'SR Ops Center'
+Start-Sleep 10
+$db = "$data\sr-ops-center.db"
+Remove-Item "$db-wal", "$db-shm" -ErrorAction SilentlyContinue
+$bytes = [IO.File]::ReadAllBytes($db)
+for ($i = [int]($bytes.Length * 0.4); $i -lt $bytes.Length; $i++) { $bytes[$i] = 255 }
+[IO.File]::WriteAllBytes($db, $bytes)
+$text = cmd /c "`"$service`" back `"$copy`" 2>&1" | Out-String
+$done = $LASTEXITCODE
+Start-WebAppPool 'SR Ops Center'
+Start-Service SROpsCenter
+$a = Ask '/base/devices' ($signed)
+Check 'back to a copy when the data is damaged, and the damaged file is kept' ($done -eq 0 -and $a.Code -eq 200 -and $a.Body -like '*192.0.2.77*' -and $text -like '*damaged.db*') "$done $($a.Code) $text"
 
 '== Remove'
 $text = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\SR Ops Center\uninstall.ps1" 2>&1 | Out-String

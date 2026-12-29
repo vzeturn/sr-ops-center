@@ -28,4 +28,9 @@ Lệnh đầu chỉ nêu những gì còn thiếu và những gì sẽ làm, ch�
     & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" old D:\kuma-dash.db
     & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" old D:\kuma-dash.db go
 
+**Quay về một bản sao:** dữ liệu được sao mỗi đêm vào `C:\ProgramData\SR Ops Center\copies`. Lệnh dưới đây giữ lại dữ liệu đang có rồi mới thay; mọi thứ ghi sau bản sao đó, kể cả quyền của người dùng, trở về như lúc sao:
+
+    & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" back "C:\ProgramData\SR Ops Center\copies\<tệp>.db"
+    Restart-Service SROpsCenter
+
 **Cập nhật:** giải nén bản mới và chạy lại `install.ps1`. Dữ liệu được sao ra trước; bản mới không chạy được thì máy tự quay về bản cũ. **Gỡ:** chạy `uninstall.ps1`; dữ liệu vẫn được giữ lại.

@@ -70,8 +70,8 @@ pub const DESK: Part = Part {
             key: copy::SECOND,
             name: ("Thư mục thứ hai cho bản sao", "Second folder for the copies"),
             help: (
-                "Nên ở máy khác, vì hỏng máy chủ này là mất cả bản sao trên nó. Ví dụ \\\\maychu\\saoluu; tài khoản máy của máy chủ này cần quyền ghi vào đó.",
-                "Best on another machine: if this server is lost, so are the copies on it. For example \\\\server\\copies; the computer account of this server needs the right to write there.",
+                "Nên ở máy khác, vì hỏng máy chủ này là mất cả bản sao trên nó. Ví dụ \\\\maychu\\saoluu; tài khoản máy của máy chủ này cần quyền ghi vào đó. Mỗi máy chủ một thư mục riêng.",
+                "Best on another machine: if this server is lost, so are the copies on it. For example \\\\server\\copies; the computer account of this server needs the right to write there. A folder of its own for every server.",
             ),
             usual: "",
             valid: copy::valid_second,
