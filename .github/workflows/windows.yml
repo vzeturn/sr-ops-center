@@ -37,6 +37,7 @@ jobs:
           Copy-Item target\x86_64-pc-windows-msvc\release\sr-ops-web.exe, target\x86_64-pc-windows-msvc\release\sr-ops-service.exe package\bin
           Copy-Item install\install.ps1, install\uninstall.ps1, install\site, docs\INSTALL.md, docs\INSTALL.vi.md package -Recurse
           Set-Content package\version.txt $v
+          .\install\licences.ps1 "$PWD\package\LICENCES-OF-LIBRARIES.txt"
           Compress-Archive package\* "sr-ops-center-$v-amd64.zip"
           Get-ChildItem package -Recurse -File | Select-Object FullName, Length | Format-Table -Auto
           Get-FileHash *.zip | Format-List
