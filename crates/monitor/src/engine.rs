@@ -251,14 +251,23 @@ async fn resolve(address: &str, known: Option<Found>, at: i64) -> Option<Found> 
     {
         return known;
     }
-    let found = tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((address, 0))).await;
-    match found {
-        Ok(Ok(all)) => {
+    // Looking up holds a thread until the system gives up, also when nobody waits any more. Some hundred names without an answer
+    // must not take the threads that ping needs.
+    static LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64);
+    let name = address.to_string();
+    let found = tokio::spawn(async move {
+        let _one = LOOKUPS.acquire().await;
+        tokio::net::lookup_host((name.as_str(), 0)).await.map(|all| all.map(|a| a.ip()).collect::<Vec<_>>())
+    });
+    match tokio::time::timeout(Duration::from_secs(3), found).await {
+        Ok(Ok(Ok(mut all))) => {
             // In a local network the older kind is the one that every service listens on.
-            let mut all: Vec<IpAddr> = all.map(|a| a.ip()).collect();
             all.sort_by_key(IpAddr::is_ipv6);
             all.dedup();
-            all.truncate(4);
+            // Of many, the first ones and one of the newer kind.
+            if all.len() > 4 {
+                all.drain(3..all.len() - 1);
+            }
             if all.is_empty() { known } else { Some((all, at)) }
         }
         _ => known,

@@ -33,6 +33,7 @@ pub type Heard = std::result::Result<f64, String>;
 
 pub const SILENT: &str = "silent";
 pub const NAME: &str = "name";
+pub const NEAR: &str = "near";
 pub const REFUSED: &str = "refused";
 pub const TLS: &str = "tls";
 pub const ODD: &str = "odd";
@@ -89,40 +90,58 @@ impl Checker {
     /// Asks the addresses of one device, one after the other until one answers. An echo goes to the first only.
     /// An error is a fault of this computer, not of the device.
     pub async fn ask(&self, way: Way<'_>, all: &[IpAddr]) -> io::Result<Heard> {
-        if let Way::Ping(_) = way {
-            let Some(ip) = all.first() else { return Ok(Err(NAME.into())) };
-            return Ok(self.pinger.ask(*ip).await?.ok_or_else(|| SILENT.into()));
-        }
+        let port = match way {
+            Way::Port { port, .. } | Way::Web { port, .. } => port,
+            Way::Ping(_) => {
+                let Some(ip) = all.first() else { return Ok(Err(NAME.into())) };
+                return Ok(self.pinger.ask(*ip).await?.ok_or_else(|| SILENT.into()));
+            }
+        };
         // Where a cloud gives its machines their keys. No device is found there.
-        let all: Vec<IpAddr> = all.iter().copied().filter(|ip| !near(*ip)).collect();
-        let mut first = None;
+        let asked: Vec<IpAddr> = all.iter().copied().filter(|ip| !near(*ip)).collect();
+        let mut first = if asked.is_empty() && !all.is_empty() { Some(NEAR.to_string()) } else { None };
+        let mut own = None;
         let end = Instant::now() + PATIENCE;
-        for (n, ip) in all.iter().enumerate() {
+        for (n, ip) in asked.iter().enumerate() {
             let began = Instant::now();
-            // An address that is silent leaves time for the others.
-            let share = end.saturating_duration_since(began) / (all.len() - n) as u32;
-            match timeout(share, self.look(way, *ip)).await.unwrap_or_else(|_| Ok(Err(SILENT.into())))? {
+            // An address that is silent leaves time for the others; one that took the connection may use all that is left.
+            let share = end.saturating_duration_since(began) / (asked.len() - n) as u32;
+            let heard = match timeout(share, TcpStream::connect((*ip, port))).await {
+                Ok(Ok(s)) => {
+                    let left = end.saturating_duration_since(Instant::now());
+                    timeout(left, self.talk(way, *ip, s)).await.unwrap_or_else(|_| Err(SILENT.into()))
+                }
+                Ok(Err(e)) => match why(e) {
+                    Ok(word) => Err(word),
+                    // This computer cannot use that address. The others still say how the device is.
+                    Err(e) => {
+                        own.get_or_insert(e);
+                        continue;
+                    }
+                },
+                Err(_) => Err(SILENT.into()),
+            };
+            match heard {
                 Ok(()) => return Ok(Ok(began.elapsed().as_secs_f64() * 1000.0)),
-                Err(why) => first.get_or_insert(why),
+                Err(word) => first.get_or_insert(word),
             };
         }
-        Ok(Err(first.unwrap_or_else(|| NAME.into())))
+        match (first, own) {
+            (Some(word), _) => Ok(Err(word)),
+            (None, Some(e)) => Err(e),
+            (None, None) => Ok(Err(NAME.into())),
+        }
     }
 
-    async fn look(&self, way: Way<'_>, ip: IpAddr) -> io::Result<std::result::Result<(), String>> {
-        let (Way::Port { port, .. } | Way::Web { port, .. }) = way else { return Ok(Err(ODD.into())) };
-        let s = match TcpStream::connect((ip, port)).await {
-            Ok(s) => s,
-            Err(e) => return why(e).map(Err),
-        };
-        let Way::Web { tls, host, path, .. } = way else { return Ok(Ok(())) };
+    async fn talk(&self, way: Way<'_>, ip: IpAddr, s: TcpStream) -> std::result::Result<(), String> {
+        let Way::Web { tls, host, port, path } = way else { return Ok(()) };
         if !tls {
-            return Ok(page(s, host, port, 80, path).await);
+            return page(s, host, port, 80, path).await;
         }
         let name = ServerName::try_from(host.to_string()).unwrap_or_else(|_| ip.into());
         match self.tls.connect(name, s).await {
-            Ok(s) => Ok(page(s, host, port, 443, path).await),
-            Err(_) => Ok(Err(TLS.into())),
+            Ok(s) => page(s, host, port, 443, path).await,
+            Err(_) => Err(TLS.into()),
         }
     }
 }
@@ -252,8 +271,37 @@ mod tests {
         assert_eq!(c.ask(way(&tcp).unwrap(), &[]).await.unwrap(), Err(NAME.into()));
         let cloud: [IpAddr; 3] = [[169, 254, 169, 254].into(), "fe80::1".parse().unwrap(), "::ffff:169.254.169.254".parse().unwrap()];
         let began = Instant::now();
-        assert_eq!(c.ask(way(&web).unwrap(), &cloud).await.unwrap(), Err(NAME.into()));
+        assert_eq!(c.ask(way(&web).unwrap(), &cloud).await.unwrap(), Err(NEAR.into()));
         assert!(began.elapsed() < Duration::from_millis(500), "nobody asks there");
+    }
+
+    #[tokio::test]
+    async fn an_address_this_computer_cannot_use_hides_no_other() {
+        let c = Checker::new().unwrap();
+        // The system itself refuses a connection to everybody.
+        let own: IpAddr = [255, 255, 255, 255].into();
+        let here: IpAddr = [127, 0, 0, 1].into();
+        let shut = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+        let address = format!("tcp://srv:{shut}");
+        assert!(c.ask(way(&address).unwrap(), &[own]).await.is_err(), "nothing was learnt about the device");
+        for all in [[own, here], [here, own]] {
+            assert_eq!(c.ask(way(&address).unwrap(), &all).await.unwrap(), Err(REFUSED.into()));
+        }
+        let (port, _told) = server("HTTP/1.1 200 OK\r\n\r\n").await;
+        assert!(c.ask(way(&format!("http://srv:{port}/")).unwrap(), &[own, here]).await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_slow_page_with_several_addresses_has_its_whole_time() {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = l.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (mut s, _) = l.accept().await.unwrap();
+            tokio::time::sleep(PATIENCE * 7 / 10).await;
+            let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+        });
+        let all: [IpAddr; 2] = [[127, 0, 0, 1].into(), "::1".parse().unwrap()];
+        assert!(Checker::new().unwrap().ask(way(&format!("http://srv:{port}/")).unwrap(), &all).await.unwrap().is_ok());
     }
 
     #[test]

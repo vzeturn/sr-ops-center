@@ -80,8 +80,15 @@ fn reason(v: &Visit, why: &str) -> String {
     match why {
         check::SILENT => say!(v, "không trả lời", "no answer"),
         check::NAME => say!(v, "không tìm thấy tên máy trong mạng", "the host name is not known"),
+        check::NEAR => {
+            say!(v, "địa chỉ 169.254 hoặc fe80 không được hỏi theo cổng hay trang", "an address of 169.254 or fe80 is not asked for ports and pages")
+        }
         check::REFUSED => say!(v, "cổng không nhận kết nối", "the port takes no connection"),
-        check::TLS => say!(v, "không mở được kết nối HTTPS (cần TLS 1.2 trở lên)", "HTTPS cannot be opened (TLS 1.2 or newer is needed)"),
+        check::TLS => say!(
+            v,
+            "không mở được HTTPS, có thể vì mã hóa của trang quá cũ; khi đó hãy kiểm cổng: tcp://máy:443",
+            "HTTPS cannot be opened, perhaps because its encryption is too old; then watch the port: tcp://host:443"
+        ),
         check::ODD => say!(v, "không trả lời như một trang web", "does not answer like a web page"),
         _ => match why.strip_prefix(check::HTTP) {
             Some(n) => say!(v, "trang web báo lỗi {n}", "the web page reports error {n}"),
