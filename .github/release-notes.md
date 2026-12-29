@@ -1,19 +1,11 @@
 **A release to try, not the complete release 1.** Install it on a server on which nothing depends on it yet.
 
 ## What it does
-One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, incidents, risk register with Excel, pages for a TV on the wall, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
+One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, incidents, risk register with Excel, alerts by mail, Teams, Telegram and webhook, a copy of the data every night, pages for a TV on the wall, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
 
 ## What is not in it yet
-- **Alerts** by mail, Teams, Telegram or webhook: a fault is seen on the screen only
 - Checks of **ports and web pages**; only ping
 - Tickets in **ServiceNow**
-- **Nightly copies** of the data. An update makes a copy by itself; for one by hand, stop everything first, because a copy of a file in use can be broken. In PowerShell as administrator:
-
-      Stop-Service SROpsCenter; Stop-WebAppPool 'SR Ops Center'; Start-Sleep 30
-      Copy-Item "$env:ProgramData\SR Ops Center" D:\copy-of-sr-ops -Recurse
-      Start-WebAppPool 'SR Ops Center'; Start-Service SROpsCenter
-
-Known in this version: after a large fault the TV stays red as long as one of its devices has not come back. The next version ends the large fault and shows that device on its own.
 
 ## Before you install
 - Windows Server 2022 or 2025, 64 bit, with IIS. No internet needed on the server.

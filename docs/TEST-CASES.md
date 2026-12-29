@@ -7,7 +7,7 @@ Written before the code. The name in square brackets is the test that holds the 
 2. A device that was never measured is "waiting": not green, not counted as responding. [monitor: a_device_that_never_answered_is_waiting_and_not_lost]
 3. Maintenance: a loss opens no fault. If the device is still silent when maintenance ends, the fault begins at that moment. [monitor: maintenance_opens_no_fault_and_its_end_does]
 4. A whole area without an entered order is one fault. A device and those behind it are one fault. Two areas are two faults. Everything silent at once says that the server itself may have lost its network. [monitor: a_whole_area_without_an_order_is_one_fault; a_device_and_those_behind_it_are_one_fault; everything_silent_is_one_fault]
-5. A device that joins later belongs to the same fault; two faults that turn out to be one are joined; the fault ends with its last device. [monitor: later_devices_join_and_two_faults_become_one]
+5. A device that joins within 15 minutes belongs to the same fault; two faults that turn out to be one are joined; the fault ends with its last device. [monitor: later_devices_join_and_two_faults_become_one]
 6. The service restarts during a fault: it is the same fault afterwards, with the first start time. [monitor: a_restart_during_a_fault_keeps_the_fault]
 7. The service stood still for an hour: that hour counts neither as reachable nor as lost. [monitor: availability_equals_the_calculation_by_hand]
 8. Slow: only after five minutes above the usual value, only with enough history, and never because of one ordinary device. [monitor: slow_only_after_five_minutes_above_the_usual_value; without_history_nothing_is_slow]
@@ -108,6 +108,38 @@ Written before the code. The name in square brackets is the test that holds the 
 83. What went on in the old program after the first run: an incident that is still open here is ended, everything else that differs is left and named. Nothing that was written here is replaced. [incidents: the_incidents_of_kuma_dash_are_taken_over_once; risk: a_number_that_is_used_here_never_joins_two_things]
 84. A device with two old monitors, or in two old files: every moment counts once, the monitor that is still there counts from its beginning on. [monitor: a_device_with_two_old_monitors_is_counted_once_at_every_moment]
 85. A file in use is copied from one moment, with the changes that stand beside it, or not at all. [base: a_copy_of_a_file_in_use_is_of_one_moment]
+
+## Copies of the data
+96. One copy a night, checked before it counts; those of 30 days are kept; files of others in the folder stay. After a night without power it is made at the first look. [base: one_copy_a_night_and_the_oldest_goes]
+97. A second folder on another machine: when it cannot be reached, that is said on the overview, and it gets the copy as soon as it can. [base: the_second_folder_gets_it_as_soon_as_it_can]
+98. Back to a copy while the web program has the data open; what was there is copied first. A damaged or strange file and one of a newer version change nothing. [base: back_to_a_copy_and_back_again]
+110. A clock that was ahead and is put right: the next night has its copy, and the names from the future do not push out new ones. Many copies made by hand on one day push out no night. [base: a_clock_that_was_ahead_stops_no_copy, copies_by_hand_push_out_no_night]
+111. Back to a copy when the data itself is damaged: the damaged files are kept as they are. If they cannot be kept, nothing is changed. The same when it cannot even be opened. [base: back_from_damaged_data, back_from_data_that_cannot_even_be_opened; installer]
+
+## Alerts
+99. A fault is told once per way, after the wait; its end is told only to whom its beginning was told; a loss shorter than the wait disturbs nobody. [alert: a_fault_is_told_once_after_the_wait_and_so_is_its_end, a_short_loss_disturbs_nobody]
+100. A fault that becomes major is told once more, and for the first time to whom only major ones matter. [alert: who_wants_only_major_faults_hears_when_one_becomes_major]
+101. Two faults that become one are told as one, also when the older one began before this part was there. [alert: two_faults_that_become_one_are_told_as_one]
+102. A new way, or one that was switched on again, hears nothing of what was before. [alert: a_new_way_does_not_hear_about_what_was_before]
+103. Devices are named only if it was chosen for that way, ten at most. [alert: devices_are_named_only_if_it_was_chosen_and_not_without_end]
+104. A server that does not answer holds up no other way; its messages wait in order, are tried again with growing pauses of at most 15 minutes, and are given up after a day. [alert: a_way_that_fails_is_tried_again_and_holds_up_no_other, many_messages_go_out_as_one_and_an_old_one_is_given_up]
+105. More than three waiting messages go out as one. The list keeps 90 days. [alert: many_messages_go_out_as_one_and_an_old_one_is_given_up]
+106. A password, a token and the address of a webhook are never shown again: not on a page, not in the log, not in an error. After a move to another server they are typed in again. [web: a_way_to_alert_keeps_its_secret; alert: a_failure_is_named_without_the_key, what_another_server_sealed_is_named_and_not_sent; base: what_is_sealed_can_be_read_here_and_not_when_it_was_changed]
+107. A stored secret stays only while it goes to the same place: another mail server, account or webhook address asks for it again. [web: a_way_to_alert_keeps_its_secret]
+108. No password and no token over a connection without encryption; a mail server that does not offer the encryption that was chosen gets nothing; a redirect is not followed. [alert: what_is_typed_in_is_looked_at, a_mail_without_the_promised_encryption_is_not_sent, a_failure_is_named_without_the_key]
+109. Only an administrator sees and changes it. A way that cannot send stands on the overview with its reason. [web: a_way_to_alert_keeps_its_secret]
+112. An old fault that grows or becomes major is told also to a way that was added after its beginning. [alert: a_new_way_hears_when_an_old_fault_grows]
+113. A message goes out only when the try could be written down first; if the disk is full it is not repeated every few seconds. [alert: what_cannot_be_written_down_is_not_sent]
+114. A clock that was ahead and is put right holds up no way and no message; a jump gives nothing up that was never tried. [alert: a_clock_that_was_ahead_holds_up_nothing, many_messages_go_out_as_one_and_an_old_one_is_given_up]
+115. A mail address that the server refuses does not keep the mail from the others and is named; a wrong password is one refused sign-in, not one for each address. [alert: one_refused_address_does_not_keep_the_mail_from_the_others, a_message_that_only_some_got_is_not_sent_again]
+125. An address that takes the mail only later, or did not get it because the server went away, gets it later on its own; the others neither wait nor get it twice. [alert: an_address_that_was_put_off_gets_it_later_and_holds_up_nobody, an_address_that_may_take_it_later_is_named]
+
+## Faults one after the other
+116. A device that has been dead for longer than 15 minutes has no part in a fault of today: every large fault is a new one, is told, and ends by itself. [monitor: a_device_dead_for_days_has_no_part_in_the_fault_of_today]
+117. Two minutes after the last device came back, the few that stay away are a fault of their own, and the large one is over: the TV is not red for days. Also when the service restarts in between. [monitor: what_stays_away_after_a_large_fault_is_a_fault_of_its_own]
+122. A device that comes and goes inside a large fault belongs to it: nothing ends and begins again. The large fault goes on while more than half of it is away; a single later loss in that area is no large fault, but several that leave nothing standing are one. [monitor: several_that_leave_nothing_standing_are_a_large_fault_and_one_is_not, a_device_that_comes_and_goes_does_not_end_and_begin_a_large_fault]
+123. An important device that stays away does not keep the fault of the whole network open; it is a large fault of its own, once and not again when the one behind it is back. [monitor: an_important_device_stays_one_fault_when_the_one_behind_it_is_back, a_large_fault_with_less_than_half_of_it_left_is_over_also_with_an_important_device]
+124. When two faults become one, no device stays behind in the one that is gone, and its number is never given to another fault, so every fault has its incident. [monitor: a_fault_that_goes_into_another_one_leaves_no_part_behind]
 
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 86. What is missing is named and nothing is changed: the module, a port in use, a certificate.

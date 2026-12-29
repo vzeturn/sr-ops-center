@@ -1,0 +1,11 @@
+[package]
+name = "alert"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base.workspace = true
+# Both use the TLS and the list of trusted certificates of Windows, so a certificate authority of the house is trusted as well.
+ureq = { version = "3.6.1", default-features = false, features = ["native-tls"] }
+lettre = { version = "0.11.27", default-features = false, features = ["builder", "smtp-transport", "native-tls", "hostname"] }

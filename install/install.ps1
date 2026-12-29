@@ -411,7 +411,12 @@ try {
 
     # The rights were given by number. Now that the accounts are there, Windows says the same numbers itself.
     foreach ($a in @("NT SERVICE\$Service", $ServiceSid), @("IIS AppPool\$Site", $PoolSid)) {
-        $sid = (New-Object Security.Principal.NTAccount $a[0]).Translate([Security.Principal.SecurityIdentifier]).Value
+        # IIS takes some seconds until Windows knows the account of a new pool.
+        $until = (Get-Date).AddSeconds(60)
+        while ($true) {
+            try { $sid = (New-Object Security.Principal.NTAccount $a[0]).Translate([Security.Principal.SecurityIdentifier]).Value; break }
+            catch { if ((Get-Date) -gt $until) { throw "Windows does not know the account $($a[0]): $($_.Exception.Message)" }; Start-Sleep 1 }
+        }
         if ($sid -ne $a[1]) { throw "The account $($a[0]) has the number $sid, expected was $($a[1])." }
     }
 

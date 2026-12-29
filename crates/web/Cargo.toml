@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 base.workspace = true
 monitor.workspace = true
+alert.workspace = true
 incidents.workspace = true
 risk.workspace = true
 axum.workspace = true

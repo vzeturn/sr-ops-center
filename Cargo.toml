@@ -4,14 +4,14 @@ members = ["crates/*"]
 exclude = ["proof"]
 
 [workspace.package]
-version = "1.2612.0"
+version = "1.2612.1"
 edition = "2024"
 publish = false
 
 [workspace.dependencies]
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
-rusqlite = { version = "0.44", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal"] }
@@ -19,6 +19,7 @@ base = { path = "crates/base" }
 monitor = { path = "crates/monitor" }
 incidents = { path = "crates/incidents" }
 risk = { path = "crates/risk" }
+alert = { path = "crates/alert" }
 sheet = { path = "crates/sheet" }
 
 [profile.release]

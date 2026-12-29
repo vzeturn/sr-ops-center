@@ -251,6 +251,48 @@ $a = Ask '/base/devices' ($signed)
 Check 'without the mark: an ordinary update that keeps the work' ($code -eq 0 -and $a.Body -like '*192.0.2.77*') "$code $($a.Code)"
 $Package = $keep
 
+'== Copies and alerts'
+$service = "$bin\sr-ops-service.exe"
+foreach ($i in 1..20) { $nightly = @(Get-ChildItem "$data\copies" -Filter '*.db' -ErrorAction SilentlyContinue); if ($nightly) { break }; Start-Sleep 3 }
+Check 'the service makes the first copy of the data by itself' ($nightly.Count -ge 1) "$($nightly.Name)"
+$said = '(answers|l\u1eddi) 40\d'
+# The site keeps the address for its own account, the service has to read it with another one. The other site answers 404 or 405.
+$a = Send '/alert/save' 'id=0&kind=webhook&lang=en&name=Duty&url=http%3A%2F%2Flocalhost%3A8081%2Fhook-secret&token='
+Check 'a way to alert is added' ($a.Code -eq 200) $a.Code
+foreach ($i in 1..15) { $a = Ask '/alert/ways' ($signed); if ($a.Body -match $said) { break }; Start-Sleep 2 }
+Check 'the service reads what the site has sealed and sends' ($a.Body -match $said) "after $($i * 2) s"
+$copy = (& $service copy | Select-Object -Last 1)
+$plain = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($copy))
+Check 'a copy by hand; the address of the webhook does not stand in it' ($plain.Contains('Duty') -and -not $plain.Contains('hook-secret')) $copy
+$a = Send '/base/device-save' 'name=tomorrow&address=192.0.2.88&site=A&zone=Rack'
+$text = & $service back $copy | Out-String
+$done = $LASTEXITCODE
+Restart-Service SROpsCenter
+$a = Ask '/base/devices' ($signed)
+Check 'back to that copy while the site is open' ($done -eq 0 -and $a.Code -eq 200 -and $a.Body -like '*192.0.2.77*' -and $a.Body -notlike '*192.0.2.88*') "$done $($a.Code)"
+$was = [regex]::Match($text, '(?m)^What was there before: (.+?)\s*$').Groups[1].Value
+Check 'and what was there is kept' ($was -and (Test-Path $was) -and [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($was)).Contains('192.0.2.88')) $was
+Set-Content "$env:TEMP\strange.db" 'no database'
+# Through cmd: PowerShell 5.1 would take the words of the program on the error output for a fault of this script.
+cmd /c "`"$service`" back `"$env:TEMP\strange.db`" 2>nul" | Out-Null
+$done = $LASTEXITCODE
+$a = Ask '/base/devices' ($signed)
+Check 'a strange file changes nothing' ($done -ne 0 -and $a.Body -like '*192.0.2.77*') "$done $($a.Code)"
+Stop-Service SROpsCenter
+Stop-WebAppPool 'SR Ops Center'
+Start-Sleep 10
+$db = "$data\sr-ops-center.db"
+Remove-Item "$db-wal", "$db-shm" -ErrorAction SilentlyContinue
+$bytes = [IO.File]::ReadAllBytes($db)
+for ($i = [int]($bytes.Length * 0.4); $i -lt $bytes.Length; $i++) { $bytes[$i] = 255 }
+[IO.File]::WriteAllBytes($db, $bytes)
+$text = cmd /c "`"$service`" back `"$copy`" 2>&1" | Out-String
+$done = $LASTEXITCODE
+Start-WebAppPool 'SR Ops Center'
+Start-Service SROpsCenter
+$a = Ask '/base/devices' ($signed)
+Check 'back to a copy when the data is damaged, and the damaged file is kept' ($done -eq 0 -and $a.Code -eq 200 -and $a.Body -like '*192.0.2.77*' -and $text -like '*damaged.db*') "$done $($a.Code) $text"
+
 '== Remove'
 $text = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\SR Ops Center\uninstall.ps1" 2>&1 | Out-String
 Write-Host $text

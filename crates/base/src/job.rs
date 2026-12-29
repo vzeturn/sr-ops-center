@@ -28,10 +28,9 @@ const LONGEST_PAUSE: i64 = 60 * SECOND;
 /// Runs the jobs of all modules until `stop` changes to true.
 pub async fn run_all(path: PathBuf, modules: Arc<Vec<Module>>, stop: watch::Receiver<bool>) -> Result<()> {
     let mut all = Vec::new();
-    for (m, module) in modules.iter().enumerate() {
-        for j in 0..module.jobs.len() {
-            all.push(tokio::spawn(keep(path.clone(), modules.clone(), m, j, stop.clone())));
-        }
+    let own = std::iter::once(("base", &crate::copy::JOB));
+    for (id, job) in modules.iter().flat_map(|m| m.jobs.iter().map(|j| (m.id, j))).chain(own) {
+        all.push(tokio::spawn(keep(path.clone(), id, job, stop.clone())));
     }
     let db = db::open(&path)?;
     let mut stop = stop;
@@ -52,8 +51,7 @@ async fn pause(stop: &mut watch::Receiver<bool>, ms: i64) {
     let _ = tokio::time::timeout(Duration::from_millis(ms.max(1) as u64), stop.wait_for(|s| *s)).await;
 }
 
-async fn keep(path: PathBuf, modules: Arc<Vec<Module>>, m: usize, j: usize, mut stop: watch::Receiver<bool>) {
-    let (id, job) = (modules[m].id, &modules[m].jobs[j]);
+async fn keep(path: PathBuf, id: &'static str, job: &'static Job, mut stop: watch::Receiver<bool>) {
     let mut tries = 0u32;
     while !*stop.borrow() {
         if !switched_on(&path, id) {

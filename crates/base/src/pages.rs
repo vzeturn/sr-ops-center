@@ -1,7 +1,7 @@
 //! The working pages of the base: overview, devices, screens, who may come in, log, settings and setup.
 
 use crate::{
-    DAY, HOUR, Lang, MINUTE, Result, asset, db,
+    DAY, HOUR, Lang, MINUTE, Result, asset, copy, db,
     desk::*,
     html,
     html::Html,
@@ -48,16 +48,35 @@ pub const DESK: Part = Part {
         Act { path: "module-switch", need: Role::Admin, run: module_switch },
     ],
     search: Some(find_devices),
-    settings: &[Setting {
-        key: "net.internal",
-        name: ("Dải mạng nội bộ thêm", "Further internal networks"),
-        help: (
-            "Các dải 10.x, 172.16–31.x và 192.168.x đã được nhận sẵn. Thêm dải khác, cách nhau bằng dấu phẩy, ví dụ 100.64.0.0/10.",
-            "10.x, 172.16–31.x and 192.168.x are known already. Add others with commas between them, for example 100.64.0.0/10.",
-        ),
-        usual: "",
-        valid: |t| t.split(',').filter(|p| !p.trim().is_empty()).count() == net::ranges(t).len(),
-    }],
+    settings: &[
+        Setting {
+            key: "net.internal",
+            name: ("Dải mạng nội bộ thêm", "Further internal networks"),
+            help: (
+                "Các dải 10.x, 172.16–31.x và 192.168.x đã được nhận sẵn. Thêm dải khác, cách nhau bằng dấu phẩy, ví dụ 100.64.0.0/10.",
+                "10.x, 172.16–31.x and 192.168.x are known already. Add others with commas between them, for example 100.64.0.0/10.",
+            ),
+            usual: "",
+            valid: |t| t.split(',').filter(|p| !p.trim().is_empty()).count() == net::ranges(t).len(),
+        },
+        Setting {
+            key: copy::HOUR.0,
+            name: ("Sao lưu sau mấy giờ", "Copy after which hour"),
+            help: ("Từ 0 đến 23, theo giờ của máy chủ.", "From 0 to 23, by the clock of the server."),
+            usual: "23",
+            valid: copy::valid_hour,
+        },
+        Setting {
+            key: copy::SECOND,
+            name: ("Thư mục thứ hai cho bản sao", "Second folder for the copies"),
+            help: (
+                "Nên ở máy khác, vì hỏng máy chủ này là mất cả bản sao trên nó. Ví dụ \\\\maychu\\saoluu; tài khoản máy của máy chủ này cần quyền ghi vào đó. Mỗi máy chủ một thư mục riêng.",
+                "Best on another machine: if this server is lost, so are the copies on it. For example \\\\server\\copies; the computer account of this server needs the right to write there. A folder of its own for every server.",
+            ),
+            usual: "",
+            valid: copy::valid_second,
+        },
+    ],
     ..Part::EMPTY
 };
 
@@ -134,6 +153,20 @@ fn own_todos(v: &Visit) -> Result<Vec<Todo>> {
             due_text: String::new(),
             who: String::new(),
         });
+    }
+    if alive && v.may(Role::Admin) {
+        let (good, text) = copy::state(v)?;
+        if !good {
+            out.push(Todo {
+                mark: Mark(Look::Warn, say!(v, "Cần xem", "Look at it")),
+                what: say!(v, "Dữ liệu chưa được sao lưu", "The data is not being copied"),
+                sub: text,
+                link: "/base/settings".into(),
+                due: None,
+                due_text: String::new(),
+                who: String::new(),
+            });
+        }
     }
     if let Some(at) =
         v.db.query_row("SELECT MAX(at) FROM base_audit WHERE action='key.used' AND who='Khóa khẩn cấp' AND at>?1", [v.now - 7 * DAY], |r| {
@@ -1151,6 +1184,12 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "device.rest" => ("báo bảo trì", "announced maintenance"),
         "device.rest-end" => ("kết thúc bảo trì", "ended maintenance"),
         "device.import" => ("nhập danh sách thiết bị", "took in a list of devices"),
+        "alert.add" => ("thêm cách báo", "added a way to alert"),
+        "alert.change" => ("sửa cách báo", "changed a way to alert"),
+        "alert.on" => ("bật cách báo", "switched a way to alert on"),
+        "alert.off" => ("tắt cách báo", "switched a way to alert off"),
+        "alert.test" => ("gửi tin thử", "sent a test"),
+        "alert.remove" => ("xóa cách báo", "removed a way to alert"),
         "screen.create" => ("tạo màn hình", "made a screen"),
         "screen.withdraw" => ("thu hồi màn hình", "withdrew a screen"),
         "role.give" => ("cho quyền", "gave a role"),
@@ -1261,7 +1300,13 @@ fn settings(v: &Visit) -> Result<Answer> {
     for (m, p) in v.parts().filter(|(_, p)| !p.settings.is_empty()) {
         body.push(card(v.lang.pick(m.name), p.settings.iter().map(one).collect::<Result<Html>>()?));
     }
-    body.push(card(&say!(v, "Mạng", "Network"), DESK.settings.iter().map(one).collect::<Result<Html>>()?));
+    body.push(card(&say!(v, "Mạng", "Network"), DESK.settings[..1].iter().map(one).collect::<Result<Html>>()?));
+    let (good, text) = copy::state(v)?;
+    let look = if good { Look::Info } else { Look::Warn };
+    body.push(card(
+        &say!(v, "Sao lưu dữ liệu", "Copies of the data"),
+        html!("<p>{}</p>{}", Mark(look, text).html(), DESK.settings[1..].iter().map(one).collect::<Result<Html>>()?),
+    ));
     let rows = v
         .every
         .iter()

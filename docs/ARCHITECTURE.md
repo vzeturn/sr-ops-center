@@ -111,8 +111,8 @@ Every module is a crate that hands the base one description: name, menu entry, p
 | Folders | Program folder: read only. Data folder: only this account and administrators |
 | Incoming | 443 with the host name, or 3274. If the port is taken, the installer names the program and offers another |
 | Between IIS and the program | 127.0.0.1 only, with a pairing secret that is new at every start |
-| Outgoing | Only the watched devices, the mail server and connectors that were switched on. No call to the internet |
-| Secrets of connectors | Encrypted in the data folder with the key protected by Windows |
+| Outgoing | Only the watched devices, and the mail server, Teams, Telegram or webhook that an administrator entered. Nothing else calls the internet. A message names the area, the number of devices and the time; names of devices only if that was chosen |
+| Passwords and tokens for alerts | Sealed by Windows for this server (DPAPI, key of the machine) in the data folder, which only the accounts of the product and administrators open. Never shown again, not in the log and not in an error. A copy of the data on another server cannot read them |
 | Watched systems | Read only in the first releases |
 | Logs | Files in the data folder for operation (`log`), what the service manager and IIS report in the Windows Event Log; the audit log in the product for who did what |
 
