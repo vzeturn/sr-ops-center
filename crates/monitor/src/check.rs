@@ -297,11 +297,14 @@ mod tests {
         let port = l.local_addr().unwrap().port();
         tokio::spawn(async move {
             let (mut s, _) = l.accept().await.unwrap();
+            // Whoever hangs up without having read everything takes the own answer back, on Windows.
+            let _ = s.read(&mut [0; 1000]).await;
             tokio::time::sleep(PATIENCE * 7 / 10).await;
             let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
         });
         let all: [IpAddr; 2] = [[127, 0, 0, 1].into(), "::1".parse().unwrap()];
-        assert!(Checker::new().unwrap().ask(way(&format!("http://srv:{port}/")).unwrap(), &all).await.unwrap().is_ok());
+        let heard = Checker::new().unwrap().ask(way(&format!("http://srv:{port}/")).unwrap(), &all).await.unwrap();
+        assert!(heard.is_ok(), "{heard:?}");
     }
 
     #[test]
