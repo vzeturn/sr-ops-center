@@ -1,6 +1,6 @@
 //! Buildings, areas and devices, and which device stands behind which.
 
-use crate::{Result, bail};
+use crate::{Result, bail, refuse};
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 
@@ -94,11 +94,31 @@ pub fn zone(db: &Connection, site: i64, name: &str) -> Result<i64> {
     Ok(db.query_row("SELECT id FROM base_zone WHERE site=?1 AND name=?2", params![site, name], |r| r.get(0))?)
 }
 
-pub fn add(db: &Connection, now: i64, zone: i64, name: &str, address: &str) -> Result<i64> {
+/// What every device needs, in words for the person who typed it.
+pub fn check(name: &str, address: &str) -> Result<()> {
     let (name, address) = (name.trim(), address.trim());
-    if name.is_empty() || address.is_empty() || address.len() > 253 || address.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        bail!("a device needs a name and an address");
+    if name.is_empty() {
+        return Err(refuse("Thiếu tên.", "The name is missing."));
     }
+    if name.chars().count() > 120 || name.chars().any(char::is_control) {
+        return Err(refuse("Tên dài quá 120 ký tự hoặc có ký tự lạ.", "The name is longer than 120 characters or has strange ones."));
+    }
+    if address.is_empty() {
+        return Err(refuse("Thiếu địa chỉ.", "The address is missing."));
+    }
+    let letters = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%');
+    if address.len() > 253 || address.starts_with('-') || !address.chars().all(letters) {
+        return Err(refuse(
+            "Địa chỉ phải là IP hoặc tên máy, không có dấu cách hay đường dẫn.",
+            "The address must be an IP or a host name, without spaces or a path.",
+        ));
+    }
+    Ok(())
+}
+
+pub fn add(db: &Connection, now: i64, zone: i64, name: &str, address: &str) -> Result<i64> {
+    check(name, address)?;
+    let (name, address) = (name.trim(), address.trim());
     db.execute("INSERT INTO base_asset(zone,name,address,created) VALUES(?1,?2,?3,?4)", params![zone, name, address, now])?;
     Ok(db.last_insert_rowid())
 }

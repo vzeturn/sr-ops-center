@@ -86,6 +86,7 @@ dependencies = [
  "anyhow",
  "axum",
  "chrono",
+ "form_urlencoded",
  "getrandom",
  "rusqlite",
  "serde",
@@ -725,6 +726,7 @@ dependencies = [
  "monitor",
  "risk",
  "tokio",
+ "windows-sys",
 ]
 
 [[package]]

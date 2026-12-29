@@ -31,6 +31,11 @@ pub fn patience(c: &Ctx) -> Result<i64> {
 pub fn seen(c: &Ctx) -> Result<Option<(i64, i64)>> {
     let last: Option<i64> =
         c.db.query_row("SELECT MAX(s.last_at) FROM monitor_state s JOIN base_asset a ON a.id=s.asset AND a.removed IS NULL", [], |r| r.get(0))?;
+    // States that were kept over a restart, but not one answer since: their age counts from the restart.
+    let last = match last {
+        Some(at) => Some(at),
+        None => c.db.query_row("SELECT MAX(began) FROM monitor_run WHERE EXISTS(SELECT 1 FROM monitor_state WHERE up IS NOT NULL)", [], |r| r.get(0))?,
+    };
     let limit = patience(c)?;
     Ok(last.map(|at| (at, limit)))
 }

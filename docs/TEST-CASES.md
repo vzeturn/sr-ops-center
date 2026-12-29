@@ -55,3 +55,34 @@ Written before the code. The name in square brackets is the test that holds the 
 36. Yellow only by an overdue action or review, a critical risk or an undecided proposal; due today is not overdue. [risk: yellow_only_by_facts_that_are_counted]
 37. A closed risk takes its actions, reviews, controls and proposals out of the counts. [risk: a_closed_risk_takes_its_actions_reviews_and_controls_with_it]
 38. The three pages of the register show the same numbers. [risk: the_pages_of_the_register_agree]
+
+## Sign-in and roles
+45. Without a role nothing of the working pages is seen: no name, no count, no menu; a call is refused at the server too. A TV address opens no working page.
+46. A role comes from a Windows group or a single account, by its SID and not by its name. The highest role counts. A role that was taken back ends with the next click.
+47. Reader sees, operator works, administrator arranges. Every page and every call is tried with every role; one that names no role does not build.
+48. Before "Hoàn tất cài đặt" the setup code of the server or an administrator of the server opens everything; afterwards the code is dead. A new code replaces the old one, a code older than seven days is dead.
+49. "Hoàn tất cài đặt" needs an administrator from Windows and an emergency key that was typed back. What is missing is named.
+50. The last administrator cannot be removed, and nobody can take the role from himself by accident. On the server a new emergency key can always be made; the old one and its open sessions end at once.
+51. The emergency key is made by the product, shown once, stored only as a digest. Each use, each refusal is in the audit log; refusals fill it with one line a minute at most.
+52. A session of the emergency key ends after 30 minutes without use and after 8 hours. Its cookie cannot be read by a script and is not sent from other sites.
+53. A forged user header, two of them, or one without IIS gives no role. The handle is always closed.
+54. A form that another site sends is refused, also without an Origin header.
+55. A name with HTML in it stays text on every working page.
+56. The audit log says who, what, on what and when, for every change; it cannot be changed. No key and no address of a TV is in it.
+
+## Devices
+57. A device is added, changed, moved, taken out, taken back. Its history stays. Two people change it at the same time: the second one is told and nothing is lost.
+58. Behind: a circle is refused in the form and in the import. A device that others stand behind can be taken out; the others then stand alone and the page says how many.
+59. A list from Excel or CSV: with comma, semicolon or tab, with and without quotes, with BOM, Vietnamese or English headings, in any order of columns. First only a look: how many are new, changed, the same, refused, each refused line with its reason.
+60. The import is all or nothing, and gives the same numbers as the look. The same list again changes nothing.
+61. A copy of Uptime Kuma (JSON): devices with ping, port and web page, groups as areas, a paused one is not added without a word. What cannot be taken over is counted and named.
+62. Planned maintenance: from, until; over by itself.
+63. 500 devices: the list, the search and the import stay quick. More than 5,000 lines are refused before anything is changed, from Excel and from Uptime Kuma. [base: a_list_that_is_too_long_or_not_utf_8_is_refused]
+66. Two rows with one address, where one device with that address is known: the first renames it, the second is a new device. The look says the same. [base: one_device_never_stands_for_two_rows]
+67. A list that is not UTF-8 is refused with the way to save it. [base: a_list_that_is_too_long_or_not_utf_8_is_refused]
+68. The data of the first version is brought up to date and has the same shape as new data. A released step is never changed. [base: data_of_the_first_version_is_brought_up_to_date]
+69. While Windows looks for an account over a slow network, everybody else works on; only an administrator makes it look. [web: a_slow_look_at_the_accounts_holds_up_nobody]
+
+## TV screens in the working pages
+64. A screen is made with name, language, pages and seconds; its address is shown once. Withdrawn: closed at once.
+65. Only an administrator sees or changes screens.

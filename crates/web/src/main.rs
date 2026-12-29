@@ -1,6 +1,9 @@
 //! The web program. IIS starts it and hands it a port and a secret; started by hand it listens on 127.0.0.1:3274.
 
-use base::{Result, db, web};
+#[cfg(windows)]
+mod windows;
+
+use base::{Result, db, user::Directory, web};
 use std::{env, net::SocketAddr, path::PathBuf};
 
 /// The list of modules; this and the same list in the service are the only places that name them.
@@ -8,15 +11,27 @@ fn modules() -> Vec<base::Module> {
     vec![monitor::MODULE, incidents::MODULE, risk::MODULE]
 }
 
+#[cfg(windows)]
+fn directory() -> Box<dyn Directory> {
+    Box::new(windows::Windows)
+}
+
+/// On another system only the keys open the working pages.
+#[cfg(not(windows))]
+fn directory() -> Box<dyn Directory> {
+    Box::new(base::user::Nobody)
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let folder = PathBuf::from(env::var("SR_OPS_DATA").unwrap_or_else(|_| "data".into()));
     std::fs::create_dir_all(&folder)?;
-    let mut file = db::open(&folder.join("sr-ops-center.db"))?;
+    let path = folder.join("sr-ops-center.db");
+    let mut file = db::open(&path)?;
     db::migrate(&mut file, &modules())?;
     let pairing = env::var("ASPNETCORE_TOKEN").ok().filter(|t| !t.is_empty());
     let port = env::var("ASPNETCORE_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(3274);
-    let app = web::App::new(file, modules(), pairing);
+    let app = web::App::new(file, db::open(&path)?, modules(), pairing, directory());
     let listener = tokio::net::TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], port))).await?;
     println!("listening on {}", listener.local_addr()?);
     let ended = app.clone();

@@ -2,14 +2,21 @@
 
 pub mod asset;
 pub mod db;
+pub mod desk;
+mod door;
+pub mod html;
 pub mod job;
 pub mod net;
+mod pages;
+pub mod park;
 pub mod screen;
 pub mod text;
+pub mod user;
 pub mod wall;
 pub mod web;
 
-pub use anyhow::{Result, anyhow, bail};
+pub use anyhow::{Error, Result, anyhow, bail};
+pub use desk::refuse;
 pub use rusqlite;
 pub use serde_json::{self, Value, json};
 pub use text::Lang;
@@ -29,6 +36,8 @@ pub struct Module {
     pub migrations: &'static [&'static str],
     pub wall: Option<wall::Part>,
     pub jobs: &'static [job::Job],
+    /// Its pages in the working part; `None` if it has none.
+    pub desk: Option<desk::Part>,
 }
 
 /// What a page or a job is called with: one moment and one state of the data for everything it asks.

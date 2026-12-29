@@ -1,6 +1,6 @@
 //! The web program: who may ask, and the addresses of the TV screens.
 
-use crate::{Lang, MINUTE, Module, Result, SECOND, db, net, now, screen, wall};
+use crate::{Lang, MINUTE, Module, Result, SECOND, db, door, net, now, screen, user::Directory, wall};
 use axum::{
     Router,
     extract::{ConnectInfo, Path, Request, State},
@@ -13,7 +13,7 @@ use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -25,11 +25,14 @@ const FRESH: i64 = SECOND;
 
 pub struct App {
     db: Mutex<Connection>,
-    modules: Vec<Module>,
+    /// The working pages have a connection of their own: a long list or a slow answer of Windows does not stop the screens.
+    desk: Mutex<Connection>,
+    pub(crate) directory: Box<dyn Directory>,
+    pub(crate) modules: Vec<Module>,
     /// Secret IIS sends with every request; without it the program is not behind IIS.
     pairing: Option<String>,
     boards: Mutex<HashMap<&'static str, Arc<wall::Board>>>,
-    files: Files,
+    pub(crate) files: Files,
     /// Networks the administrator added, with the text they were read from.
     extra: Mutex<(String, Arc<net::Ranges>)>,
     /// When a screen was last written down as alive.
@@ -37,27 +40,36 @@ pub struct App {
     pub stop: Notify,
 }
 
-struct Files {
+pub(crate) struct Files {
     /// Changes with every change of the page, so an open page loads itself again after an update.
     build: String,
+    /// The same for the working pages.
+    pub desk: String,
     script: String,
     style: String,
 }
 
-type Shared = Arc<App>;
+pub(crate) type Shared = Arc<App>;
+
+fn short(text: &str) -> String {
+    Sha256::digest(text.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
 
 impl App {
-    pub fn new(db: Connection, modules: Vec<Module>, pairing: Option<String>) -> Shared {
+    /// `db` and `desk` are two connections to the same file.
+    pub fn new(db: Connection, desk: Connection, modules: Vec<Module>, pairing: Option<String>, directory: Box<dyn Directory>) -> Shared {
         let part = |f: fn(&wall::Part) -> &'static str| modules.iter().filter_map(|m| m.wall.as_ref()).map(f).collect::<Vec<_>>().join("\n");
         let script = format!("{}\n{}\nwall.start();\n", include_str!("../static/wall.js"), part(|p| p.script));
         let style = format!("{}\n{}", include_str!("../static/wall.css"), part(|p| p.style));
-        let build = Sha256::digest(format!("{script}{style}{SHELL}").as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+        let build = short(&format!("{script}{style}{SHELL}"));
         Arc::new(App {
             db: Mutex::new(db),
+            desk: Mutex::new(desk),
+            directory,
             modules,
             pairing,
             boards: Mutex::default(),
-            files: Files { build, script, style },
+            files: Files { build, desk: short(&format!("{}{}", door::SCRIPT, door::STYLE)), script, style },
             extra: Mutex::default(),
             marked: Mutex::default(),
             stop: Notify::new(),
@@ -67,6 +79,10 @@ impl App {
     /// A panic in another request does not make the database unusable: every write is a transaction.
     fn db(&self) -> MutexGuard<'_, Connection> {
         self.db.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn desk(&self) -> MutexGuard<'_, Connection> {
+        self.desk.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Reads the setting again for every request, but its text only when it has changed.
@@ -117,15 +133,26 @@ impl App {
     }
 }
 
+/// The part of the base in the working pages, for tests that go through every page.
+pub fn base_part() -> &'static crate::desk::Part {
+    &crate::pages::DESK
+}
+
 pub fn router(app: Shared) -> Router {
     Router::new()
         .route("/tv/sw.js", get(worker))
         .route("/tv/{address}", get(page))
         .route("/tv/{address}/data", get(data))
         .route("/tv-files/{build}/{file}", get(file))
+        .merge(door::router().layer(axum::middleware::from_fn(not_for_screens)))
         .layer(from_fn_with_state(app.clone(), gate))
         .route("/iisintegration", axum::routing::any(from_iis))
         .with_state(app)
+}
+
+/// No address that starts like that of a screen ever reaches a working page.
+async fn not_for_screens(request: Request, next: Next) -> Response {
+    if request.uri().path().starts_with("/tv") { StatusCode::NOT_FOUND.into_response() } else { next.run(request).await }
 }
 
 /// Lets only the internal network in, and only through IIS when the program was started by IIS.
@@ -143,19 +170,37 @@ async fn gate(State(app): State<Shared>, mut request: Request, next: Next) -> Re
             }
         }
     };
+    let wall = request.uri().path().starts_with("/tv");
+    // IIS has put a handle into this process. It is closed here, whatever becomes of the request.
+    let token = tokens(request.headers());
+    let person = match (&app.pairing, token) {
+        (Some(_), Some(token)) => blocking(&app, move |a| if wall { a.directory.close(&token).map(|()| None) } else { a.directory.person(&token).map(Some) })
+            .await
+            .unwrap_or_else(|e| {
+                eprintln!("Windows sign-in: {e:#}");
+                None
+            }),
+        _ => None,
+    };
     let extra = blocking(&app, |a| Ok(a.networks())).await.unwrap_or_default();
     if !net::internal(ip, &extra) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    request.extensions_mut().insert(Caller(ip));
+    if request.method() != axum::http::Method::GET && request.method() != axum::http::Method::HEAD && !door::from_own_page(request.headers()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let site = site_of(&app, request.headers());
+    request.extensions_mut().insert(door::Caller { person, site });
     let mut answer = next.run(request).await;
+    // With "no-referrer" a browser would send "Origin: null" with our own forms.
+    let (form, referrer) = if wall { ("'none'", "no-referrer") } else { ("'self'", "same-origin") };
+    let policy = format!(
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action {form}; frame-ancestors 'none'"
+    );
     for (name, value) in [
-        (
-            header::CONTENT_SECURITY_POLICY,
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-        ),
+        (header::CONTENT_SECURITY_POLICY, policy.as_str()),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::REFERRER_POLICY, "no-referrer"),
+        (header::REFERRER_POLICY, referrer),
         (header::X_FRAME_OPTIONS, "DENY"),
     ] {
         answer.headers_mut().insert(name, value.parse().expect("header"));
@@ -164,8 +209,21 @@ async fn gate(State(app): State<Shared>, mut request: Request, next: Next) -> Re
     answer
 }
 
-#[derive(Clone, Copy)]
-pub struct Caller(pub IpAddr);
+/// How the browser wrote the address of this site.
+fn site_of(app: &App, headers: &HeaderMap) -> String {
+    let word = |name: &str| headers.get(name).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let scheme = if app.pairing.is_some() && word("x-forwarded-proto").eq_ignore_ascii_case("https") { "https" } else { "http" };
+    format!("{scheme}://{}", word("host"))
+}
+
+/// The one token of Windows. Two of them are never the work of IIS alone, and a number that a caller made up must not close anything.
+fn tokens(headers: &HeaderMap) -> Option<String> {
+    let mut sent = headers.get_all("ms-aspnetcore-winauthtoken").iter();
+    match (sent.next(), sent.next()) {
+        (Some(one), None) => one.to_str().ok().filter(|t| !t.is_empty()).map(String::from),
+        _ => None,
+    }
+}
 
 fn paired(app: &App, headers: &HeaderMap) -> bool {
     let mut sent = headers.get_all("ms-aspnetcore-token").iter();
@@ -184,14 +242,14 @@ async fn from_iis(State(app): State<Shared>, headers: HeaderMap) -> StatusCode {
     StatusCode::BAD_REQUEST
 }
 
-async fn blocking<T: Send + 'static>(app: &Shared, work: impl FnOnce(&App) -> Result<T> + Send + 'static) -> Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(app: &Shared, work: impl FnOnce(&App) -> Result<T> + Send + 'static) -> Result<T> {
     let app = app.clone();
     tokio::task::spawn_blocking(move || work(&app)).await?
 }
 
 const SHELL: &str = include_str!("../static/wall.html");
 
-fn typed(kind: &'static str, body: String) -> Response {
+pub(crate) fn typed(kind: &'static str, body: String) -> Response {
     ([(header::CONTENT_TYPE, kind)], body).into_response()
 }
 

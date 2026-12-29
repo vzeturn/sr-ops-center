@@ -1,0 +1,361 @@
+//! The working pages as a browser behind IIS sees them, over a real connection.
+
+use base::{
+    Result, db, now,
+    user::{self, Account, Directory, Person, Role, Way, Who},
+    web,
+};
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
+
+#[allow(dead_code)]
+#[path = "../examples/demo.rs"]
+mod demo;
+
+/// How often the slow account was looked for.
+static SLOW: AtomicUsize = AtomicUsize::new(0);
+
+/// Windows of the test: the token is the name, "group:" names exist. Counts the handles it was given.
+struct Office(Arc<AtomicUsize>);
+
+impl Directory for Office {
+    fn person(&self, token: &str) -> Result<Person> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(Person { name: format!("CORP\\{token}"), sid: format!("S-{token}"), groups: vec![format!("S-group-{token}")] })
+    }
+    fn close(&self, _: &str) -> Result<()> {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+    fn find(&self, name: &str) -> Result<Option<Account>> {
+        if name.ends_with("slow") {
+            SLOW.fetch_add(1, Ordering::Relaxed);
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+        Ok(name.strip_prefix("CORP\\").map(|n| Account { sid: format!("S-{n}"), name: name.into(), group: n.starts_with("group") }))
+    }
+}
+
+struct Site {
+    at: SocketAddr,
+    folder: std::path::PathBuf,
+    handles: Arc<AtomicUsize>,
+}
+
+impl Drop for Site {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.folder);
+    }
+}
+
+fn modules() -> Vec<base::Module> {
+    vec![monitor::MODULE, incidents::MODULE, risk::MODULE]
+}
+
+impl Site {
+    fn db(&self) -> base::rusqlite::Connection {
+        db::open(&self.folder.join("sr-ops-center.db")).unwrap()
+    }
+    fn one(&self, sql: &str) -> i64 {
+        self.db().query_row(sql, [], |r| r.get(0)).unwrap()
+    }
+}
+
+/// With the setup finished, "admin", "operator" and "reader" have the role of their name and "stranger" has none.
+async fn site(finished: bool, state: Option<&str>) -> Site {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let folder = std::env::temp_dir().join(format!("sr-ops-desk-{}-{}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("sr-ops-center.db");
+    let mut file = db::open(&path).unwrap();
+    db::migrate(&mut file, &modules()).unwrap();
+    if let Some(state) = state {
+        demo::fill(&mut file, state, 3, now()).unwrap();
+    }
+    if finished {
+        let by = Who { name: "test".into(), role: Role::Admin, way: Way::Setup };
+        for (name, role) in [("group-admin", Role::Admin), ("group-operator", Role::Operator), ("group-reader", Role::Reader)] {
+            user::grant(&file, now(), &by, None, &Account { sid: format!("S-{name}"), name: name.into(), group: true }, role).unwrap();
+        }
+        let key = user::emergency_key(&file, now(), "test").unwrap();
+        user::prove_emergency(&file, now(), &key).unwrap();
+        user::finish_setup(&file, now(), &by).unwrap();
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let handles = Arc::new(AtomicUsize::new(0));
+    let app = web::App::new(file, db::open(&path).unwrap(), modules(), Some("pair".into()), Box::new(Office(handles.clone())));
+    tokio::spawn(async move { axum::serve(listener, web::router(app).into_make_service_with_connect_info::<SocketAddr>()).await });
+    Site { at, folder, handles }
+}
+
+struct Reply {
+    status: u16,
+    head: String,
+    body: String,
+}
+
+async fn send(s: &Site, method: &str, path: &str, headers: &str, body: &str) -> Reply {
+    let mut c = TcpStream::connect(s.at).await.unwrap();
+    let text = format!(
+        "{method} {path} HTTP/1.1\r\nHost: ops.example\r\nConnection: close\r\nMS-ASPNETCORE-TOKEN: pair\r\nX-Forwarded-For: 10.0.0.5\r\nX-Forwarded-Proto: https\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    c.write_all(text.as_bytes()).await.unwrap();
+    let mut raw = Vec::new();
+    c.read_to_end(&mut raw).await.unwrap();
+    let text = String::from_utf8_lossy(&raw);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap();
+    Reply { status: head[9..12].parse().unwrap(), head: head.to_lowercase(), body: body.into() }
+}
+
+fn as_user(name: &str) -> String {
+    format!("MS-ASPNETCORE-WINAUTHTOKEN: {name}\r\n")
+}
+
+async fn get(s: &Site, name: &str, path: &str) -> Reply {
+    send(s, "GET", path, &as_user(name), "").await
+}
+
+async fn post(s: &Site, name: &str, path: &str, body: &str) -> Reply {
+    send(s, "POST", path, &format!("{}Origin: https://ops.example\r\nx-desk: 1\r\n", as_user(name)), body).await
+}
+
+/// Every page and every change of every part, with the role it names.
+fn everything() -> [Vec<(String, Role)>; 2] {
+    let (mut views, mut acts) = (vec![("/".to_string(), Role::Reader)], vec![]);
+    let modules = modules();
+    let parts = modules.iter().filter_map(|m| Some((m.id, m.desk.as_ref()?))).chain([("base", web::base_part())]);
+    for (id, p) in parts {
+        views.extend(p.views.iter().map(|w| (format!("/{id}/{}", w.path), w.need)));
+        acts.extend(p.acts.iter().map(|a| (format!("/{id}/{}", a.path), a.need)));
+    }
+    [views, acts]
+}
+
+const PEOPLE: [(&str, Option<Role>); 4] =
+    [("admin", Some(Role::Admin)), ("operator", Some(Role::Operator)), ("reader", Some(Role::Reader)), ("stranger", None)];
+
+#[tokio::test]
+async fn every_page_and_every_change_asks_for_the_role_it_names() {
+    let s = site(true, Some("fault")).await;
+    let [views, acts] = everything();
+    assert!(views.len() > 10 && acts.len() > 10);
+    let before = s.one("SELECT COUNT(*) FROM base_audit");
+    for (name, role) in PEOPLE {
+        for (path, need) in &views {
+            let r = get(&s, name, path).await;
+            let may = role.is_some_and(|r| r >= *need);
+            // 404: a page of one thing, asked without saying which.
+            assert!(if may { matches!(r.status, 200 | 303 | 404) } else { r.status == 403 }, "{name} {path}: {}", r.status);
+            if role.is_none() {
+                assert!(!r.body.contains("SECRET-NAME") && !r.body.contains("<nav") && !r.body.contains("Tòa A"), "{path}");
+            }
+        }
+        for (path, need) in &acts {
+            if role.is_none_or(|r| r < *need) {
+                assert_eq!(post(&s, name, path, "id=1&name=x").await.status, 403, "{name} {path}");
+            }
+        }
+    }
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_audit"), before, "nothing was changed");
+    for (path, _) in views {
+        let r = send(&s, "GET", &path, "", "").await;
+        assert_eq!(r.status, 401, "{path}");
+        assert!(!r.body.contains("<nav") && !r.body.contains("SECRET-NAME"));
+    }
+}
+
+#[tokio::test]
+async fn a_role_ends_with_the_next_click_and_forged_headers_give_none() {
+    let s = site(true, None).await;
+    assert_eq!(get(&s, "reader", "/").await.status, 200);
+    let id = s.one("SELECT id FROM base_grant WHERE name='group-reader'");
+    assert_eq!(post(&s, "admin", "/base/role-take", &format!("id={id}")).await.status, 200);
+    assert_eq!(get(&s, "reader", "/").await.status, 403);
+    let two = format!("{}{}", as_user("admin"), as_user("admin"));
+    assert_eq!(send(&s, "GET", "/", &two, "").await.status, 401);
+    // Every single token was taken, also on the way to a TV address, and two of them were never touched.
+    let before = s.handles.load(Ordering::Relaxed);
+    get(&s, "admin", "/tv/abcd-abcd-abcd/data").await;
+    get(&s, "stranger", "/").await;
+    send(&s, "GET", "/", &two, "").await;
+    assert_eq!(s.handles.load(Ordering::Relaxed), before + 2);
+}
+
+#[tokio::test]
+async fn a_form_of_another_site_changes_nothing() {
+    let s = site(true, None).await;
+    let body = "name=PC-1&address=10.0.0.1";
+    for origin in [
+        "",
+        "Origin: https://evil.example\r\n",
+        "Origin: null\r\n",
+        "Origin: https://ops.example.evil\r\n",
+        "Origin: https://ops.example\r\nOrigin: https://evil.example\r\n",
+        "Origin: https://ops.example\r\nSec-Fetch-Site: cross-site\r\n",
+    ] {
+        assert_eq!(send(&s, "POST", "/base/device-save", &format!("{}{origin}", as_user("admin")), body).await.status, 403, "{origin}");
+    }
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_asset"), 0);
+    let good =
+        send(&s, "POST", "/base/device-save", &format!("{}Origin: https://ops.example\r\nSec-Fetch-Site: same-origin\r\n", as_user("operator")), body).await;
+    assert_eq!((good.status, s.one("SELECT COUNT(*) FROM base_asset")), (303, 1), "a form without the script");
+    let r = get(&s, "admin", "/").await;
+    for want in ["form-action 'self'", "default-src 'none'", "referrer-policy: same-origin", "cache-control: no-store", "x-frame-options: deny"] {
+        assert!(r.head.contains(want), "{want}");
+    }
+}
+
+#[tokio::test]
+async fn a_slow_look_at_the_accounts_holds_up_nobody() {
+    let s = site(true, None).await;
+    let give = "name=CORP%5Cgroup-slow&role=1";
+    assert_eq!(post(&s, "operator", "/base/role-give", give).await.status, 403);
+    assert_eq!(SLOW.load(Ordering::Relaxed), 0, "only an administrator makes Windows look");
+    let given = std::cell::Cell::new(false);
+    let slow = async {
+        assert_eq!(post(&s, "admin", "/base/role-give", give).await.status, 200);
+        given.set(true);
+    };
+    let other = async {
+        while SLOW.load(Ordering::Relaxed) == 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        assert_eq!(get(&s, "reader", "/").await.status, 200);
+        assert!(db::set(&s.db(), "test", "1").is_ok(), "the other program can write");
+        assert!(!given.get(), "nobody waited for the look");
+    };
+    tokio::join!(slow, other);
+    assert_eq!(s.one("SELECT count(*) FROM base_grant WHERE name='CORP\\group-slow'"), 1);
+}
+
+#[tokio::test]
+async fn setup_from_the_code_to_the_end() {
+    let s = site(false, None).await;
+    let code = user::setup_code(&s.db(), now(), "server").unwrap();
+    assert_eq!(get(&s, "stranger", "/").await.status, 403);
+    let own = "Origin: https://ops.example\r\n";
+    assert_eq!(send(&s, "POST", "/enter", own, "key=wrong").await.status, 403);
+    let r = send(&s, "POST", "/enter", own, &format!("key={code}")).await;
+    let cookie = r.head.lines().find_map(|l| l.strip_prefix("set-cookie: ")).unwrap().to_string();
+    for want in ["httponly", "samesite=strict", "secure"] {
+        assert!(cookie.contains(want), "{cookie}");
+    }
+    let me = format!("Cookie: {}\r\nOrigin: https://ops.example\r\nx-desk: 1\r\n", cookie.split(';').next().unwrap());
+    assert!(send(&s, "GET", "/base/setup", &me, "").await.body.contains("Cài đặt lần đầu"));
+    let post = async |path: &str, body: &str| send(&s, "POST", path, &me, body).await;
+    assert_eq!(post("/base/setup-done", "").await.status, 422);
+    assert_eq!(post("/base/role-give", "name=nobody&role=3").await.status, 422);
+    assert_eq!(post("/base/role-give", "name=CORP%5Cgroup-admin&role=3").await.status, 200);
+    let shown = post("/base/key-new", "").await.body;
+    let key = shown.split("class=\\\"key\\\">").nth(1).unwrap().split('<').next().unwrap().to_string();
+    assert_eq!(post("/base/setup-done", "").await.status, 422, "the key was not typed back");
+    assert_eq!(post("/base/key-prove", &format!("key={key}")).await.status, 200);
+    assert_eq!(post("/base/setup-done", "").await.status, 200);
+    assert_eq!(send(&s, "GET", "/", &me, "").await.status, 401, "the code has ended");
+    assert_eq!(get(&s, "admin", "/").await.status, 200);
+    // The emergency key opens everything, and leaving ends it.
+    let r = send(&s, "POST", "/enter", own, &format!("key={key}")).await;
+    let cookie = r.head.lines().find_map(|l| l.strip_prefix("set-cookie: ")).unwrap().split(';').next().unwrap().to_string();
+    let me = format!("Cookie: {cookie}\r\nOrigin: https://ops.example\r\n");
+    assert!(send(&s, "GET", "/base/access", &me, "").await.body.contains("Bạn đang dùng khóa khẩn cấp"));
+    send(&s, "POST", "/leave", &me, "").await;
+    assert_eq!(send(&s, "GET", "/base/access", &me, "").await.status, 401);
+    // Neither key nor cookie stands in the log.
+    let log: Vec<String> = s
+        .db()
+        .prepare("SELECT who||action||ref||detail FROM base_audit")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(std::result::Result::unwrap)
+        .collect();
+    assert!(!log.iter().any(|l| l.contains(&key) || l.contains(&code) || l.contains(&cookie[6..])), "{log:?}");
+}
+
+#[tokio::test]
+async fn a_device_through_its_whole_life() {
+    let s = site(true, None).await;
+    let save = |body: &str| {
+        let body = body.to_string();
+        let s = &s;
+        async move { post(s, "operator", "/base/device-save", &body).await }
+    };
+    assert!(save("name=SW-1&address=10.0.0.1&site=B1&zone=X").await.body.contains("/base/device/1"));
+    assert_eq!(save("name=%3Cb%3EPC%3C%2Fb%3E&address=10.0.0.2&site=B1&zone=X&behind=sw-1").await.status, 200);
+    let r = get(&s, "reader", "/base/device/2").await;
+    assert!(r.body.contains("&lt;b&gt;PC&lt;/b&gt;") && !r.body.contains("<b>PC</b>"));
+    assert!(!r.body.contains("device-out"), "a reader sees no button that is refused");
+    for (body, why) in [
+        ("name=sw-1&address=10.0.0.9", "Đã có thiết bị"),
+        ("name=x&address=http://a/b", "IP hoặc tên máy"),
+        ("name=x&address=10.0.0.9&behind=none", "Không có thiết bị nào tên"),
+        ("id=1&version=2&name=SW-1&address=10.0.0.1&behind=%3Cb%3Epc%3C%2Fb%3E", "đứng sau chính nó"),
+        ("id=1&version=1&name=SW-1&address=10.0.0.7", "Người khác vừa sửa"),
+    ] {
+        let r = save(body).await;
+        assert_eq!(r.status, 422, "{body}: {}", r.body);
+        assert!(r.body.contains(why), "{body}: {}", r.body);
+    }
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_asset"), 2, "a refused change leaves nothing");
+    let zones = s.one("SELECT COUNT(*) FROM base_zone");
+    save("name=y&address=10.0.0.9&zone=NEW&behind=none").await;
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_zone"), zones);
+    assert_eq!(post(&s, "operator", "/base/device-rest", "id=1&lasts=3600000").await.status, 200);
+    assert_eq!(s.one("SELECT maint_until-maint_from FROM base_asset WHERE id=1"), 3_600_000);
+    assert_eq!(post(&s, "operator", "/base/device-out", "id=1").await.status, 200);
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_asset WHERE behind IS NOT NULL OR (id=1 AND removed IS NULL)"), 0);
+    assert!(!get(&s, "reader", "/base/devices").await.body.contains("SW-1"));
+    assert!(get(&s, "reader", "/base/devices?out=1").await.body.contains("SW-1"));
+    assert_eq!(post(&s, "operator", "/base/device-back", "id=1").await.status, 200);
+    assert!(get(&s, "reader", "/base/search?q=sw-1").await.body.contains("/base/device/1"));
+    assert!(get(&s, "reader", "/base/log").await.body.contains("CORP\\operator"));
+}
+
+#[tokio::test]
+async fn a_list_is_looked_at_and_then_taken_in() {
+    let s = site(true, None).await;
+    let text = "text=T%C3%AAn%2C%C4%90%E1%BB%8Ba+ch%E1%BB%89%0APC-1%2C10.0.0.1%0APC-2%2C%0A";
+    let r = post(&s, "operator", "/base/import-look", text).await;
+    assert!(r.body.contains("Nhập 1 thiết bị, bỏ qua 1 dòng") && r.body.contains("Thiếu địa chỉ"), "{}", r.body);
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_asset"), 0);
+    let r = post(&s, "operator", "/base/import-run", text).await;
+    assert!(r.body.contains("Trước khi nhập có 0 thiết bị, bây giờ có 1."), "{}", r.body);
+    let r = get(&s, "reader", "/base/device-list").await;
+    assert!(r.head.contains("attachment; filename=") && r.body.contains("PC-1,10.0.0.1"));
+}
+
+#[tokio::test]
+async fn a_screen_is_made_opened_and_withdrawn() {
+    let s = site(true, Some("ok")).await;
+    assert_eq!(post(&s, "admin", "/base/screen-add", "name=TV&lang=vi&seconds=20").await.status, 422, "no page chosen");
+    let r = post(&s, "admin", "/base/screen-add", "name=TV&lang=vi&seconds=20&page=infra&page=today&page=nonsense").await;
+    let address = r.body.split("https://ops.example/tv/").nth(1).unwrap()[..14].to_string();
+    assert_eq!(get(&s, "stranger", &format!("/tv/{address}/data")).await.status, 200);
+    assert!(!get(&s, "admin", "/base/screens").await.body.contains(&address), "it is shown once");
+    assert!(!get(&s, "admin", "/base/log").await.body.contains(&address));
+    let id = s.one("SELECT id FROM base_screen WHERE name='TV'");
+    assert_eq!(post(&s, "admin", "/base/screen-close", &format!("id={id}")).await.status, 200);
+    assert_eq!(get(&s, "stranger", &format!("/tv/{address}/data")).await.status, 410);
+}
+
+#[tokio::test]
+async fn settings_are_checked_and_a_part_can_be_switched_off() {
+    let s = site(true, Some("ok")).await;
+    assert_eq!(post(&s, "admin", "/base/setting-save", "key=net.internal&value=100.64.0.0%2F10").await.status, 200);
+    assert_eq!(post(&s, "admin", "/base/setting-save", "key=net.internal&value=everything").await.status, 422);
+    assert_eq!(post(&s, "admin", "/base/setting-save", "key=setup.done&value=").await.status, 422, "only what a part offers");
+    assert_eq!(post(&s, "admin", "/base/module-switch", "module=risk&to=off").await.status, 200);
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_setting WHERE key='module.risk' AND value='off'"), 1);
+    assert_eq!(post(&s, "admin", "/base/module-switch", "module=risk&to=on").await.status, 200);
+}
