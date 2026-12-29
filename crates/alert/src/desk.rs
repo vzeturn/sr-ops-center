@@ -1,7 +1,7 @@
 //! The pages where an administrator says who is told, and sees whether it works.
 
 use crate::{
-    EVERY, NEVER, ON, ONLY_MAJOR, PROXY, SITE, SNOW, WAIT, forget_tickets, newest_kept, open, queue,
+    EVERY, NEVER, ON, ONLY_ALL, ONLY_MAJOR, PROXY, SITE, SNOW, WAIT, forget_tickets, newest_kept, open, queue,
     send::{Config, KINDS, Kind, Text, check, kind, names},
     snow::{NO_MARK, NOT_KNOWN},
     turn,
@@ -81,15 +81,18 @@ struct Row {
     lang: String,
     shown: String,
     config: Vec<u8>,
-    /// EVERY, ONLY_MAJOR or NEVER.
+    /// EVERY, ONLY_MAJOR, ONLY_ALL or NEVER.
     least: i64,
+    /// Minutes of its own.
+    wait: Option<i64>,
+    sites: Vec<i64>,
     names: bool,
     active: bool,
     /// Why the tickets could not be read at last.
     unread: Option<String>,
 }
 
-const WAY: &str = "SELECT id,kind,name,lang,shown,config,only_major,names,active,unread FROM alert_way";
+const WAY: &str = "SELECT id,kind,name,lang,shown,config,only_major,names,active,unread,wait,sites FROM alert_way";
 
 fn one(r: &base::rusqlite::Row) -> base::rusqlite::Result<Row> {
     Ok(Row {
@@ -103,6 +106,8 @@ fn one(r: &base::rusqlite::Row) -> base::rusqlite::Result<Row> {
         names: r.get(7)?,
         active: r.get(8)?,
         unread: r.get(9)?,
+        wait: r.get(10)?,
+        sites: base::serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
     })
 }
 
@@ -245,6 +250,15 @@ fn facts(v: &Visit) -> Result<Vec<Fact>> {
 }
 
 const SHOWN: i64 = 50;
+/// Minutes that a way can be told to wait.
+const LONGEST: i64 = 1440;
+
+fn sites(v: &Visit) -> Result<Vec<(i64, String)>> {
+    Ok(v.db
+        .prepare_cached("SELECT id,name FROM base_site s WHERE EXISTS(SELECT 1 FROM base_zone z JOIN base_asset a ON a.zone=z.id WHERE z.site=s.id AND a.removed IS NULL) ORDER BY pos,name")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?)
+}
 
 fn ways(v: &Visit) -> Result<Answer> {
     let mut rows = Vec::new();
@@ -253,9 +267,14 @@ fn ways(v: &Visit) -> Result<Answer> {
         let what = match w.least {
             EVERY => say!(v, "Mọi sự cố", "Every fault"),
             NEVER => say!(v, "Khi có người bấm nút", "When somebody presses the button"),
+            ONLY_ALL => say!(v, "Chỉ khi mất toàn bộ mạng", "Only when the whole network is lost"),
             _ => say!(v, "Chỉ sự cố lớn", "Major faults only"),
         };
-        rows.push(row(&[two(link(&format!("/alert/way/{}", w.id), &w.name), &kind_name(v, &w.kind)), plain(&w.shown), plain(&what), two(mark.html(), &why)]));
+        let mut less: Vec<String> = sites(v)?.into_iter().filter(|(id, _)| w.sites.contains(id)).map(|(_, name)| name).collect();
+        if let (Some(n), true) = (w.wait, w.least != NEVER) {
+            less.push(say!(v, "sau {n} phút", "after {n} min"));
+        }
+        rows.push(row(&[two(link(&format!("/alert/way/{}", w.id), &w.name), &kind_name(v, &w.kind)), plain(&w.shown), two(plain(&what), &less.join(", ")), two(mark.html(), &why)]));
     }
     let one = all(v)?.iter().any(|w| w.kind == SNOW);
     let add: Html = KINDS.iter().filter(|k| k.id != SNOW || !one).map(|k| link_button(&format!("/alert/new?kind={}", k.id), v.lang.pick(k.name))).collect();
@@ -401,10 +420,48 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
         if k.id == SNOW {
             Html::new()
         } else {
-            tick("only_major", w.is_some_and(|w| w.least == ONLY_MAJOR), &say!(v, "Chỉ báo sự cố lớn", "Tell about major faults only"))
+            let now = match w.map(|w| w.least) {
+                Some(ONLY_MAJOR) => "major",
+                Some(ONLY_ALL) => "all",
+                _ => "every",
+            };
+            let (every, major, all) = (
+                say!(v, "Mọi sự cố", "Every fault"),
+                say!(v, "Chỉ sự cố lớn", "Major faults only"),
+                say!(v, "Chỉ khi mất toàn bộ mạng", "Only when the whole network is lost"),
+            );
+            let choices = [("every".into(), every.as_str()), ("major".into(), major.as_str()), ("all".into(), all.as_str())];
+            choice("when", &say!(v, "Báo khi nào", "When to tell"), now, choices)
         },
         tick("names", w.is_some_and(|w| w.names), &say!(v, "Nêu tên thiết bị trong tin", "Name the devices in the message"))
     );
+    let usual = db::setting_or(v.db, WAIT.0, WAIT.1)?;
+    let mut about = html!(
+        "{}{}",
+        about,
+        field(
+            "wait",
+            &say!(v, "Chờ bao nhiêu phút rồi mới báo", "Minutes to wait before telling"),
+            &w.and_then(|w| w.wait).map_or_else(String::new, |n| n.to_string()),
+            &say!(v, "Để trống thì theo cài đặt chung, đang là {usual} phút.", "Empty: as in the settings for all, which is {usual} min now."),
+        )
+    );
+    let there = sites(v)?;
+    if there.len() > 1 {
+        let on = |id: &i64| w.is_some_and(|w| w.sites.contains(id));
+        let ticks: Html = there
+            .iter()
+            .map(|(id, name)| {
+                html!("<label class=\"check\"><input type=\"checkbox\" name=\"site\" value=\"{}\"{}> {}</label>", id, if on(id) { html!(" checked") } else { Html::new() }, name)
+            })
+            .collect();
+        about.push(html!(
+            "<details{}><summary>{}</summary><div class=\"ticks\">{}</div></details>",
+            if there.iter().any(|s| on(&s.0)) { html!(" open") } else { Html::new() },
+            say!(v, "Chỉ báo cho một số tòa nhà (không chọn gì là tất cả)", "Only for some buildings (none chosen means all)"),
+            ticks
+        ));
+    }
     let note = say!(
         v,
         "Tin nhắn nêu khu vực, số thiết bị và giờ. Nó đi qua dịch vụ bên ngoài, nên chỉ nêu tên thiết bị nếu bạn chọn.",
@@ -495,19 +552,33 @@ fn save(v: &Visit) -> Result<Done> {
     let config = merge(k, &had, |key| v.sent.get(key).to_string()).map_err(|(vi, en)| refuse(vi, en))?;
     let shown = check(k, &config).map_err(|(vi, en)| refuse(vi, en))?;
     let sealed = secret::seal(&serde_json::to_string(&config)?)?;
-    let least = match config.get("when").map(String::as_str) {
-        Some("every") => EVERY,
-        Some("never") => NEVER,
-        Some(_) => ONLY_MAJOR,
-        None if v.sent.get("only_major") == "1" => ONLY_MAJOR,
-        None => EVERY,
+    let least = match v.sent.get("when") {
+        "never" if k.id == SNOW => NEVER,
+        "major" => ONLY_MAJOR,
+        "all" => ONLY_ALL,
+        _ => EVERY,
     };
+    let wait = match v.sent.get("wait") {
+        "" => None,
+        n => Some(n.parse::<i64>().ok().filter(|n| (0..=LONGEST).contains(n)).ok_or_else(|| {
+            refuse("Thời gian chờ là số phút từ 0 đến 1440, hoặc để trống.", "The time to wait is a number of minutes from 0 to 1440, or empty.")
+        })?),
+    };
+    let there = sites(v)?;
+    let mut only: Vec<i64> = v.sent.all("site").filter_map(|s| s.parse().ok()).filter(|id| there.iter().any(|s| s.0 == *id)).collect();
+    only.sort_unstable();
+    only.dedup();
+    // All of them named is the same as none, and a new building is then heard of too.
+    if only.len() == there.len() {
+        only.clear();
+    }
+    let only = base::serde_json::to_string(&only)?;
     let (lang, named) = (Lang::parse(v.sent.get("lang")).code(), v.sent.get("names") == "1");
     let id = match &old {
         Some(w) => {
             v.db.execute(
-                "UPDATE alert_way SET name=?2,lang=?3,shown=?4,config=?5,only_major=?6,names=?7 WHERE id=?1",
-                params![w.id, name, lang, shown, sealed, least, named],
+                "UPDATE alert_way SET name=?2,lang=?3,shown=?4,config=?5,only_major=?6,names=?7,wait=?8,sites=?9 WHERE id=?1",
+                params![w.id, name, lang, shown, sealed, least, named, wait, only],
             )?;
             // Somebody who was taken out of the list gets nothing any more, also not what still waits.
             let mut waits = v.db.prepare("SELECT id,only FROM alert_message WHERE way=?1 AND only IS NOT NULL AND sent IS NULL AND given_up IS NULL")?;
@@ -522,8 +593,8 @@ fn save(v: &Visit) -> Result<Done> {
         }
         None => {
             v.db.execute(
-                "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![k.id, name, lang, shown, sealed, least, named, v.now],
+                "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since,wait,sites) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
+                params![k.id, name, lang, shown, sealed, least, named, v.now, wait, only],
             )?;
             let id = v.db.last_insert_rowid();
             greet(v, id, lang)?;

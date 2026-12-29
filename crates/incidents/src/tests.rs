@@ -1,4 +1,4 @@
-use crate::{HIGH, LIMITS, MODULE, NORMAL, URGENT, pages, read, take, tell};
+use crate::{HIGH, LIMITS, LOW_KINDS, MODULE, NORMAL, URGENT, pages, parse_limits, read, take, tell};
 use base::{Ctx, DAY, HOUR, Lang, MINUTE, db, json, rusqlite::Connection, wall::Tone};
 
 const NOW: i64 = 1_798_430_400_000;
@@ -136,4 +136,44 @@ fn a_ticket_that_nobody_keeps_any_more_leaves_its_number() {
     db::event(&db, NOW, "ticket.seen", "fault:1", &json!({"number": "INC2", "link": "https://sn.example/2"})).unwrap();
     read(&mut db, NOW).unwrap();
     assert_eq!(how(&db), "INC1  0", "now it is as if a person had typed it in");
+}
+
+#[test]
+fn an_incident_of_minor_devices_only_is_of_the_lowest_level() {
+    let mut db = db::for_test(&[MODULE]);
+    db.execute_batch(
+        "INSERT INTO base_site(id,name) VALUES(1,'A'); INSERT INTO base_zone(id,site,name) VALUES(1,1,'x');
+         INSERT INTO base_asset(id,zone,name,address,kind,created) VALUES(1,1,'p1','10.0.0.1','Máy in',0),(2,1,'p2','10.0.0.2','máy in',0),(3,1,'s1','10.0.0.3','switch',0)",
+    )
+    .unwrap();
+    db::set(&db, LOW_KINDS, " MÁY IN ; camera ").unwrap();
+    let low = |db: &Connection, id: i64| db.query_row("SELECT severity,low FROM incidents_case WHERE ref=?1", [format!("fault:{id}")], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
+    let new = |db: &Connection, id: i64, major: bool, assets: &[i64]| {
+        db::event(db, NOW, "fault.began", &format!("fault:{id}"), &json!({"began": NOW, "place": "x", "major": major, "everything": false, "assets": assets})).unwrap()
+    };
+    new(&db, 1, false, &[1, 2]);
+    new(&db, 2, false, &[3]);
+    new(&db, 3, true, &[1, 2]);
+    read(&mut db, NOW).unwrap();
+    assert_eq!([low(&db, 1), low(&db, 2), low(&db, 3)], [(NORMAL, 1), (NORMAL, 0), (HIGH, 0)], "a major fault is never low");
+    // It becomes normal when a switch joins, and stays as a person said.
+    db::event(&db, NOW, "fault.more", "fault:1", &json!({"assets": [3]})).unwrap();
+    new(&db, 4, false, &[1]);
+    read(&mut db, NOW).unwrap();
+    assert_eq!(low(&db, 1), (NORMAL, 0));
+    db.execute("UPDATE incidents_case SET low=0,level_by='An' WHERE ref='fault:4'", []).unwrap();
+    db::event(&db, NOW, "fault.more", "fault:4", &json!({"assets": [2]})).unwrap();
+    read(&mut db, NOW).unwrap();
+    assert_eq!(low(&db, 4), (NORMAL, 0));
+}
+
+#[test]
+fn three_limits_of_before_still_hold_for_the_fourth_level() {
+    let four = parse_limits(LIMITS.1).unwrap();
+    assert!(four.1[3] > four.1[2]);
+    let three = parse_limits("15:240,30:480,240:1440").unwrap();
+    assert_eq!((three.0[3], three.1[3]), (three.0[2], three.1[2]));
+    for bad in ["", "1:2", "15:240,30:480", "15:240,30:480,240:1440,480:4320,1:1", "a:b,1:2,3:4"] {
+        assert!(parse_limits(bad).is_none(), "{bad}");
+    }
 }

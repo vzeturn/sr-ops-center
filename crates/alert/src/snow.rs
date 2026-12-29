@@ -250,6 +250,7 @@ fn weight(level: i64) -> (&'static str, &'static str) {
     match level {
         1 => ("1", "1"),
         2 => ("2", "1"),
+        4 => ("3", "3"),
         _ => ("2", "2"),
     }
 }

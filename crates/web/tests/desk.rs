@@ -525,6 +525,66 @@ async fn an_incident_from_the_fault_to_the_solution() {
     assert!(r.body.contains("'=SUM(1)") && r.body.contains("INC0001"));
 }
 
+#[tokio::test]
+async fn an_incident_is_given_to_somebody_and_is_found_by_month_and_level() {
+    let s = site(true, Some("ok")).await;
+    let a = s.one("SELECT MIN(id) FROM base_asset");
+    let name: String = s.db().query_row("SELECT name FROM base_asset WHERE id=?1", [a], |r| r.get(0)).unwrap();
+    let tell = |n: i64, at: i64| db::event(&s.db(), at, "fault.began", &format!("fault:{n}"), &base::json!({"began": at, "place": format!("Room {n}"), "major": false, "assets": [a]})).unwrap();
+    tell(901, now());
+    read_events(&s);
+    let id = s.one("SELECT id FROM incidents_case WHERE ref='fault:901'");
+    let act = async |who: &str, path: &str, more: &str| post(&s, who, &format!("/incidents/{path}"), &format!("id={id}&{more}")).await.status;
+    assert_eq!(act("reader", "give", "who=Binh").await, 403);
+    assert_eq!(act("operator", "give", "who=").await, 422);
+    assert_eq!(act("operator", "give", "who=Binh").await, 200);
+    let taken = s.one("SELECT taken FROM incidents_case WHERE ref='fault:901'");
+    assert_eq!(act("operator", "give", "who=Chi").await, 200, "handed on");
+    assert_eq!(s.one("SELECT taken FROM incidents_case WHERE ref='fault:901'"), taken, "it was answered when the first one took it");
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_audit WHERE action='incident.give'"), 2);
+    let r = get(&s, "reader", &format!("/incidents/case/{id}")).await;
+    assert!(r.body.contains("Binh") && r.body.contains("Chi") && !r.body.contains("incidents/give"));
+    assert_eq!(act("operator", "level", "severity=4&why=only+a+printer").await, 200);
+    assert_eq!(s.one(&format!("SELECT severity*10+low FROM incidents_case WHERE id={id}")), 31);
+    // Two months ago, the same place.
+    s.db().execute("INSERT INTO incidents_case(ref,place,severity,began,ended) VALUES('fault:801','Old room',3,?1,?1+60000)", [now() - 62 * base::DAY]).unwrap();
+    let month = |at: i64| base::text::local(at).format("%Y-%m").to_string();
+    let list = async |q: &str| get(&s, "reader", &format!("/incidents/list?{q}")).await.body;
+    let export = async |q: &str| get(&s, "reader", &format!("/incidents/export?{q}")).await.body;
+    let (new, old) = (format!("days={}", month(now())), format!("days={}", month(now() - 62 * base::DAY)));
+    assert!(list(&new).await.contains("Room 901") && !list(&new).await.contains("Old room"));
+    assert!(list(&old).await.contains("Old room") && !list(&old).await.contains("Room 901"));
+    assert!(export(&old).await.contains("Old room") && !export(&old).await.contains("Room 901"));
+    assert!(export(&format!("{new}&level=4")).await.contains("Room 901") && !export(&format!("{new}&level=3")).await.contains("Room 901"));
+    assert!(export(&new).await.contains(&name), "the devices have names");
+    for odd in ["days=2026-13", "days=x", "level=9", "days=&level="] {
+        assert_eq!(get(&s, "reader", &format!("/incidents/list?{odd}")).await.status, 200, "{odd}");
+        assert_eq!(get(&s, "reader", &format!("/incidents/months?{odd}")).await.status, 200, "{odd}");
+    }
+}
+
+#[tokio::test]
+async fn a_way_to_alert_has_its_own_wait_and_buildings() {
+    let s = small_network().await;
+    let hook = "id=0&kind=webhook&lang=en&url=https%3A%2F%2Fhooks.example%2Fk&token=";
+    let save = async |more: &str| post(&s, "admin", "/alert/save", &format!("{hook}&{more}")).await.status;
+    for bad in ["wait=-1", "wait=1441", "wait=soon"] {
+        assert_eq!(save(&format!("name=x&{bad}")).await, 422, "{bad}");
+    }
+    assert_eq!(save("name=one&when=all&wait=10&site=2&site=2&site=77").await, 200);
+    let of = |name: &str| -> (i64, Option<i64>, String) {
+        s.db().query_row("SELECT only_major,wait,sites FROM alert_way WHERE name=?1", [name], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+    };
+    assert_eq!(of("one"), (3, Some(10), "[2]".into()));
+    assert_eq!(save("name=two&when=never&wait=&site=1&site=2").await, 200);
+    assert_eq!(of("two"), (0, None, "[]".into()), "all buildings are the same as none named, and only tickets can wait for a button");
+    let r = get(&s, "admin", "/alert/ways").await;
+    assert!(r.body.contains("House Two, sau 10 phút"));
+    let id = s.one("SELECT id FROM alert_way WHERE name='one'");
+    let r = get(&s, "admin", &format!("/alert/way/{id}")).await;
+    assert!(r.body.contains("value=\"2\" checked") && r.body.contains("value=\"10\""));
+}
+
 /// Five devices in two buildings: core, switch behind it, two printers behind that in another building, and one alone.
 async fn small_network() -> Site {
     let s = site(true, None).await;

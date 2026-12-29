@@ -1372,6 +1372,7 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "incident.close" => ("kết thúc sự cố", "closed the incident"),
         "incident.note" => ("ghi chú sự cố", "wrote a note on the incident"),
         "incident.level" => ("đổi mức sự cố", "changed the level of the incident"),
+        "incident.give" => ("giao sự cố cho", "gave the incident to"),
         "incident.over" => ("nhận thay sự cố", "took the incident over"),
         "incident.solution" => ("ghi cách khắc phục", "wrote down the solution"),
         "risk.add" => ("thêm rủi ro", "added the risk"),

@@ -1,13 +1,13 @@
 //! The wall page of incidents: counts, times and limits, never a device or a person.
 
-use crate::{Case, HIGH, cases, of_reference};
+use crate::{Case, HIGH, NORMAL, cases, of_reference};
 use base::{
     Ctx, DAY, HOUR, Result, json, say,
     wall::{Fig, Scene, Step, Today, Tone},
 };
 
 pub const NAME: (&str, &str) = ("Xử lý sự cố, 24 giờ", "Incident response, 24 hours");
-const SEVERITY: [(&str, &str); 3] = [("khẩn", "urgent"), ("cao", "high"), ("thường", "normal")];
+const SEVERITY: [(&str, &str); 4] = [("khẩn", "urgent"), ("cao", "high"), ("thường", "normal"), ("thấp", "low")];
 
 fn average(all: impl Iterator<Item = i64>) -> Option<i64> {
     let (sum, n) = all.fold((0, 0), |(s, n), v| (s + v, n + 1));
@@ -50,7 +50,7 @@ pub fn response(c: &Ctx) -> Result<Vec<Scene>> {
     let known: Vec<&Case> = day.iter().filter(|k| k.ended.is_some() || k.late(c.now)).chain(late.iter().copied().filter(|k| k.began <= from)).collect();
     let good = known.iter().filter(|k| !k.late(c.now)).count();
     let dash = || "–".to_string();
-    let parts: Vec<_> = (1..=3).map(|s| json!([day.iter().filter(|k| k.severity == s).count().to_string(), c.lang.pick(SEVERITY[s as usize - 1])])).collect();
+    let parts: Vec<_> = (1..=3).map(|s| json!([day.iter().filter(|k| k.severity.min(NORMAL) == s).count().to_string(), c.lang.pick(SEVERITY[s as usize - 1])])).collect();
     let figs = json!([
         {"n": count.to_string(), "text": if first <= from { say!(c, "sự cố, hôm\u{a0}trước\u{a0}{before}", "incident{s}, the day before {before}") } else { say!(c, "sự cố", "incident{s}") }},
         {"parts": parts},

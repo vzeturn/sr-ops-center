@@ -13,12 +13,12 @@ use base::{
     secret, serde_json, text,
 };
 use send::{Config, Text};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 pub const MODULE: Module = Module {
     id: "alert",
     name: ("Cảnh báo", "Alerts"),
-    migrations: &[TABLES, TICKETS],
+    migrations: &[TABLES, TICKETS, OWN],
     wall: None,
     jobs: &[
         Job { name: "alert.read", every: 5 * SECOND, work: Work::Short(read) },
@@ -65,6 +65,12 @@ CREATE TABLE alert_ticket(
 CREATE INDEX alert_ticket_way ON alert_ticket(way);
 ";
 
+/// `wait`: minutes of this way instead of those of all. `sites`: the buildings it is for; none named means all.
+const OWN: &str = "
+ALTER TABLE alert_way ADD COLUMN wait INTEGER;
+ALTER TABLE alert_way ADD COLUMN sites TEXT NOT NULL DEFAULT '[]';
+";
+
 /// Minutes that a fault has to last before anybody is told.
 const WAIT: (&str, i64) = ("alert.wait", 1);
 /// Address of the product, for the message.
@@ -78,6 +84,7 @@ const SNOW: &str = "servicenow";
 const EVERY: i64 = 0;
 const ONLY_MAJOR: i64 = 1;
 const NEVER: i64 = 2;
+const ONLY_ALL: i64 = 3;
 
 /// What a way was told about a fault.
 const BEGAN: i64 = 1;
@@ -203,15 +210,17 @@ fn one_ticket(db: &Connection, now: i64, from: &str, into: &str) -> Result<()> {
 /// A person wants a ticket for an incident. Asking again while there is one changes nothing.
 fn ask(db: &Connection, e: &Event) -> Result<()> {
     let way = db
-        .query_row("SELECT id,lang,only_major,names,since FROM alert_way WHERE kind=?1 AND active", [SNOW], |r| {
+        .query_row("SELECT id,lang,names FROM alert_way WHERE kind=?1 AND active", [SNOW], |r| {
             Ok(Way {
                 id: r.get(0)?,
                 lang: Lang::parse(&r.get::<_, String>(1)?),
-                least: r.get(2)?,
-                names: r.get(3)?,
-                since: r.get(4)?,
+                names: r.get(2)?,
+                least: NEVER,
+                since: 0,
                 tickets: true,
                 off: false,
+                wait: None,
+                sites: Vec::new(),
             })
         })
         .optional()?;
@@ -294,6 +303,24 @@ struct Way {
     tickets: bool,
     /// Switched off. Its tickets still get to know the end once it is on again.
     off: bool,
+    /// Minutes, if it has its own.
+    wait: Option<i64>,
+    /// The buildings it is for. Empty: all.
+    sites: Vec<i64>,
+}
+
+impl Way {
+    /// Whether it says anything about this fault by itself.
+    fn hears(&self, f: &Fault, place: &HashMap<i64, i64>) -> bool {
+        let grave = match self.least {
+            EVERY => true,
+            ONLY_MAJOR => f.major || f.everything,
+            ONLY_ALL => f.everything,
+            _ => false,
+        };
+        // A device that is no longer known belongs to nobody, so everybody hears of it.
+        grave && (self.sites.is_empty() || f.everything || f.assets.iter().any(|a| place.get(a).is_none_or(|s| self.sites.contains(s))))
+    }
 }
 
 /// All faults that are known, or one.
@@ -325,10 +352,15 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
     if faults.is_empty() {
         return Ok(());
     }
-    let wait = db::setting_or(db, WAIT.0, WAIT.1)? * MINUTE;
+    let wait = db::setting_or(db, WAIT.0, WAIT.1)?;
+    let known: Vec<i64> = db.prepare_cached("SELECT id FROM base_site")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let ways: Vec<Way> = db
-        .prepare_cached("SELECT id,lang,only_major,names,since,kind=?1,NOT active FROM alert_way WHERE active OR kind=?1 ORDER BY id")?
+        .prepare_cached("SELECT id,lang,only_major,names,since,kind=?1,NOT active,wait,sites FROM alert_way WHERE active OR kind=?1 ORDER BY id")?
         .query_map([SNOW], |r| {
+            let sites: String = r.get(8)?;
+            let mut sites: Vec<i64> = serde_json::from_str(&sites).unwrap_or_default();
+            // With all its buildings gone it hears about everything rather than about nothing.
+            sites.retain(|s| known.contains(s));
             Ok(Way {
                 id: r.get(0)?,
                 lang: Lang::parse(&r.get::<_, String>(1)?),
@@ -337,17 +369,27 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 since: r.get(4)?,
                 tickets: r.get(5)?,
                 off: r.get(6)?,
+                wait: r.get(7)?,
+                sites,
             })
         })?
         .collect::<Result<_, _>>()?;
+    let place: HashMap<i64, i64> = if ways.iter().all(|w| w.sites.is_empty()) {
+        HashMap::new()
+    } else {
+        db.prepare_cached("SELECT a.id,z.site FROM base_asset a JOIN base_zone z ON z.id=a.zone")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?
+    };
     for w in &ways {
+        let wait = w.wait.unwrap_or(wait) * MINUTE;
         for f in &faults {
             let had: i64 = db
                 .prepare_cached("SELECT stage FROM alert_told WHERE way=?1 AND ref=?2")?
                 .query_row(params![w.id, f.key], |r| r.get(0))
                 .optional()?
                 .unwrap_or(0);
-            let (stage, spared) = (f.stage(), w.least == NEVER || w.least == ONLY_MAJOR && !f.major);
+            let (stage, spared) = (f.stage(), !w.hears(f, &place));
             let kind = match f.ended {
                 Some(_) if had > 0 && !w.off => "ended",
                 Some(_) if had > 0 && ticket(db, &f.key)?.is_some_and(|t| t.0 == w.id) => "ended",

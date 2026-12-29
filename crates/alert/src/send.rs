@@ -184,6 +184,7 @@ pub const KINDS: [Kind; 5] = [
                 usual: "major",
                 choices: &[
                     ("never", ("Chỉ khi có người bấm nút ở sự cố", "Only when somebody presses the button of an incident")),
+                    ("all", ("Tự tạo chỉ khi mất toàn bộ mạng", "By itself only when the whole network is lost")),
                     ("major", ("Tự tạo khi có sự cố lớn", "By itself for a major fault")),
                     ("every", ("Tự tạo cho mọi sự cố", "By itself for every fault")),
                 ],

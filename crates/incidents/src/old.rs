@@ -61,6 +61,7 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
             "P2" => HIGH,
             _ => NORMAL,
         };
+        let low = w.severity.trim() == "P4";
         // Who took it; an old incident may name only the person it was given to.
         let (by, owner) = (w.by.trim(), w.owner.trim());
         let who = if by.is_empty() { owner } else { by };
@@ -85,9 +86,9 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
                 .then_some(id),
             Seen::New => {
                 let added = db.execute(
-                    "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began,taken,taken_by,ended,title,ticket,opened_by,ended_by)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'kuma-dash',CASE WHEN ?7 IS NOT NULL THEN 'kuma-dash' END)",
-                    params![format!("kuma-dash:{key}"), w.area, severity, w.began, w.acked, w.acked.map(|_| person), ended, w.name, w.ticket.trim()],
+                    "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began,taken,taken_by,ended,title,ticket,opened_by,ended_by,low,guessed)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'kuma-dash',CASE WHEN ?7 IS NOT NULL THEN 'kuma-dash' END,?10,?11)",
+                    params![format!("kuma-dash:{key}"), w.area, severity, w.began, w.acked, w.acked.map(|_| person), ended, w.name, w.ticket.trim(), low, w.guessed],
                 )?;
                 (added > 0).then(|| db.last_insert_rowid())
             }
@@ -203,6 +204,8 @@ mod tests {
             ["1|1000000|1060000|an|1600000|SW-1|INC1|1|2", "3|2000000|-|-|2000000|PC-1||1|1", "2|3000000|-|-|-|PC-2|TIC-9|0|0"],
             "an end before the beginning is the beginning"
         );
+        let marks: String = db.query_row("SELECT group_concat(low||guessed,' ') FROM (SELECT low,guessed FROM incidents_case ORDER BY id)", [], |r| r.get(0)).unwrap();
+        assert_eq!(marks, "00 11 00", "the fourth level and the guessed end come along");
         let text = old::take(&mut db, &modules, &path, &folder, now + 1, true).unwrap();
         assert_eq!((line(&text, "incidents"), count(&db)), (vec![3, 0, 3, 0], 3), "again: nothing twice");
         assert_eq!(std::fs::read(&path).unwrap(), same, "the old file is not changed");
