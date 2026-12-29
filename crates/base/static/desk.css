@@ -40,3 +40,4 @@ textarea{min-height:160px;font-family:Consolas,ui-monospace,monospace;font-size:
 .menu{display:block;background:none;color:#fff;border:1px solid #ffffff80;border-radius:6px;min-height:44px;padding:0 14px;font:inherit}nav{display:none;border-right:0;border-bottom:1px solid var(--line)}nav.open{display:block}main{padding:16px 14px}.head .right{margin-left:0}
 .chain li{grid-template-columns:minmax(0,1fr);gap:2px}dl{grid-template-columns:minmax(0,1fr);gap:0 0}dd{margin-bottom:8px}}
 @media print{header,nav,.right,form,.banner{display:none}.shell{display:block}main{max-width:none;padding:0}.card{break-inside:avoid;border-color:#999}}
+textarea.short{min-height:84px;font-family:inherit;font-size:inherit}.said{white-space:pre-line}form .btn{margin-top:14px}.right .btn,.inline .btn,.row .btn{margin-top:0}

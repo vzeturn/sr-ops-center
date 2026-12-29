@@ -1,0 +1,729 @@
+//! The working pages: the list, one incident with its story, and what a person does about it.
+
+use crate::{HIGH, LIMITS, NORMAL, URGENT, limits, parse_limits, take, tell};
+use base::{
+    DAY, HOUR, Result, db,
+    desk::*,
+    html,
+    html::Html,
+    refuse,
+    rusqlite::{self, OptionalExtension, params},
+    say,
+    text::{self, fold},
+    user::Role,
+};
+
+pub const DESK: Part = Part {
+    group: ("Vận hành", "Operations"),
+    views: &[
+        View { path: "list", menu: Some(("Sự cố", "Incidents")), need: Role::Reader, build: list },
+        View { path: "case", menu: None, need: Role::Reader, build: case },
+        View { path: "new", menu: None, need: Role::Operator, build: new },
+        View { path: "export", menu: None, need: Role::Reader, build: export },
+    ],
+    acts: &[
+        Act { path: "take", need: Role::Operator, run: take_it },
+        Act { path: "tell", need: Role::Operator, run: tell_it },
+        Act { path: "note", need: Role::Operator, run: note },
+        Act { path: "level", need: Role::Operator, run: level },
+        Act { path: "open", need: Role::Operator, run: open },
+        Act { path: "close", need: Role::Operator, run: close },
+        Act { path: "solution", need: Role::Operator, run: solution },
+    ],
+    todo: Some(todo),
+    figures: Some(figures),
+    about: Some(about),
+    search: Some(search),
+    settings: &[Setting {
+        key: LIMITS.0,
+        name: ("Thời hạn xử lý sự cố, phút", "Limits of incidents, minutes"),
+        help: (
+            "Ba mức khẩn, cao, thường, cách nhau bằng dấu phẩy. Mỗi mức gồm hạn có người nhận và hạn khắc phục, ví dụ 15:240,30:480,240:1440.",
+            "The levels urgent, high and normal with commas between them. Each has the time until taken and until over, for example 15:240,30:480,240:1440.",
+        ),
+        usual: LIMITS.1,
+        valid: |t| parse_limits(t).is_some(),
+    }],
+    ..Part::EMPTY
+};
+
+const LONGEST: usize = 2000;
+/// Rows on one page; the export has them all.
+const ROWS: usize = 200;
+
+struct Full {
+    id: i64,
+    reference: Option<String>,
+    place: String,
+    title: String,
+    severity: i64,
+    began: i64,
+    taken: Option<(i64, String)>,
+    told: Option<(i64, String)>,
+    ended: Option<i64>,
+    ended_by: Option<String>,
+    opened_by: Option<String>,
+    ticket: String,
+    solution: String,
+    devices: i64,
+    due: i64,
+    take_by: i64,
+}
+
+impl Full {
+    fn code(&self) -> String {
+        format!("SC-{}", self.id)
+    }
+    fn link(&self) -> String {
+        format!("/incidents/case/{}", self.id)
+    }
+    fn late(&self, now: i64) -> bool {
+        self.ended.unwrap_or(now) > self.due
+    }
+    fn what(&self, v: &Visit) -> String {
+        if !self.title.is_empty() {
+            return self.title.clone();
+        }
+        let place = &self.place;
+        match self.devices {
+            0 => say!(v, "{place}: mất kết nối", "{place}: no connection"),
+            n => {
+                let n = v.lang.count(n, ("thiết bị", "device"));
+                say!(v, "{place}: {n} mất kết nối", "{place}: {n} without connection")
+            }
+        }
+    }
+    fn mark(&self, v: &Visit) -> Mark {
+        level_mark(v, self.severity)
+    }
+    fn who(&self) -> &str {
+        self.taken.as_ref().map_or("", |t| &t.1)
+    }
+}
+
+fn level_name(v: &Visit, severity: i64) -> &'static str {
+    v.lang.pick(match severity {
+        URGENT => ("Khẩn", "Urgent"),
+        HIGH => ("Cao", "High"),
+        _ => ("Thường", "Normal"),
+    })
+}
+
+fn level_mark(v: &Visit, severity: i64) -> Mark {
+    let look = match severity {
+        URGENT => Look::Bad,
+        HIGH => Look::Warn,
+        _ => Look::Info,
+    };
+    Mark(look, level_name(v, severity).into())
+}
+
+fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Full>> {
+    let (take_in, end_in) = limits(v.db)?;
+    let both = |at: Option<i64>, who: Option<String>| at.map(|t| (t, who.unwrap_or_default()));
+    let all =
+        v.db.prepare_cached(&format!(
+            "SELECT id,ref,place,title,severity,began,taken,taken_by,told,told_by,ended,ended_by,opened_by,ticket,solution,
+               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id)
+             FROM incidents_case k WHERE joined IS NULL AND {which}"
+        ))?
+        .query_map(values, |r| {
+            let (severity, began): (i64, i64) = (r.get(4)?, r.get(5)?);
+            let n = (severity - 1).clamp(0, 2) as usize;
+            Ok(Full {
+                id: r.get(0)?,
+                reference: r.get(1)?,
+                place: r.get(2)?,
+                title: r.get(3)?,
+                severity,
+                began,
+                taken: both(r.get(6)?, r.get(7)?),
+                told: both(r.get(8)?, r.get(9)?),
+                ended: r.get(10)?,
+                ended_by: r.get(11)?,
+                opened_by: r.get(12)?,
+                ticket: r.get(13)?,
+                solution: r.get(14)?,
+                devices: r.get(15)?,
+                due: began + end_in[n],
+                take_by: began + take_in[n],
+            })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(all)
+}
+
+fn one(v: &Visit, id: i64) -> Result<Option<Full>> {
+    Ok(load(v, "id=?1", [id])?.pop())
+}
+
+fn wanted(v: &Visit) -> Result<Full> {
+    one(v, v.number("id")?)?.ok_or_else(|| refuse("Không còn sự cố này.", "This incident does not exist any more."))
+}
+
+/// "còn 12 phút", "quá hạn 5 phút", or how it ended.
+fn due_text(v: &Visit, k: &Full) -> String {
+    let span = v.lang.span((k.due - k.ended.unwrap_or(v.now)).abs());
+    match (k.ended.is_some(), k.late(v.now)) {
+        (false, false) => say!(v, "Còn {span}", "{span} left"),
+        (false, true) => say!(v, "Quá hạn {span}", "{span} late"),
+        (true, false) => say!(v, "Đúng hạn", "In time"),
+        (true, true) => say!(v, "Trễ {span}", "{span} late"),
+    }
+}
+
+/// The filter of the list and of the export.
+fn chosen(v: &Visit) -> Result<Vec<Full>> {
+    let days: i64 = v.sent.get("days").parse().unwrap_or(30);
+    let since = if days == 0 { 0 } else { v.now - days.clamp(1, 3660) * DAY };
+    let which = match v.sent.get("state") {
+        "open" => "ended IS NULL AND began>=?1",
+        "ended" => "ended IS NOT NULL AND began>=?1",
+        // What is still open is never hidden by the length of time.
+        _ => "(ended IS NULL OR began>=?1)",
+    };
+    let words = fold(v.sent.get("q"));
+    let mut all = load(v, &format!("{which} ORDER BY ended IS NOT NULL, began DESC, id DESC"), [since])?;
+    all.retain(|k| found(v, k, &words));
+    Ok(all)
+}
+
+fn found(v: &Visit, k: &Full, words: &str) -> bool {
+    words.is_empty() || {
+        let text = fold(&format!("{} {} {} {} {} {}", k.code(), k.what(v), k.place, k.who(), k.ticket, k.solution));
+        words.split(' ').all(|w| text.contains(w))
+    }
+}
+
+fn list(v: &Visit) -> Result<Answer> {
+    let all = chosen(v)?;
+    let (n, open) = (all.len(), all.iter().filter(|k| k.ended.is_none()).count());
+    let rows = all
+        .iter()
+        .take(ROWS)
+        .map(|k| {
+            row(&[
+                k.mark(v).html(),
+                two(link(&k.link(), &k.what(v)), &format!("{} · {}", k.code(), k.place)),
+                plain(&moment(v, k.began)),
+                match k.ended {
+                    Some(t) => plain(&v.lang.span(t - k.began)),
+                    None => Mark(Look::Bad, say!(v, "Đang mở", "Open")).html(),
+                },
+                plain(&due_text(v, k)),
+                if k.taken.is_none() && k.ended.is_none() { plain(&say!(v, "Chưa có người nhận", "Not taken yet")) } else { plain(k.who()) },
+            ])
+        })
+        .collect();
+    let heads = [
+        say!(v, "Mức", "Level"),
+        say!(v, "Sự cố", "Incident"),
+        say!(v, "Bắt đầu", "Began"),
+        say!(v, "Kéo dài", "Lasted"),
+        say!(v, "Thời hạn", "Limit"),
+        say!(v, "Người nhận", "Taken by"),
+    ];
+    let states = [("", say!(v, "Tất cả", "All")), ("open", say!(v, "Đang mở", "Open")), ("ended", say!(v, "Đã kết thúc", "Ended"))];
+    let lengths = [
+        ("7", say!(v, "7 ngày", "7 days")),
+        ("30", say!(v, "30 ngày", "30 days")),
+        ("90", say!(v, "90 ngày", "90 days")),
+        ("365", say!(v, "1 năm", "1 year")),
+        ("0", say!(v, "Từ trước đến nay", "Everything")),
+    ];
+    let days = if v.sent.get("days").is_empty() { "30" } else { v.sent.get("days") };
+    let find = html!(
+        "<form method=\"get\" class=\"inline\"><div>{}</div><div>{}</div><div>{}</div>{}</form>",
+        field("q", &say!(v, "Tìm", "Find"), v.sent.get("q"), ""),
+        choice("state", &say!(v, "Trạng thái", "State"), v.sent.get("state"), states.iter().map(|(k, t)| (k.to_string(), t.as_str()))),
+        choice("days", &say!(v, "Thời gian", "Time"), days, lengths.iter().map(|(k, t)| (k.to_string(), t.as_str()))),
+        button(&say!(v, "Lọc", "Filter"), false)
+    );
+    let again = query(&[("q", v.sent.get("q")), ("state", v.sent.get("state")), ("days", days)]);
+    let mut right = link_button(&format!("/incidents/export?{again}"), &say!(v, "Xuất danh sách", "Export the list"));
+    if v.may(Role::Operator) {
+        right.push(link_button("/incidents/new", &say!(v, "Mở sự cố", "Open an incident")));
+    }
+    let mut sub = say!(v, "{n} sự cố, {open} đang mở", "{n} incidents, {open} open");
+    if n > ROWS {
+        sub += &say!(v, ". Trang này hiện {ROWS} sự cố đầu, bản xuất có đủ", ". This page shows the first {ROWS}, the export has them all");
+    }
+    let nothing = say!(v, "Không có sự cố nào trong khoảng này.", "No incident in this time.");
+    Ok(Answer::Page(Page {
+        title: say!(v, "Sự cố", "Incidents"),
+        sub: plain(&sub),
+        right,
+        body: html!(
+            "<section class=\"card\">{}</section><section class=\"card\">{}</section>",
+            find,
+            table(&heads.each_ref().map(String::as_str), rows, &nothing)
+        ),
+        ..Page::default()
+    }))
+}
+
+fn export(v: &Visit) -> Result<Answer> {
+    let at = |t: Option<i64>| t.map(|t| text::local(t).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+    let mut out = String::from("\u{feff}");
+    out += &text::csv_line(
+        &v.lang
+            .pick((
+                "Mã|Mức|Sự cố|Nơi|Số thiết bị|Bắt đầu|Nhận lúc|Người nhận|Báo tuyến trên lúc|Phiếu tuyến trên|Kết thúc|Số phút|Đúng hạn|Cách khắc phục",
+                "Code|Level|Incident|Place|Devices|Began|Taken at|Taken by|Escalated at|Ticket of the next level|Ended|Minutes|In time|Solution",
+            ))
+            .split('|')
+            .collect::<Vec<_>>(),
+    );
+    for k in chosen(v)? {
+        let minutes = k.ended.map(|t| ((t - k.began) as f64 / 60_000.0).round().to_string()).unwrap_or_default();
+        out += &text::csv_line(&[
+            &k.code(),
+            level_name(v, k.severity),
+            &k.what(v),
+            &k.place,
+            &k.devices.to_string(),
+            &at(Some(k.began)),
+            &at(k.taken.as_ref().map(|t| t.0)),
+            k.who(),
+            &at(k.told.as_ref().map(|t| t.0)),
+            &k.ticket,
+            &at(k.ended),
+            &minutes,
+            v.lang.pick(if k.late(v.now) { ("không", "no") } else { ("có", "yes") }),
+            &k.solution,
+        ]);
+    }
+    Ok(Answer::File { name: format!("su-co-{}.csv", text::day(v.now)), kind: "text/csv; charset=utf-8", bytes: out.into_bytes() })
+}
+
+/// What happened, oldest first: the marks of the incident itself and what people wrote.
+fn story(v: &Visit, k: &Full) -> Result<Html> {
+    let mut all: Vec<(i64, i64, Html)> = Vec::new();
+    all.push((
+        k.began,
+        0,
+        match &k.opened_by {
+            Some(who) => html!("<b>{}</b> {}", who, say!(v, "mở sự cố.", "opened the incident.")),
+            None => plain(&say!(v, "Phần mềm thấy thiết bị không phản hồi và mở sự cố.", "The devices did not answer; the software opened the incident.")),
+        },
+    ));
+    if let Some((t, who)) = &k.taken {
+        all.push((*t, 1, html!("<b>{}</b> {}", who, say!(v, "nhận xử lý.", "took it."))));
+    }
+    if let Some((t, who)) = &k.told {
+        let ticket = if k.ticket.is_empty() { String::new() } else { format!(" ({})", k.ticket) };
+        all.push((*t, 2, html!("<b>{}</b> {}{}.", who, say!(v, "báo tuyến trên", "escalated it"), ticket)));
+    }
+    let mut notes = v.db.prepare_cached("SELECT id,at,who,kind,text FROM incidents_note WHERE incident=?1")?;
+    let notes = notes
+        .query_map([k.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, at, who, kind, words) in notes {
+        let did = match kind.as_str() {
+            "level" => say!(v, "đổi mức:", "changed the level:"),
+            "over" => say!(v, "nhận thay.", "took it over."),
+            _ => ":".into(),
+        };
+        let gap = if did == ":" { "" } else { " " };
+        all.push((at, 10 + id, html!("<b>{}</b>{}{} <span class=\"said\">{}</span>", who, gap, did, words)));
+    }
+    if let Some(t) = k.ended {
+        let how = match &k.ended_by {
+            Some(who) => html!("<b>{}</b> {}", who, say!(v, "kết thúc sự cố.", "closed the incident.")),
+            None => plain(&say!(v, "Mọi thiết bị đã phản hồi lại, sự cố kết thúc.", "All devices answer again; the incident is over.")),
+        };
+        all.push((t, i64::MAX, how));
+    }
+    all.sort_by_key(|(at, order, _)| (*at, *order));
+    Ok(all.into_iter().map(|(at, _, what)| html!("<li><time>{}</time>{}</li>", moment(v, at), what)).collect())
+}
+
+fn case(v: &Visit) -> Result<Answer> {
+    let Some(id) = v.id else { return Ok(Answer::Missing) };
+    let Some(k) = one(v, id)? else {
+        // It was joined with another one: that is where its story goes on.
+        let into: Option<i64> =
+            v.db.query_row("SELECT b.id FROM incidents_case a JOIN incidents_case b ON b.ref=a.joined WHERE a.id=?1", [id], |r| r.get(0)).optional()?;
+        return Ok(into.map_or(Answer::Missing, |i| Answer::Go(format!("/incidents/case/{i}"))));
+    };
+    let mut facts = Html::new();
+    let mut fact = |name: String, value: Html| facts.push(html!("<dt>{}</dt><dd>{}</dd>", name, value));
+    fact(say!(v, "Mức", "Level"), k.mark(v).html());
+    if !k.place.is_empty() {
+        fact(say!(v, "Nơi", "Place"), plain(&k.place));
+    }
+    fact(say!(v, "Bắt đầu", "Began"), plain(&moment(v, k.began)));
+    match k.ended {
+        Some(t) => fact(say!(v, "Kết thúc", "Ended"), plain(&format!("{} ({})", moment(v, t), v.lang.span(t - k.began)))),
+        None => fact(say!(v, "Khắc phục trước", "To be over by"), plain(&format!("{} · {}", moment(v, k.due), due_text(v, &k)))),
+    }
+    let taken = match &k.taken {
+        Some((_, who)) => plain(who),
+        None if k.ended.is_some() => plain(&say!(v, "Không ai nhận", "Nobody")),
+        None => {
+            let by = moment(v, k.take_by);
+            plain(&say!(v, "Chưa có, cần nhận trước {by}", "Nobody yet, due by {by}"))
+        }
+    };
+    fact(say!(v, "Người nhận", "Taken by"), taken);
+    if !k.ticket.is_empty() {
+        fact(say!(v, "Phiếu của tuyến trên", "Ticket of the next level"), plain(&k.ticket));
+    }
+
+    let mut left = card(&say!(v, "Diễn biến", "Story"), html!("<ul class=\"log\">{}</ul>", story(v, &k)?));
+    if !k.solution.is_empty() {
+        left.push(card(&say!(v, "Cách khắc phục", "Solution"), html!("<p class=\"said\">{}</p>", k.solution)));
+    }
+    if v.may(Role::Operator) {
+        left.push(card(
+            &say!(v, "Ghi thêm", "Add a note"),
+            form(
+                "incidents/note",
+                html!(
+                    "{}{}{}",
+                    hidden("id", k.id),
+                    area("text", &say!(v, "Đã thấy hoặc đã làm gì", "What was seen or done"), ""),
+                    button(&say!(v, "Ghi", "Write"), false)
+                ),
+            ),
+        ));
+    }
+    let mut right = card(&say!(v, "Thông tin", "Facts"), html!("<dl>{}</dl>", facts));
+    right.push(devices_card(v, &k)?);
+    if v.may(Role::Operator) {
+        right.push(work(v, &k));
+    }
+    let mut buttons = Html::new();
+    if v.may(Role::Operator) && k.ended.is_none() && k.who() != v.who.name {
+        let name = if k.taken.is_none() { say!(v, "Nhận xử lý", "Take it") } else { say!(v, "Nhận thay", "Take it over") };
+        buttons = form("incidents/take", html!("{}{}", hidden("id", k.id), button(&name, k.taken.is_none())));
+    }
+    Ok(Answer::Page(Page {
+        title: k.what(v),
+        sub: plain(&k.code()),
+        mark: match k.ended {
+            None => Mark(Look::Bad, say!(v, "Đang mở", "Open")).html(),
+            Some(_) => Mark(Look::Good, say!(v, "Đã kết thúc", "Ended")).html(),
+        },
+        right: buttons,
+        body: html!("<div class=\"grid g3\"><div>{}</div><div>{}</div></div>", left, right),
+    }))
+}
+
+fn devices_card(v: &Visit, k: &Full) -> Result<Html> {
+    let mut all = v.db.prepare_cached(
+        "SELECT a.id,a.name,z.name||', '||s.name FROM incidents_device d JOIN base_asset a ON a.id=d.asset
+         JOIN base_zone z ON z.id=a.zone JOIN base_site s ON s.id=z.site WHERE d.incident=?1 ORDER BY s.pos,z.pos,a.name",
+    )?;
+    let rows: Vec<Html> = all
+        .query_map([k.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .map(|(id, name, place)| html!("<li>{}</li>", two(link(&format!("/base/device/{id}"), &name), &place)))
+        .collect();
+    if rows.is_empty() {
+        return Ok(Html::new());
+    }
+    let n = rows.len();
+    Ok(card(&say!(v, "Thiết bị ({n})", "Devices ({n})"), html!("<ul class=\"log\">{}</ul>", rows.into_iter().collect::<Html>())))
+}
+
+/// What can still be done, in the order in which it is usually done.
+fn work(v: &Visit, k: &Full) -> Html {
+    let id = || hidden("id", k.id);
+    let mut out = Html::new();
+    if k.told.is_none() || k.ticket.is_empty() {
+        let name = if k.told.is_none() { say!(v, "Đã báo tuyến trên", "Escalated") } else { say!(v, "Lưu số phiếu", "Save the ticket") };
+        out.push(card(
+            &say!(v, "Báo tuyến trên", "Escalate"),
+            form(
+                "incidents/tell",
+                html!(
+                    "{}{}{}",
+                    id(),
+                    field(
+                        "ticket",
+                        &say!(v, "Số phiếu", "Ticket number"),
+                        "",
+                        &say!(v, "Có thể để trống và điền sau.", "May stay empty and be filled in later.")
+                    ),
+                    button(&name, false)
+                ),
+            ),
+        ));
+    }
+    if k.ended.is_none() {
+        let levels = [URGENT, HIGH, NORMAL];
+        out.push(card(
+            &say!(v, "Đổi mức", "Change the level"),
+            form(
+                "incidents/level",
+                html!(
+                    "{}{}{}{}",
+                    id(),
+                    choice("severity", &say!(v, "Mức", "Level"), &k.severity.to_string(), levels.iter().map(|n| (n.to_string(), level_name(v, *n)))),
+                    field("why", &say!(v, "Lý do", "Reason"), "", ""),
+                    button(&say!(v, "Đổi mức", "Change"), false)
+                ),
+            ),
+        ));
+    }
+    let fixed = area("solution", &say!(v, "Cách khắc phục", "Solution"), &k.solution);
+    if k.ended.is_none() && k.reference.is_none() {
+        out.push(card(
+            &say!(v, "Kết thúc", "Close"),
+            form("incidents/close", html!("{}{}{}", id(), fixed, button(&say!(v, "Kết thúc sự cố", "Close the incident"), true))),
+        ));
+    } else {
+        let hint = if k.ended.is_none() {
+            html!(
+                "<p class=\"hint\">{}</p>",
+                say!(v, "Sự cố tự kết thúc khi mọi thiết bị phản hồi lại.", "The incident ends by itself when all devices answer again.")
+            )
+        } else {
+            Html::new()
+        };
+        out.push(card(
+            &say!(v, "Cách khắc phục", "Solution"),
+            html!("{}{}", hint, form("incidents/solution", html!("{}{}{}", id(), fixed, button(&say!(v, "Lưu", "Save"), false)))),
+        ));
+    }
+    out
+}
+
+fn new(v: &Visit) -> Result<Answer> {
+    let levels = [URGENT, HIGH, NORMAL];
+    let begun = [
+        (0, say!(v, "Bây giờ", "Now")),
+        (15, say!(v, "15 phút trước", "15 min ago")),
+        (60, say!(v, "1 giờ trước", "1 hour ago")),
+        (240, say!(v, "4 giờ trước", "4 hours ago")),
+        (1440, say!(v, "1 ngày trước", "1 day ago")),
+    ];
+    let severity = NORMAL.to_string();
+    let fields = html!(
+        "{}{}{}{}{}{}",
+        field(
+            "title",
+            &say!(v, "Chuyện gì xảy ra", "What happened"),
+            "",
+            &say!(v, "Ví dụ: Máy in tòa A in mờ.", "For example: the printer in building A prints faintly.")
+        ),
+        choice("severity", &say!(v, "Mức", "Level"), &severity, levels.iter().map(|n| (n.to_string(), level_name(v, *n)))),
+        choice("ago", &say!(v, "Bắt đầu", "Began"), "0", begun.iter().map(|(m, t)| (m.to_string(), t.as_str()))),
+        field("device", &say!(v, "Tên thiết bị", "Name of the device"), v.sent.get("device"), &say!(v, "Có thể để trống.", "May stay empty.")),
+        field("place", &say!(v, "Nơi", "Place"), "", &say!(v, "Để trống thì lấy khu vực của thiết bị.", "When empty, the area of the device is taken.")),
+        button(&say!(v, "Mở sự cố", "Open the incident"), true)
+    );
+    Ok(Answer::Page(Page {
+        title: say!(v, "Mở sự cố", "Open an incident"),
+        sub: plain(&say!(
+            v,
+            "Dành cho việc phần mềm không tự thấy. Mất kết nối thì phần mềm tự mở.",
+            "For what the software cannot see. It opens an incident by itself when a connection is lost."
+        )),
+        body: html!("<section class=\"card\">{}</section>", form("incidents/open", fields)),
+        ..Page::default()
+    }))
+}
+
+// ---- what a person does
+
+fn back(k: &Full) -> Result<Done> {
+    Ok(Done::Go(k.link()))
+}
+
+/// A text of a form, not too long. `need` says that it must not be empty.
+fn words<'a>(v: &'a Visit, name: &str, need: bool) -> Result<&'a str> {
+    let text = v.sent.get(name);
+    if need && text.is_empty() {
+        return Err(refuse("Hãy điền nội dung.", "Please fill in the text."));
+    }
+    if text.chars().count() > LONGEST {
+        return Err(refuse(format!("Nội dung dài quá {LONGEST} ký tự."), format!("The text is longer than {LONGEST} characters.")));
+    }
+    Ok(text)
+}
+
+fn write(v: &Visit, k: &Full, kind: &str, text: &str, action: &str) -> Result<()> {
+    v.db.execute("INSERT INTO incidents_note(incident,at,who,kind,text) VALUES(?1,?2,?3,?4,?5)", params![k.id, v.now, v.who.name, kind, text])?;
+    log(v, k, action, "")
+}
+
+fn log(v: &Visit, k: &Full, action: &str, detail: &str) -> Result<()> {
+    db::audit(v.db, v.now, &v.who.name, action, &format!("incident:{}", k.id), detail)
+}
+
+fn severity(v: &Visit) -> Result<i64> {
+    let n = v.number("severity")?;
+    if (URGENT..=NORMAL).contains(&n) { Ok(n) } else { Err(refuse("Mức này không có.", "There is no such level.")) }
+}
+
+fn still_open(k: &Full) -> Result<()> {
+    if k.ended.is_some() { Err(refuse("Sự cố đã kết thúc.", "The incident is over.")) } else { Ok(()) }
+}
+
+fn take_it(v: &Visit) -> Result<Done> {
+    let k = wanted(v)?;
+    still_open(&k)?;
+    if !take(v.db, v.now, &v.who.name, k.id)? && k.who() != v.who.name {
+        v.db.execute("UPDATE incidents_case SET taken_by=?2 WHERE id=?1", params![k.id, v.who.name])?;
+        write(v, &k, "over", "", "incident.over")?;
+    }
+    back(&k)
+}
+
+fn tell_it(v: &Visit) -> Result<Done> {
+    let k = wanted(v)?;
+    let ticket = v.sent.get("ticket");
+    if ticket.chars().count() > 60 {
+        return Err(refuse("Số phiếu dài quá 60 ký tự.", "The ticket number is longer than 60 characters."));
+    }
+    let first = tell(v.db, v.now, &v.who.name, k.id)?;
+    if !ticket.is_empty() && ticket != k.ticket {
+        v.db.execute("UPDATE incidents_case SET ticket=?2 WHERE id=?1", params![k.id, ticket])?;
+        if !first {
+            log(v, &k, "incident.tell", ticket)?;
+        }
+    }
+    back(&k)
+}
+
+fn note(v: &Visit) -> Result<Done> {
+    let k = wanted(v)?;
+    write(v, &k, "note", words(v, "text", true)?, "incident.note")?;
+    back(&k)
+}
+
+fn level(v: &Visit) -> Result<Done> {
+    let k = wanted(v)?;
+    still_open(&k)?;
+    let (to, why) = (severity(v)?, words(v, "why", true)?);
+    if to != k.severity {
+        v.db.execute("UPDATE incidents_case SET severity=?2,level_by=?3 WHERE id=?1", params![k.id, to, v.who.name])?;
+        write(v, &k, "level", &format!("{} → {}. {why}", level_name(v, k.severity), level_name(v, to)), "incident.level")?;
+    }
+    back(&k)
+}
+
+fn open(v: &Visit) -> Result<Done> {
+    let (title, name) = (v.sent.get("title"), v.sent.get("device"));
+    if title.is_empty() || title.chars().count() > 200 {
+        return Err(refuse("Hãy ghi chuyện gì xảy ra, tối đa 200 ký tự.", "Say what happened, in at most 200 characters."));
+    }
+    let device = if name.is_empty() {
+        None
+    } else {
+        let mut all = v.db.prepare("SELECT id,zone,name FROM base_asset WHERE removed IS NULL")?;
+        let all = all.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        let found = all.into_iter().find(|(_, _, n)| fold(n) == fold(name)).map(|(id, zone, _)| (id, zone));
+        Some(found.ok_or_else(|| refuse(format!("Không có thiết bị tên {name}."), format!("There is no device called {name}.")))?)
+    };
+    let mut place = v.sent.get("place").chars().take(120).collect::<String>();
+    if let (true, Some((_, zone))) = (place.is_empty(), device) {
+        place = v.db.query_row("SELECT z.name||', '||s.name FROM base_zone z JOIN base_site s ON s.id=z.site WHERE z.id=?1", [zone], |r| r.get(0))?;
+    }
+    let began = v.now - v.number("ago")?.clamp(0, 7 * 1440) * base::MINUTE;
+    v.db.execute(
+        "INSERT INTO incidents_case(place,title,severity,began,opened_by) VALUES(?1,?2,?3,?4,?5)",
+        params![place, title, severity(v)?, began, v.who.name],
+    )?;
+    let id = v.db.last_insert_rowid();
+    if let Some((asset, _)) = device {
+        v.db.execute("INSERT INTO incidents_device VALUES(?1,?2)", [id, asset])?;
+    }
+    db::audit(v.db, v.now, &v.who.name, "incident.open", &format!("incident:{id}"), title)?;
+    Ok(Done::Go(format!("/incidents/case/{id}")))
+}
+
+fn close(v: &Visit) -> Result<Done> {
+    let k = wanted(v)?;
+    still_open(&k)?;
+    if k.reference.is_some() {
+        return Err(refuse(
+            "Thiết bị vẫn chưa phản hồi. Sự cố tự kết thúc khi thiết bị phản hồi lại.",
+            "The devices still do not answer. The incident ends by itself when they do.",
+        ));
+    }
+    v.db.execute(
+        "UPDATE incidents_case SET ended=MAX(began,?2),ended_by=?3,solution=?4 WHERE id=?1",
+        params![k.id, v.now, v.who.name, words(v, "solution", true)?],
+    )?;
+    log(v, &k, "incident.close", "")?;
+    back(&k)
+}
+
+fn solution(v: &Visit) -> Result<Done> {
+    let k = wanted(v)?;
+    v.db.execute("UPDATE incidents_case SET solution=?2 WHERE id=?1", params![k.id, words(v, "solution", true)?])?;
+    log(v, &k, "incident.solution", "")?;
+    back(&k)
+}
+
+// ---- shares of other pages
+
+fn todo(v: &Visit) -> Result<Vec<Todo>> {
+    Ok(load(v, "ended IS NULL", [])?
+        .into_iter()
+        .map(|k| {
+            let (code, since) = (k.code(), moment(v, k.began));
+            Todo {
+                mark: k.mark(v),
+                what: k.what(v),
+                sub: say!(v, "Sự cố {code} từ {since}", "Incident {code} since {since}"),
+                link: k.link(),
+                due: Some(k.due),
+                due_text: due_text(v, &k),
+                who: if k.taken.is_none() { say!(v, "Chưa có người nhận", "Not taken yet") } else { k.who().into() },
+            }
+        })
+        .collect())
+}
+
+fn figures(v: &Visit) -> Result<Vec<Figure>> {
+    let all = load(v, "(ended IS NULL OR began>=?1)", [v.now - 30 * DAY])?;
+    let open = all.iter().filter(|k| k.ended.is_none()).count();
+    let ended: Vec<_> = all.iter().filter(|k| k.ended.is_some()).collect();
+    let mut out = vec![Figure {
+        value: open.to_string(),
+        name: say!(v, "sự cố đang mở", "open incidents"),
+        sub: say!(v, "xem danh sách", "see the list"),
+        link: Some("/incidents/list?state=open".into()),
+    }];
+    if !ended.is_empty() {
+        let (n, good) = (ended.len(), ended.iter().filter(|k| !k.late(v.now)).count());
+        out.push(Figure {
+            value: format!("{good}/{n}"),
+            name: say!(v, "sự cố xử lý đúng hạn", "incidents over in time"),
+            sub: say!(v, "trong 30 ngày", "in 30 days"),
+            link: Some("/incidents/list".into()),
+        });
+    }
+    Ok(out)
+}
+
+fn about(v: &Visit, device: i64) -> Result<Vec<Line>> {
+    let all = load(v, "id IN (SELECT incident FROM incidents_device WHERE asset=?1) ORDER BY began DESC LIMIT 5", [device])?;
+    Ok(all
+        .into_iter()
+        .map(|k| {
+            let since = moment(v, k.began);
+            Line {
+                kind: say!(v, "Sự cố", "Incident"),
+                text: k.what(v),
+                sub: k.ended.map_or_else(|| say!(v, "từ {since}", "since {since}"), |t| format!("{since} · {}", v.lang.span(t - k.began))),
+                link: Some(k.link()),
+                mark: k.ended.is_none().then(|| k.mark(v)),
+            }
+        })
+        .collect())
+}
+
+fn search(v: &Visit, words: &str) -> Result<Vec<Hit>> {
+    Ok(load(v, "began>=?1 ORDER BY began DESC", [v.now - 2 * 366 * 24 * HOUR])?
+        .into_iter()
+        .filter(|k| found(v, k, words))
+        .take(20)
+        .map(|k| Hit { kind: say!(v, "Sự cố", "Incident"), text: k.what(v), sub: format!("{} · {}", k.code(), moment(v, k.began)), link: k.link() })
+        .collect())
+}

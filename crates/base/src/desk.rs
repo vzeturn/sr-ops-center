@@ -293,6 +293,16 @@ pub fn field(name: &str, label: &str, value: &str, hint: &str) -> Html {
     )
 }
 
+/// Several lines of text to fill in.
+pub fn area(name: &str, label: &str, value: &str) -> Html {
+    html!("<label for=\"{}\">{}</label><textarea id=\"{}\" name=\"{}\" class=\"short\">{}</textarea>", name, label, name, name, value)
+}
+
+/// The part of an address after "?".
+pub fn query(fields: &[(&str, &str)]) -> String {
+    form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish()
+}
+
 pub fn choice<'a>(name: &str, label: &str, now: &str, all: impl IntoIterator<Item = (String, &'a str)>) -> Html {
     let options: Html = all
         .into_iter()
@@ -311,6 +321,23 @@ pub fn link_button(to: &str, text: &str) -> Html {
 
 pub fn card(title: &str, body: Html) -> Html {
     html!("<section class=\"card\"><h2>{}</h2>{}</section>", title, body)
+}
+
+pub fn row(cells: &[Html]) -> Html {
+    html!("<tr>{}</tr>", cells.iter().map(|c| html!("<td>{}</td>", c)).collect::<Html>())
+}
+
+pub fn link(to: &str, text: &str) -> Html {
+    html!("<a href=\"{}\">{}</a>", to, text)
+}
+
+pub fn plain(text: &str) -> Html {
+    html!("{}", text)
+}
+
+/// Two lines in one cell: what it is, and the detail below.
+pub fn two(first: Html, second: &str) -> Html {
+    if second.is_empty() { first } else { html!("{}<br><span class=\"sub\">{}</span>", first, second) }
 }
 
 /// A table with its headings, or a sentence when there is nothing to show.

@@ -148,7 +148,7 @@ pub fn record(db: &Connection, now: i64, park: &Park, silent: &HashMap<i64, i64>
                     now,
                     "fault.began",
                     &format!("fault:{id}"),
-                    &json!({"began": began, "place": place, "major": g.major, "everything": g.everything, "devices": g.devices.len()}),
+                    &json!({"began": began, "place": place, "major": g.major, "everything": g.everything, "devices": g.devices.len(), "assets": g.devices}),
                 )?;
                 id
             }
@@ -170,7 +170,11 @@ pub fn record(db: &Connection, now: i64, park: &Park, silent: &HashMap<i64, i64>
         for z in &g.zones {
             db.execute("INSERT OR IGNORE INTO monitor_fault_zone VALUES(?1,?2)", [fault, *z])?;
         }
-        for id in g.devices.iter().filter(|id| !fault_of.contains_key(id)) {
+        let more: Vec<i64> = g.devices.iter().copied().filter(|id| !fault_of.contains_key(id)).collect();
+        if !known.is_empty() && !more.is_empty() {
+            db::event(db, now, "fault.more", &format!("fault:{fault}"), &json!({"assets": more}))?;
+        }
+        for id in &more {
             db.execute("INSERT INTO monitor_loss(asset,fault,began) VALUES(?1,?2,?3)", params![id, fault, silent[id]])?;
         }
         touched.remove(&fault);

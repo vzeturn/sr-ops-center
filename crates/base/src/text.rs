@@ -34,6 +34,15 @@ pub fn fold(s: &str) -> String {
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// One line of a CSV file. A text that a spreadsheet would calculate is marked as text.
+pub fn csv_line(cells: &[&str]) -> String {
+    let cell = |s: &&str| {
+        let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
+        if s.contains([',', ';', '"', '\n', '\r', '\t']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
+    };
+    cells.iter().map(cell).collect::<Vec<_>>().join(",") + "\r\n"
+}
+
 /// A space that keeps a number with its word.
 const NB: char = '\u{a0}';
 

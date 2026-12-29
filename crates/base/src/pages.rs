@@ -61,23 +61,6 @@ pub const DESK: Part = Part {
     ..Part::EMPTY
 };
 
-fn row(cells: &[Html]) -> Html {
-    html!("<tr>{}</tr>", cells.iter().map(|c| html!("<td>{}</td>", c)).collect::<Html>())
-}
-
-fn link(to: &str, text: &str) -> Html {
-    html!("<a href=\"{}\">{}</a>", to, text)
-}
-
-fn plain(text: &str) -> Html {
-    html!("{}", text)
-}
-
-/// Two lines in one cell: what it is, and the detail below.
-fn two(first: Html, second: &str) -> Html {
-    if second.is_empty() { first } else { html!("{}<br><span class=\"sub\">{}</span>", first, second) }
-}
-
 pub fn overview(v: &Visit) -> Result<Answer> {
     if v.may(Role::Admin) && !user::setup_done(v.db)? {
         return Ok(Answer::Go("/base/setup".into()));
@@ -1183,6 +1166,12 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "module.off" => ("tắt phần", "switched a part off"),
         "incident.take" => ("nhận xử lý sự cố", "took the incident"),
         "incident.tell" => ("báo tuyến trên", "escalated it"),
+        "incident.open" => ("mở sự cố", "opened the incident"),
+        "incident.close" => ("kết thúc sự cố", "closed the incident"),
+        "incident.note" => ("ghi chú sự cố", "wrote a note on the incident"),
+        "incident.level" => ("đổi mức sự cố", "changed the level of the incident"),
+        "incident.over" => ("nhận thay sự cố", "took the incident over"),
+        "incident.solution" => ("ghi cách khắc phục", "wrote down the solution"),
         other => return other.into(),
     };
     lang.pick(both).into()

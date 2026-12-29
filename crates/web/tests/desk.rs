@@ -359,3 +359,64 @@ async fn settings_are_checked_and_a_part_can_be_switched_off() {
     assert_eq!(s.one("SELECT COUNT(*) FROM base_setting WHERE key='module.risk' AND value='off'"), 1);
     assert_eq!(post(&s, "admin", "/base/module-switch", "module=risk&to=on").await.status, 200);
 }
+
+fn read_events(s: &Site) {
+    let base::job::Work::Short(work) = incidents::MODULE.jobs[0].work else { unreachable!() };
+    work(&mut s.db(), now()).unwrap();
+}
+
+#[tokio::test]
+async fn an_incident_from_the_fault_to_the_solution() {
+    let s = site(true, Some("ok")).await;
+    let (a, b) = (s.one("SELECT MIN(id) FROM base_asset"), s.one("SELECT MAX(id) FROM base_asset"));
+    let tell = |kind: &str, data: base::Value| db::event(&s.db(), now(), kind, "fault:900", &data).unwrap();
+    tell("fault.began", base::json!({"began": now(), "place": "Kho, Tòa B", "major": false, "everything": false, "devices": 1, "assets": [a]}));
+    tell("fault.more", base::json!({"assets": [a, b]}));
+    read_events(&s);
+    let id = s.one("SELECT id FROM incidents_case WHERE ref='fault:900'");
+    let page = format!("/incidents/case/{id}");
+    let act = async |who: &str, path: &str, more: &str| post(&s, who, &format!("/incidents/{path}"), &format!("id={id}&{more}")).await.status;
+    let r = get(&s, "reader", &page).await;
+    assert!(
+        r.body.contains("Thiết bị (2)") && r.body.contains("Chưa có, cần nhận trước") && !r.body.contains("incidents/take"),
+        "a reader sees, and changes nothing"
+    );
+    assert_eq!(act("operator", "take", "").await, 200);
+    assert_eq!(act("admin", "take", "").await, 200, "somebody else goes on with it");
+    assert_eq!(act("operator", "tell", "ticket=INC0001").await, 200);
+    assert_eq!(act("operator", "note", "text=%3Cb%3Ehong%3C%2Fb%3E").await, 200);
+    assert_eq!(act("operator", "note", "text=").await, 422);
+    assert_eq!(act("operator", "level", "severity=1&why=").await, 422, "a level is changed with a reason");
+    assert_eq!(act("operator", "level", "severity=7&why=x").await, 422);
+    assert_eq!(act("operator", "level", "severity=1&why=line+1+stands").await, 200);
+    assert_eq!(act("operator", "close", "solution=x").await, 422, "the devices are still silent");
+    let r = get(&s, "reader", &page).await;
+    for want in ["INC0001", "&lt;b&gt;hong", "line 1 stands", "nhận thay"] {
+        assert!(r.body.contains(want), "{want}");
+    }
+    assert!(get(&s, "reader", "/").await.body.contains(&page), "it waits on the first page");
+    assert!(get(&s, "reader", &format!("/base/device/{b}")).await.body.contains(&page));
+    assert!(get(&s, "reader", "/base/search?q=inc0001").await.body.contains(&page));
+    tell("fault.ended", base::json!({"ended": now()}));
+    read_events(&s);
+    assert_eq!(act("operator", "take", "").await, 422, "it is over");
+    assert_eq!(act("operator", "solution", "solution=%3DSUM(1)").await, 200);
+    let r = get(&s, "reader", "/incidents/export?days=7").await;
+    assert!(r.body.contains("'=SUM(1)") && r.body.contains("INC0001"));
+}
+
+#[tokio::test]
+async fn an_incident_that_a_person_opens_and_closes() {
+    let s = site(true, Some("ok")).await;
+    let open = async |body: &str| post(&s, "operator", "/incidents/open", body).await;
+    assert_eq!(open("title=&severity=3&ago=0").await.status, 422);
+    assert_eq!(open("title=x&severity=3&ago=0&device=nobody").await.status, 422);
+    let name: String = s.db().query_row("SELECT name FROM base_asset LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(open(&format!("title=May+in+mo&severity=3&ago=15&device={name}")).await.status, 200);
+    let id = s.one("SELECT id FROM incidents_case WHERE title='May in mo'");
+    assert_eq!(s.one("SELECT COUNT(*) FROM incidents_case WHERE title='May in mo' AND place<>'' AND ref IS NULL"), 1);
+    assert_eq!(post(&s, "operator", "/incidents/close", &format!("id={id}&solution=")).await.status, 422);
+    assert_eq!(post(&s, "operator", "/incidents/close", &format!("id={id}&solution=thay+muc")).await.status, 200);
+    assert!(get(&s, "reader", "/incidents/list?state=ended").await.body.contains("May in mo"));
+    assert!(!get(&s, "reader", "/incidents/list?state=open").await.body.contains("May in mo"));
+}
