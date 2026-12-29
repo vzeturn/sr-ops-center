@@ -1,5 +1,6 @@
 //! Risks, the actions and controls that belong to them, and proposals to change a level.
 
+mod old;
 mod pages;
 mod register;
 
@@ -28,6 +29,7 @@ pub const MODULE: Module = Module {
     }),
     jobs: &[],
     desk: None,
+    old: &[old::GRC],
 };
 
 /// The product of likelihood and impact from which a risk is medium, high or critical.

@@ -1,6 +1,7 @@
 //! Incidents and response: opens an incident for every fault that is reported, and keeps who did what and when.
 
 mod desk;
+mod old;
 mod pages;
 
 use base::{
@@ -25,6 +26,7 @@ pub const MODULE: Module = Module {
     }),
     jobs: &[Job { name: "incidents.read", every: 2 * SECOND, work: Work::Short(read) }],
     desk: Some(desk::DESK),
+    old: &[old::KUMA],
 };
 
 /// Minutes until somebody has taken an incident and until it is over, from the most urgent to the least.

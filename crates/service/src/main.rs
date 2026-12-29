@@ -15,6 +15,7 @@ const HELP: &str = "sr-ops-service run                                 works unt
 sr-ops-service screen add NAME [vi|en] [SECONDS]   makes a TV screen and shows its address once
 sr-ops-service screen withdraw NUMBER              closes the address of a screen
 sr-ops-service screen list
+sr-ops-service old FILE [go]                       takes over the data of kuma-dash or grc-dashboard; without the word go it only looks
 sr-ops-service setup-code                          makes the code that opens the setup
 sr-ops-service emergency-key                       makes a new emergency key; the old one ends at once";
 
@@ -49,7 +50,7 @@ fn main() -> Result<()> {
         });
         return work(stop);
     }
-    let file = data(&place::folder())?;
+    let mut file = data(&place::folder())?;
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["screen", "add", name, ref more @ ..] => {
             let seconds = more.get(1).map_or(Ok(20), |s| s.parse())?;
@@ -68,6 +69,10 @@ fn main() -> Result<()> {
             for row in all.query_map([], |r| Ok(format!("{}  {}  {}", r.get::<_, i64>(0)?, r.get::<_, String>(2)?, r.get::<_, String>(1)?)))? {
                 println!("{}", row?);
             }
+            Ok(())
+        }
+        ["old", path, ref go @ ..] if matches!(go, [] | ["go"]) => {
+            print!("{}", base::old::take(&mut file, &modules(), Path::new(path), &place::folder(), now(), !go.is_empty())?);
             Ok(())
         }
         // Whoever can write the data on the server may always come in: nobody is locked out for good.
