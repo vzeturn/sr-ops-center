@@ -1,9 +1,14 @@
 //! Asks every device in turn, day and night, and writes down what it hears.
 
-use crate::{EVERY, fault, ping::Pinger, track::Track};
+use crate::{
+    EVERY,
+    check::{Checker, Heard, NAME},
+    fault,
+    track::Track,
+};
 use base::{
     MINUTE, Result, SECOND,
-    asset::Park,
+    asset::{Park, Way, way},
     db, now,
     rusqlite::{Connection, params},
 };
@@ -33,6 +38,8 @@ struct Device {
     ip: Option<(IpAddr, i64)>,
     next: i64,
     asked: bool,
+    /// Why the last look brought no answer.
+    why: String,
     dirty: bool,
 }
 
@@ -88,7 +95,7 @@ impl Keeper {
                 .unwrap_or_default();
             // Spread over the round, so that not all are asked in the same moment.
             let next = now + self.every * (i as i64 % 50) / 50;
-            self.devices.insert(a.id, Device { track, address: a.address.clone(), ip: None, next, asked: false, dirty: true });
+            self.devices.insert(a.id, Device { track, address: a.address.clone(), ip: None, next, asked: false, why: String::new(), dirty: true });
             self.recheck = true;
         }
         for (id, usual) in db
@@ -115,9 +122,10 @@ impl Keeper {
             .collect()
     }
 
-    pub fn answer(&mut self, id: i64, address: &str, at: i64, ms: Option<f64>) {
+    pub fn answer(&mut self, id: i64, address: &str, at: i64, heard: Heard) {
         let Some(d) = self.devices.get_mut(&id).filter(|d| d.address == address) else { return };
-        self.recheck |= d.track.answer(at, ms);
+        self.recheck |= d.track.answer(at, heard.as_ref().ok().copied());
+        d.why = heard.err().unwrap_or_default();
         d.asked = false;
         d.dirty = true;
         d.next = at + if d.track.in_doubt() { DOUBT.min(self.every) } else { self.every };
@@ -143,8 +151,8 @@ impl Keeper {
             }
             if d.dirty {
                 let t = &d.track;
-                tx.prepare_cached("INSERT INTO monitor_state(asset,address,up,since,last_at,last_ms,first_up,slow_since) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT DO UPDATE SET usual_ms=CASE WHEN address=excluded.address THEN usual_ms END, address=excluded.address, up=excluded.up, since=excluded.since, last_at=excluded.last_at, last_ms=excluded.last_ms, first_up=excluded.first_up, slow_since=excluded.slow_since")?
-                    .execute(params![id, d.address, t.up, t.up.map(|_| t.since), (t.last_at > 0).then_some(t.last_at), t.last_ms, t.first_up, t.slow_since])?;
+                tx.prepare_cached("INSERT INTO monitor_state(asset,address,up,since,last_at,last_ms,first_up,slow_since,why) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT DO UPDATE SET usual_ms=CASE WHEN address=excluded.address THEN usual_ms END, address=excluded.address, up=excluded.up, since=excluded.since, last_at=excluded.last_at, last_ms=excluded.last_ms, first_up=excluded.first_up, slow_since=excluded.slow_since, why=excluded.why")?
+                    .execute(params![id, d.address, t.up, t.up.map(|_| t.since), (t.last_at > 0).then_some(t.last_at), t.last_ms, t.first_up, t.slow_since, d.why])?;
             }
         }
         // A maintenance may begin or end without any answer changing.
@@ -177,7 +185,7 @@ impl Keeper {
 
 pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
     let mut db = db::open(&path)?;
-    let pinger = Arc::new(Pinger::new()?);
+    let checker = Arc::new(Checker::new()?);
     let mut keeper = Keeper::start(&db, now())?;
     let (tell, mut told) = mpsc::unbounded_channel();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -199,18 +207,20 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
                     read_at = at;
                 }
                 for (id, address, known) in keeper.due(at) {
-                    let (pinger, tell) = (pinger.clone(), tell.clone());
+                    let (checker, tell) = (checker.clone(), tell.clone());
                     tokio::spawn(async move {
-                        let ip = resolve(&address, known, at).await;
-                        let ms = match ip { Some((ip, _)) => pinger.ask(ip).await, None => Ok(None) };
-                        let _ = tell.send((id, address, ip, now(), ms));
+                        let way = way(&address).unwrap_or(Way::Ping(&address));
+                        let (Way::Ping(host) | Way::Port { host, .. } | Way::Web { host, .. }) = way;
+                        let ip = resolve(host, known, at).await;
+                        let heard = match ip { Some((ip, _)) => checker.ask(way, ip).await, None => Ok(Err(NAME.into())) };
+                        let _ = tell.send((id, address, ip, now(), heard));
                     });
                 }
                 block_in_place(|| keeper.store(&mut db, at))?;
             }
-            Some((id, address, ip, at, ms)) = told.recv() => {
-                match ms {
-                    Ok(ms) => keeper.answer(id, &address, at, ms),
+            Some((id, address, ip, at, heard)) = told.recv() => {
+                match heard {
+                    Ok(heard) => keeper.answer(id, &address, at, heard),
                     // Not the device but this computer could not ask. It says nothing about the device.
                     Err(e) => {
                         let text = e.to_string();
@@ -271,7 +281,7 @@ mod tests {
         while at < until {
             k.reread(db, at).unwrap();
             for a in k.park.assets.clone() {
-                k.answer(a.id, &a.address, at, (!silent(a.id, at)).then_some(1.0));
+                k.answer(a.id, &a.address, at, if silent(a.id, at) { Err("silent".into()) } else { Ok(1.0) });
             }
             k.store(db, at).unwrap();
             at += 10_000;
@@ -471,10 +481,10 @@ mod tests {
         let mut k = Keeper::start(&db, T).unwrap();
         assert_eq!(k.due(T + 10_000).len(), 1);
         assert!(k.due(T + 10_000).is_empty(), "not twice at the same time");
-        k.answer(ids[0][0], "10.0.0.1", T, Some(1.0));
+        k.answer(ids[0][0], "10.0.0.1", T, Ok(1.0));
         assert!(k.due(T + 9_999).is_empty());
         assert_eq!(k.due(T + 10_000).len(), 1);
-        k.answer(ids[0][0], "10.0.0.1", T + 10_000, None);
+        k.answer(ids[0][0], "10.0.0.1", T + 10_000, Err("silent".into()));
         assert_eq!(k.due(T + 12_000).len(), 1);
     }
 }

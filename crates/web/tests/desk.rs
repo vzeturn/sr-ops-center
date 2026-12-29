@@ -298,7 +298,8 @@ async fn a_device_through_its_whole_life() {
     assert!(!r.body.contains("device-out"), "a reader sees no button that is refused");
     for (body, why) in [
         ("name=sw-1&address=10.0.0.9", "Đã có thiết bị"),
-        ("name=x&address=http://a/b", "IP hoặc tên máy"),
+        ("name=x&address=http://a:b@c/d", "IP hoặc tên máy"),
+        ("name=x&address=tcp://a", "tcp://máy:cổng"),
         ("name=x&address=10.0.0.9&behind=none", "Không có thiết bị nào tên"),
         ("id=1&version=2&name=SW-1&address=10.0.0.1&behind=%3Cb%3Epc%3C%2Fb%3E", "đứng sau chính nó"),
         ("id=1&version=1&name=SW-1&address=10.0.0.7", "Người khác vừa sửa"),

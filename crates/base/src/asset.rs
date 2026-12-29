@@ -106,14 +106,55 @@ pub fn check(name: &str, address: &str) -> Result<()> {
     if address.is_empty() {
         return Err(refuse("Thiếu địa chỉ.", "The address is missing."));
     }
-    let letters = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '%');
-    if address.len() > 253 || address.starts_with('-') || !address.chars().all(letters) {
+    if way(address).is_none() {
         return Err(refuse(
-            "Địa chỉ phải là IP hoặc tên máy, không có dấu cách hay đường dẫn.",
-            "The address must be an IP or a host name, without spaces or a path.",
+            "Địa chỉ phải là IP hoặc tên máy. Cổng ghi tcp://máy:cổng, trang web ghi http:// hoặc https:// như trên trình duyệt, không kèm tài khoản, dấu cách hay dấu #.",
+            "The address must be an IP or a host name. A port is written tcp://host:port, a web page http:// or https:// as in the browser, without an account, a space or a #.",
         ));
     }
     Ok(())
+}
+
+/// How a device is asked. The address alone says it, so a list needs no further column.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Way<'a> {
+    Ping(&'a str),
+    Port { host: &'a str, port: u16 },
+    Web { tls: bool, host: &'a str, port: u16, path: &'a str },
+}
+
+/// Nothing if the address is none. An account in it is refused: everybody who may read sees the address.
+pub fn way(address: &str) -> Option<Way<'_>> {
+    let named = |h: &str| {
+        h.len() <= 253
+            && h.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            && h.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    };
+    let v6 = |h: &str| h.parse::<std::net::Ipv6Addr>().is_ok();
+    let Some((scheme, rest)) = address.split_once("://") else {
+        let (ip, scope) = address.split_once('%').unwrap_or((address, "0"));
+        let scoped = v6(ip) && !scope.is_empty() && scope.chars().all(|c| c.is_ascii_alphanumeric());
+        return (named(address) || scoped).then_some(Way::Ping(address));
+    };
+    let (place, path) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let (host, port) = match place.strip_prefix('[') {
+        Some(p) => p.split_once(']').filter(|x| v6(x.0))?,
+        None => Some(place.split_at(place.find(':').unwrap_or(place.len()))).filter(|x| named(x.0))?,
+    };
+    let port = match port.strip_prefix(':') {
+        Some(p) if p.chars().all(|c| c.is_ascii_digit()) => Some(p.parse().ok().filter(|p| *p > 0)?),
+        None if port.is_empty() => None,
+        _ => return None,
+    };
+    if address.len() > 500 || !path.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '#' | '"' | '<' | '>' | '\\')) {
+        return None;
+    }
+    match scheme.to_ascii_lowercase().as_str() {
+        "tcp" if path.is_empty() => Some(Way::Port { host, port: port? }),
+        "http" => Some(Way::Web { tls: false, host, port: port.unwrap_or(80), path }),
+        "https" => Some(Way::Web { tls: true, host, port: port.unwrap_or(443), path }),
+        _ => None,
+    }
 }
 
 pub fn add(db: &Connection, now: i64, zone: i64, name: &str, address: &str) -> Result<i64> {
@@ -141,6 +182,56 @@ pub fn set_behind(db: &Connection, id: i64, front: Option<i64>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_address_says_how_a_device_is_asked() {
+        let web = |tls, host, port, path| Some(Way::Web { tls, host, port, path });
+        for (address, want) in [
+            ("10.0.0.1", Some(Way::Ping("10.0.0.1"))),
+            ("srv-1.example", Some(Way::Ping("srv-1.example"))),
+            ("fe80::1%12", Some(Way::Ping("fe80::1%12"))),
+            ("tcp://srv:1433", Some(Way::Port { host: "srv", port: 1433 })),
+            ("tcp://[fd00::1]:22", Some(Way::Port { host: "fd00::1", port: 22 })),
+            ("http://srv", web(false, "srv", 80, "")),
+            ("HTTPS://srv:8443/a@b?c=1", web(true, "srv", 8443, "/a@b?c=1")),
+            ("https://[fd00::1]/x", web(true, "fd00::1", 443, "/x")),
+            ("https://srv?x", web(true, "srv", 443, "?x")),
+        ] {
+            assert_eq!(way(address), want, "{address}");
+        }
+        for wrong in [
+            "",
+            "-srv",
+            "a b",
+            "a/b",
+            "srv:443",
+            "10.0.0.1%1",
+            "ftp://srv",
+            "tcp://srv",
+            "tcp://srv:0",
+            "tcp://srv:70000",
+            "tcp://srv:+22",
+            "tcp://srv:22/x",
+            "tcp://:22",
+            "http://",
+            "http:///x",
+            "http://user:secret@srv/",
+            "http://user@srv/",
+            "http://srv:/",
+            "http://srv:80x/",
+            "http://srv/a b",
+            "http://srv/#top",
+            "http://srv/\r\nX: y",
+            "http://srv/trang-chủ",
+            "http://[srv]/",
+            "http://[fd00::1/",
+            "http://[fd00::1]x/",
+            "http://-srv/",
+        ] {
+            assert_eq!(way(wrong), None, "{wrong}");
+        }
+        assert_eq!(way(&format!("http://srv/{}", "a".repeat(500))), None);
+    }
 
     #[test]
     fn a_circle_is_refused_and_harmless_in_the_data() {

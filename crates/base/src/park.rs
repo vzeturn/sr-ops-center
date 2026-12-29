@@ -197,8 +197,14 @@ fn kuma(text: &str) -> Result<List> {
             continue;
         }
         let address = match kind {
-            "ping" | "port" => m["hostname"].as_str().unwrap_or("").to_string(),
-            "http" | "keyword" | "json-query" => host_of(m["url"].as_str().unwrap_or("")),
+            "ping" => m["hostname"].as_str().unwrap_or("").to_string(),
+            "port" => {
+                let host = m["hostname"].as_str().unwrap_or("").trim();
+                let host = if host.contains(':') { format!("[{host}]") } else { host.into() };
+                let port = m["port"].as_i64().map(|p| p.to_string());
+                format!("tcp://{host}:{}", port.as_deref().or(m["port"].as_str()).unwrap_or(""))
+            }
+            "http" | "keyword" | "json-query" => page_of(m["url"].as_str().unwrap_or("")),
             other => {
                 list.left.push(note(line, name, format!("Kiểu \"{other}\" chưa đọc được."), format!("Type \"{other}\" is not known here.")));
                 continue;
@@ -210,15 +216,12 @@ fn kuma(text: &str) -> Result<List> {
     Ok(list)
 }
 
-/// "srv" from "https://name:word@srv:8443/path". An IPv6 address comes without its brackets.
-fn host_of(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |x| x.1);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host.rsplit_once('@').map_or(host, |x| x.1);
-    match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or("").into(),
-        None => host.split(':').next().unwrap_or("").into(),
-    }
+/// The page without the sign-in in front of its host and without what follows the question mark: both may hold a secret.
+fn page_of(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.into() };
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let (place, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    format!("{scheme}://{}{path}", place.rsplit_once('@').map_or(place, |x| x.1))
 }
 
 struct Known {
@@ -521,7 +524,8 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(all[0], ("10.0.0.1".into(), "Kho".into()));
-        assert_eq!(all[1], ("intra.local".into(), NOWHERE.1.into()), "no sign-in is taken over");
+        assert_eq!(all[1], ("https://intra.local:8443/x".into(), NOWHERE.1.into()), "no sign-in is taken over");
+        assert_eq!(all[2].0, "tcp://10.0.0.3:1433");
     }
 
     #[test]

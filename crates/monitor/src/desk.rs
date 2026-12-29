@@ -1,7 +1,7 @@
 //! The working pages of monitoring: what is wrong now, one fault, and the report of a month.
 
 use crate::{
-    EVERY, TARGET,
+    EVERY, TARGET, check,
     figures::{self, Fault, Mark as State, Month, Now, month},
 };
 use base::{
@@ -75,6 +75,21 @@ fn word(v: &Visit, state: State) -> Mark {
     }
 }
 
+/// Why a device does not answer, for a person; empty if nobody knows.
+fn reason(v: &Visit, why: &str) -> String {
+    match why {
+        check::SILENT => say!(v, "không trả lời", "no answer"),
+        check::NAME => say!(v, "không tìm thấy tên máy trong mạng", "the host name is not known"),
+        check::REFUSED => say!(v, "cổng không nhận kết nối", "the port takes no connection"),
+        check::TLS => say!(v, "không mở được kết nối HTTPS", "HTTPS cannot be opened"),
+        check::ODD => say!(v, "không trả lời như một trang web", "does not answer like a web page"),
+        _ => match why.strip_prefix(check::HTTP) {
+            Some(n) => say!(v, "trang web báo lỗi {n}", "the web page reports error {n}"),
+            None => String::new(),
+        },
+    }
+}
+
 fn device_link(id: i64, name: &str) -> Html {
     link(&format!("/base/device/{id}"), name)
 }
@@ -110,7 +125,8 @@ fn now(v: &Visit) -> Result<Answer> {
         v.db.prepare_cached("SELECT asset,began FROM monitor_loss WHERE ended IS NULL")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<base::rusqlite::Result<_>>()?;
-    let mut wrong: Vec<_> = n.park.assets.iter().filter(|a| matches!(n.mark(a), State::Bad | State::Slow | State::Maint)).collect();
+    let mut wrong: Vec<_> =
+        n.park.assets.iter().filter(|a| matches!(n.mark(a), State::Bad | State::Slow | State::Maint) || !n.state[&a.id].why.is_empty()).collect();
     wrong.sort_by_key(|a| (std::cmp::Reverse(n.mark(a)), since.get(&a.id).or(n.state[&a.id].slow_since.as_ref()).copied()));
     let rows = wrong
         .iter()
@@ -120,12 +136,13 @@ fn now(v: &Visit) -> Result<Answer> {
                 State::Slow => n.state[&a.id].slow_since,
                 _ => a.maint.map(|m| m.0),
             };
+            let last = &n.state[&a.id];
             row(&[
                 word(v, n.mark(a)).html(),
                 two(device_link(a.id, &names[&a.id]), &places[&a.zone]),
                 plain(&a.address),
                 plain(&from.map(|t| moment(v, t)).unwrap_or_default()),
-                plain(&n.state[&a.id].ms.map(|ms| format!("{} ms", v.lang.num(ms, 0))).unwrap_or_default()),
+                plain(&last.ms.map_or_else(|| reason(v, &last.why), |ms| format!("{} ms", v.lang.num(ms, 0)))),
             ])
         })
         .collect();
@@ -439,7 +456,7 @@ fn about(v: &Visit, device: i64) -> Result<Vec<Line>> {
         out.push(Line {
             kind: kind.clone(),
             text: n.state[&device].ms.map_or_else(
-                || word(v, n.mark(a)).1,
+                || [word(v, n.mark(a)).1, reason(v, &n.state[&device].why)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": "),
                 |ms| {
                     let ms = v.lang.num(ms, 0);
                     say!(v, "Phản hồi trong {ms} ms", "Responds in {ms} ms")

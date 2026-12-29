@@ -32,6 +32,8 @@ pub struct State {
     pub mark: Mark,
     pub ms: Option<f64>,
     pub slow_since: Option<i64>,
+    /// Why there is no answer, if there is none.
+    pub why: String,
 }
 
 /// All devices and their state at this moment.
@@ -43,12 +45,12 @@ pub struct Now {
 impl Now {
     pub fn load(c: &Ctx) -> Result<Now> {
         let park = Park::load(c.db)?;
-        type Row = (Option<bool>, Option<f64>, Option<i64>, Option<i64>);
+        type Row = (Option<bool>, Option<f64>, Option<i64>, Option<i64>, String);
         let mut rows: HashMap<i64, Row> =
             c.db.prepare_cached(
-                "SELECT s.asset,s.up,s.last_ms,s.slow_since,s.last_at FROM monitor_state s JOIN base_asset a ON a.id=s.asset AND a.address=s.address AND a.removed IS NULL",
+                "SELECT s.asset,s.up,s.last_ms,s.slow_since,s.last_at,s.why FROM monitor_state s JOIN base_asset a ON a.id=s.asset AND a.address=s.address AND a.removed IS NULL",
             )?
-            .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))))?
+            .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))))?
             .collect::<Result<_, _>>()?;
         // A device that was left out while the others were measured is not known any more. One that was silent stays silent.
         let since = rows.values().filter_map(|r| r.3).filter(|at| *at <= c.now + 10 * SECOND).max().unwrap_or(0) - crate::pages::patience(c)?;
@@ -56,7 +58,7 @@ impl Now {
             .assets
             .iter()
             .map(|a| {
-                let (up, ms, slow_since, _) = rows.remove(&a.id).filter(|r| r.0 == Some(false) || r.3.is_none_or(|at| at >= since)).unwrap_or_default();
+                let (up, ms, slow_since, _, why) = rows.remove(&a.id).filter(|r| r.0 == Some(false) || r.3.is_none_or(|at| at >= since)).unwrap_or_default();
                 let mark = match up {
                     _ if a.in_maintenance(c.now) => Mark::Maint,
                     None => Mark::Wait,
@@ -64,7 +66,7 @@ impl Now {
                     Some(true) if slow_since.is_some() => Mark::Slow,
                     Some(true) => Mark::Ok,
                 };
-                (a.id, State { mark, ms: ms.filter(|_| up == Some(true)), slow_since })
+                (a.id, State { mark, ms: ms.filter(|_| up == Some(true)), slow_since, why: if up == Some(true) { String::new() } else { why } })
             })
             .collect();
         Ok(Now { park, state })

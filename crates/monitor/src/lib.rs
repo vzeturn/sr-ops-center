@@ -1,5 +1,6 @@
 //! Monitoring with ping alone: which device answers, how fast, and which silent devices are one fault.
 
+mod check;
 mod desk;
 mod engine;
 mod fault;
@@ -18,7 +19,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "monitor",
     name: ("Giám sát", "Monitoring"),
-    migrations: &[TABLES, PAST],
+    migrations: &[TABLES, PAST, WHY],
     wall: Some(Part {
         pages: &[
             Page { id: "infra", name: pages::INFRA, usual: true, build: pages::infra },
@@ -49,6 +50,9 @@ pub const TARGET: (&str, f64) = ("monitor.target_percent", 99.5);
 const PAST: &str = "
 CREATE TABLE monitor_past(asset INTEGER NOT NULL, began INTEGER NOT NULL, ended INTEGER NOT NULL, status INTEGER NOT NULL, PRIMARY KEY(asset, began)) STRICT, WITHOUT ROWID;
 ";
+
+/// Why the last look brought no answer, in one word.
+const WHY: &str = "ALTER TABLE monitor_state ADD COLUMN why TEXT NOT NULL DEFAULT '';";
 
 const TABLES: &str = "
 CREATE TABLE monitor_state(

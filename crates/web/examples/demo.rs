@@ -90,6 +90,28 @@ pub fn fill(c: &mut base::rusqlite::Connection, state: &str, many: usize, t: i64
     Ok(ids)
 }
 
+/// Two pages and a port among the devices of the server room, one of the pages with an error.
+fn checks(c: &base::rusqlite::Connection) -> base::Result<()> {
+    for (i, name, address, why) in [
+        (0, "Trang nội bộ", "https://intranet.example/", ""),
+        (1, "SQL Server", "tcp://sql-1.example:1433", ""),
+        (2, "Trang đặt phòng họp", "https://rooms.example/health", "http 503"),
+    ] {
+        let id: i64 = c.query_row(
+            "SELECT a.id FROM base_asset a JOIN base_zone z ON z.id=a.zone WHERE z.name='Phòng máy' ORDER BY a.id LIMIT 1 OFFSET ?1",
+            [i],
+            |r| r.get(0),
+        )?;
+        c.execute("UPDATE base_asset SET name=?2,address=?3 WHERE id=?1", params![id, name, address])?;
+        c.execute("UPDATE monitor_state SET address=?2,why=?3 WHERE asset=?1", params![id, address, why])?;
+        if !why.is_empty() {
+            c.execute("UPDATE monitor_state SET up=NULL,first_up=NULL,since=NULL,last_ms=NULL WHERE asset=?1", [id])?;
+        }
+    }
+    c.execute("UPDATE monitor_state SET why='silent' WHERE up=0", [])?;
+    Ok(())
+}
+
 /// The usual names say loudly when a wall shows one. For pictures of the working pages they look like those of a real team.
 fn plain_names(c: &base::rusqlite::Connection) -> base::Result<()> {
     let number = |table: &str| format!("(SELECT COUNT(*) FROM {table} o WHERE o.id<{table}.id)");
@@ -156,6 +178,7 @@ fn main() -> Result<()> {
     let ids = fill(&mut c, state, many, t)?;
     if std::env::var_os("DEMO_NAMES").is_some() {
         plain_names(&c)?;
+        checks(&c)?;
     }
     // Only the file: the real service goes on with it.
     if std::env::var_os("DEMO_ONCE").is_some() {
