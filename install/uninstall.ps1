@@ -18,6 +18,8 @@ $known = Get-CimInstance Win32_Service -Filter "Name='$Service'"
 if (-not $known) { Write-Host 'SR Ops Center is not installed here. Nothing was changed.'; exit 1 }
 $folder = Split-Path (Split-Path ($known.PathName -replace '^"([^"]+)".*$', '$1'))
 $kept = "$folder\bin\data-folder.txt", "$folder\before\program\bin\data-folder.txt" | Where-Object { Test-Path $_ } | Select-Object -First 1
+$mark = "$folder\before\not-finished.txt"
+$half = if (Test-Path $mark) { "$(Get-Content $mark -Encoding UTF8 | Select-Object -First 1)".Trim() } else { '' }
 $data = if ($kept) { (Get-Content $kept -Encoding UTF8 | Select-Object -First 1).Trim() } else { '' }
 if ($RemoveData) {
     if (-not $data) { Write-Host "The file $folder\bin\data-folder.txt is gone, so it is not known where the data is. Start this script without -RemoveData."; exit 1 }
@@ -38,4 +40,7 @@ foreach ($d in 'site', 'before', 'bin', 'version.txt', 'uninstall.ps1') { if (Te
 sc.exe delete $Service | Out-Null
 if (-not (Get-ChildItem $folder -Force)) { Remove-Item $folder }
 if ($RemoveData) { Remove-Item $data -Recurse -Force; Write-Host 'Removed, with all data.' }
-else { Write-Host "Removed. The data is still there$(if ($data) { ": $data" })" }
+else {
+    Write-Host "Removed. The data is still there$(if ($data) { ": $data" })"
+    if ($half) { Write-Host "The last update was not finished. If the data is not right, the copy from before that update is in $half" }
+}

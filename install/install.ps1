@@ -25,6 +25,8 @@ param(
     [switch]$AddWindowsFeatures,
     # Leaves the Windows firewall as it is.
     [switch]$NoFirewall,
+    # Goes on with an interrupted update although the product was switched on since. What was written meanwhile is set aside.
+    [switch]$Continue,
     [switch]$Check
 )
 Set-StrictMode -Version 2
@@ -168,7 +170,8 @@ if ($update) {
     $Folder = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
     $Data = [IO.Path]::GetFullPath($Data).TrimEnd('\')
 }
-# Of the version that runs. The mark is there while an update replaces the programs, and stays if it is interrupted.
+# Of the version that runs. The mark is there from the first replaced program until the new version answers, and names the
+# copy of the data that belongs to the programs in $back. It stays if the update is interrupted.
 $before = "$Folder\before"
 $back = "$before\program"
 $mark = "$before\not-finished.txt"
@@ -176,6 +179,14 @@ $new = if (Test-Path (Join-Path $Here 'version.txt')) { (Get-Content (Join-Path 
 $is = if (Test-Path $mark) { "$back\version.txt" } else { "$Folder\version.txt" }
 $old = if ($update -and (Test-Path $is)) { (Get-Content $is | Select-Object -First 1).Trim() } else { '' }
 
+if ($update -and (Test-Path $mark) -and -not $Continue) {
+    # Somebody may have repaired it by hand and worked with it. Then the copy is old, and only a person can say what counts.
+    $written = (Get-Item $mark).LastWriteTimeUtc
+    $newer = Get-ChildItem $Data -Filter 'sr-ops-center.db*' -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTimeUtc -gt $written }
+    if ($newer -or $known.StartMode -ne 'Disabled' -or $known.State -ne 'Stopped' -or ((Test-Path $appcmd) -and (& $appcmd list apppool $Site /text:state) -eq 'Started')) {
+        $missing.Add("Your decision: an update was interrupted, and SR Ops Center was switched on since then. If it works and its data is right, delete the file $mark and start this script again. If not, start it with -Continue: it goes back to the data in ""$(Get-Content $mark -Encoding UTF8 | Select-Object -First 1)"", sets aside what is there now, and installs this version.")
+    }
+}
 if (-not $update) {
     $used = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($used) {
@@ -287,10 +298,24 @@ function Copy-Program($from) {
     foreach ($f in 'version.txt', 'uninstall.ps1') { if (Test-Path "$from\$f") { Copy-Item "$from\$f" $Folder -Force } }
     [IO.File]::WriteAllText("$Folder\bin\data-folder.txt", $Data, (New-Object Text.UTF8Encoding $false))
 }
+function Prints($path) { (Get-ChildItem $path -Filter 'sr-ops-center.db*' -File | Sort-Object Name | ForEach-Object { "$($_.Name) $((Get-FileHash -LiteralPath $_.FullName).Hash)" }) -join ' ' }
 function Restore-Data($from) {
     if (-not (Test-Path "$from\sr-ops-center.db")) { throw "There is no copy of the data in $from." }
-    Remove-Item "$Data\sr-ops-center.db*"
-    Copy-Item "$from\sr-ops-center.db*" $Data
+    if ((Prints $from) -eq (Prints $Data)) { return }
+    # Nothing is deleted: what is there now moves aside. The copy comes in whole or not at all.
+    $coming = "$Data\coming"
+    Remove-All $coming
+    New-Item -ItemType Directory $coming | Out-Null
+    Copy-Item "$from\sr-ops-center.db*" $coming
+    $is = @(Get-ChildItem $Data -Filter 'sr-ops-center.db*' -File)
+    if ($is.Count) {
+        $aside = Join-Path $Data ('set-aside-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        New-Item -ItemType Directory $aside | Out-Null
+        $is | Move-Item -Destination $aside
+        Say "The data that was there until now is in $aside"
+    }
+    Get-ChildItem $coming -File | Move-Item -Destination $Data
+    Remove-All $coming
 }
 
 if ($AddWindowsFeatures -and $server -and $off.Count) {
@@ -313,8 +338,7 @@ if ($update) {
         if (-not (Test-Path "$Data\sr-ops-center.db") -and -not (Test-Path $mark)) { throw "There is no data in $Data." }
         Stop-Product
         if (Test-Path $mark) {
-            # Nobody has worked since then: everything was switched off. The programs of before are still there, the data is put back if it was on its way.
-            Say 'The last update was interrupted while the programs were replaced. This one goes on from there.'
+            Say 'The last update was interrupted. This one goes on from there.'
             $way = "$(Get-Content $mark -Encoding UTF8 | Select-Object -First 1)".Trim()
             if ($way) { Restore-Data $way }
         }
@@ -326,14 +350,14 @@ if ($update) {
             New-Item -ItemType Directory $back | Out-Null
             foreach ($d in 'bin', 'site', 'version.txt', 'uninstall.ps1') { if (Test-Path "$Folder\$d") { Copy-Item "$Folder\$d" $back -Recurse } }
         }
-        Set-Content $mark '' -Encoding UTF8
+        Set-Content $mark $copy -Encoding UTF8
     } catch {
         $why = $_
         if (Test-Path $mark) { Fail "Not updated, and SR Ops Center does not run: $why`r`nThe programs of before are in $back. Remove the cause and start this script again." }
         try { Start-Product } catch { Fail "Not updated: $why`r`nThe old version is unchanged, but it does not start: $_" }
         Fail "Not updated, the old version runs on: $why"
     }
-    try { Copy-Program $Here; Remove-Item $mark; Start-Product; Wait-Answer }
+    try { Copy-Program $Here; Start-Product; Wait-Answer }
     catch {
         Say "The new version does not work: $_"
         Say 'Going back to the old one...'
@@ -342,6 +366,7 @@ if ($update) {
             Set-Content $mark $copy -Encoding UTF8
             Restore-Data $copy
             Copy-Program $back
+            # Programs and data belong together again, whether they answer or not.
             Remove-Item $mark
             Start-Product
             Wait-Answer
@@ -352,6 +377,7 @@ if ($update) {
         }
         Fail "Not updated. Version $old runs again with its data of before. The copy stays in $copy"
     }
+    Remove-Item $mark
     # Three copies are kept.
     Get-ChildItem $Data -Directory -Filter 'before-*' | Sort-Object CreationTime -Descending | Select-Object -Skip 3 | Remove-Item -Recurse -Force
     Say "Updated to $new. The data of before is in $copy"
@@ -365,6 +391,12 @@ try {
     if (New-Folder 'data' $Data) { $undo.Push({ Remove-All $Data }) }
     Copy-Program $Here
     New-Item -ItemType Directory -Force "$Data\log" | Out-Null
+    if (Test-Path "$Data\sr-ops-center.db") {
+        $copy = Join-Path $Data ("before-$new-" + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        New-Item -ItemType Directory $copy | Out-Null
+        Copy-Item "$Data\sr-ops-center.db*" $copy
+        Say "The data of an earlier installation is used. A copy of it is in $copy"
+    }
 
     # The service has an account that exists only for it.
     New-Service -Name $Service -DisplayName $Site -StartupType Automatic -BinaryPathName ('"{0}\bin\sr-ops-service.exe" service' -f $Folder) -Description 'Watches devices, opens incidents and runs the timed work of SR Ops Center.' | Out-Null
