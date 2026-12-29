@@ -70,6 +70,8 @@ Written before the code. The name in square brackets is the test that holds the 
 55. A name with HTML in it stays text on every working page.
 56. The audit log says who, what, on what and when, for every change; it cannot be changed. No key and no address of a TV is in it.
 
+148. A new emergency key takes the place of the old one only when it was typed back: a sheet that nobody wrote down locks nobody out. Only the newest one counts. A key from the console of the server holds at once. [base: the_old_emergency_key_holds_until_the_new_one_is_typed_back]
+
 ## Devices
 57. A device is added, changed, moved, taken out, taken back. Its history stays. Two people change it at the same time: the second one is told and nothing is lost.
 58. Behind: a circle is refused in the form and in the import. A device that others stand behind can be taken out; the others then stand alone and the page says how many.
@@ -91,6 +93,24 @@ Written before the code. The name in square brackets is the test that holds the 
 70. The availability of a month: only measured minutes count, planned maintenance does not. The time before the first own measurement comes from the older program. [monitor: availability_equals_the_calculation_by_hand; the_time_without_connection_is_the_one_the_old_program_reports]
 71. An incident from the fault to the solution: taken, passed on, noted, closed; who and when stay. [web: an_incident_from_the_fault_to_the_solution]
 72. An incident that a person opens and closes, without a fault. [web: an_incident_that_a_person_opens_and_closes]
+
+## Map of the network
+136. Every device is on the page exactly once: in the tree below the one in front of it, or with its area when nothing stands in front of or behind it. [web: the_map_shows_every_device_once_and_where_a_loss_begins]
+137. A lost device behind a lost one says so and does not count as the beginning; the branch with the fault is open. [web: the_map_shows_every_device_once_and_where_a_loss_begins]
+138. One building shows its devices and those in front of them, also from another building. [web: the_map_of_one_building_keeps_what_stands_in_front]
+139. A row of 3,000 devices, each behind the other, and a circle in the data: the page comes and nothing is missing. [web: a_strange_map_does_no_harm]
+
+## Trends
+140. The last 24 hours, 7 or 30 days against the same time before it: connected, faults, average until it is back, one fault every so often. No data before says so and is no zero. [web: trends_show_the_loss_and_what_was_before]
+141. The line of the answer time is broken where nothing was measured. [monitor: a_line_breaks_where_nothing_was_measured]
+142. A fault that is not over does not count into the average. [monitor: the_average_leaves_out_what_is_not_over]
+143. Incidents by month: an open one within its limit is neither in time nor late; joined ones count once. [web: months_of_incidents_and_risks]
+144. Risks by month: new, closed, open at the end of the month, also for a risk that was closed later. [web: months_of_incidents_and_risks]
+
+## Page for auditors, name and logo
+145. The page says who may do what, what leaves the server and what is kept, from the running installation. A reader sees the names of the ways to alert, only an administrator where they go. No password in it. [web: the_page_for_auditors_tells_the_truth]
+146. The name of the organisation stands on every page and is text, also with < in it. [web: name_and_logo_of_the_organisation]
+147. A logo is a PNG or SVG below 300 KB, known by its content. It is sent as a file, so that a script inside never runs. Only an administrator changes it; without one there is no picture. [base: a_logo_is_known_by_its_content; web: name_and_logo_of_the_organisation]
 
 ## Working pages of the risk register
 73. A risk needs a name, an owner and four scores from 1 to 5. A code in use is refused, an empty one is given. [web: a_risk_with_its_actions_controls_and_a_proposal]

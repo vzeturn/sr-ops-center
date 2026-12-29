@@ -195,7 +195,7 @@ async fn gate(State(app): State<Shared>, mut request: Request, next: Next) -> Re
     // With "no-referrer" a browser would send "Origin: null" with our own forms.
     let (form, referrer) = if wall { ("'none'", "no-referrer") } else { ("'self'", "same-origin") };
     let policy = format!(
-        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action {form}; frame-ancestors 'none'"
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; worker-src 'self'; base-uri 'none'; form-action {form}; frame-ancestors 'none'"
     );
     for (name, value) in [
         (header::CONTENT_SECURITY_POLICY, policy.as_str()),

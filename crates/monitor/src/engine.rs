@@ -599,8 +599,10 @@ mod tests {
         let numbers = |db: &Connection| -> Vec<String> {
             db.prepare("SELECT ref FROM base_event WHERE kind='fault.began'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
         };
-        for again in 0..2 {
-            db.execute("DELETE FROM base_setting WHERE key='monitor.last_fault' AND ?1=0", [again]).unwrap();
+        // Also when the first version ran again in between and left an old number behind.
+        for (again, left) in ["DELETE FROM base_setting WHERE key=?1", "SELECT ?1", "UPDATE base_setting SET value='1' WHERE key=?1"].into_iter().enumerate() {
+            let _ = db.execute(left, ["monitor.last_fault"]);
+            let again = again as i64;
             db.execute_batch("DELETE FROM monitor_loss; DELETE FROM monitor_fault;").unwrap();
             let at = T + (20 + again * 10) * MINUTE;
             feed(&mut k, &mut db, at, at + MINUTE, |id, _| id == a);

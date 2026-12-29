@@ -152,6 +152,16 @@ fn plain_names(c: &base::rusqlite::Connection) -> base::Result<()> {
         control = pick(&number("risk_control"), &["Sao lưu hằng đêm ra nơi thứ hai", "Đăng nhập hai bước", "Soát quyền mỗi quý", "Vá lỗi hằng tháng", "Lọc thư đến"]),
         action = pick(&number("risk_action"), &["Tách mạng máy chủ", "Thử khôi phục một máy chủ", "Bỏ tài khoản dùng chung", "Thay pin bộ lưu điện", "Bật mã hóa ổ đĩa"]),
     ))?;
+    // Hours of the last weeks for the charts, slower while people work, and kinds of devices.
+    c.execute(
+        "INSERT OR IGNORE INTO monitor_hour WITH RECURSIVE h(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM h WHERE n<478)
+         SELECT hour,id,360,0,ms,ms FROM (SELECT (SELECT MAX(ended) FROM monitor_run)/?1*?1-n*?1 AS hour,a.id AS id,
+           3.0+a.id%6+((n*7919+a.id*104729)%97)/40.0+CASE WHEN n%24 BETWEEN 4 AND 13 THEN 2.5 ELSE 0 END AS ms FROM h,base_asset a)",
+        [HOUR],
+    )?;
+    c.execute_batch(
+        "UPDATE base_asset SET kind=CASE substr(name,1,2) WHEN 'SR' THEN 'Máy chủ' WHEN 'AP' THEN 'Điểm phát Wi-Fi' ELSE 'Thiết bị chuyển mạch' END;",
+    )?;
     db::set(c, "setup.done", "1")
 }
 

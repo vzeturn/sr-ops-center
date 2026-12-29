@@ -1,7 +1,7 @@
 //! The working pages of the base: overview, devices, screens, who may come in, log, settings and setup.
 
 use crate::{
-    DAY, HOUR, Lang, MINUTE, Result, asset, copy, db,
+    DAY, HOUR, Lang, MINUTE, Result, asset, auditor, brand, copy, db,
     desk::*,
     html,
     html::Html,
@@ -27,6 +27,8 @@ pub const DESK: Part = Part {
         View { path: "screens", menu: Some(("Màn hình TV", "TV screens")), need: Role::Admin, build: screens },
         View { path: "access", menu: Some(("Ai được vào", "Who may come in")), need: Role::Admin, build: access },
         View { path: "log", menu: Some(("Nhật ký thao tác", "Audit log")), need: Role::Reader, build: log },
+        View { path: "auditor", menu: Some(("Cho kiểm toán", "For auditors")), need: Role::Reader, build: auditor::page },
+        View { path: "logo", menu: None, need: Role::Reader, build: brand::logo },
         View { path: "settings", menu: Some(("Thiết lập", "Settings")), need: Role::Admin, build: settings },
         View { path: "setup", menu: None, need: Role::Admin, build: setup },
     ],
@@ -45,6 +47,7 @@ pub const DESK: Part = Part {
         Act { path: "key-prove", need: Role::Admin, run: key_prove },
         Act { path: "setup-done", need: Role::Admin, run: setup_done },
         Act { path: "setting-save", need: Role::Admin, run: setting_save },
+        Act { path: "logo-save", need: Role::Admin, run: brand::logo_save },
         Act { path: "module-switch", need: Role::Admin, run: module_switch },
     ],
     search: Some(find_devices),
@@ -75,6 +78,13 @@ pub const DESK: Part = Part {
             ),
             usual: "",
             valid: copy::valid_second,
+        },
+        Setting {
+            key: brand::NAME,
+            name: ("Tên tổ chức", "Name of the organisation"),
+            help: ("Hiện cạnh tên phần mềm ở mọi trang, dài nhất 60 ký tự.", "It stands next to the name of the software on every page, at most 60 letters."),
+            usual: "",
+            valid: |t| t.chars().count() <= 60 && !t.chars().any(char::is_control),
         },
     ],
     ..Part::EMPTY
@@ -1018,22 +1028,40 @@ fn key_card(v: &Visit) -> Result<Html> {
             }
         }
     };
-    let ask = if made.is_some() {
-        say!(v, "Tạo khóa mới? Khóa cũ hết hiệu lực ngay.", "Make a new key? The old one ends at once.")
-    } else {
-        String::new()
-    };
-    Ok(html!(
-        "<p>{}</p><p class=\"sub\">{}</p><form method=\"post\" action=\"/base/key-new\" data-ask=\"{}\">{}</form>",
+    let mut out = html!(
+        "<p>{}</p><p class=\"sub\">{}</p>",
         say!(
             v,
             "Dùng khi máy chủ miền ngừng và không ai đăng nhập được bằng Windows. Ghi khóa ra giấy, cất vào phong bì.",
             "For the day the domain is down and nobody can sign in with Windows. Write it on paper and keep it in an envelope."
         ),
-        state,
-        ask,
-        button(&if made.is_some() { say!(v, "Tạo khóa mới", "Make a new key") } else { say!(v, "Tạo khóa", "Make the key") }, false)
-    ))
+        state
+    );
+    if let Some(at) = user::emergency_waiting(v.db)? {
+        let at = moment(v, at);
+        let text =
+            say!(v, "Khóa mới tạo lúc {at} chưa được gõ lại. Khóa cũ vẫn dùng được.", "A new key from {at} was not typed back yet. The old one still works.");
+        out.push(html!("<p>{}</p>{}", Mark(Look::Warn, text).html(), prove_form(v)));
+    }
+    let make = button(&if made.is_some() { say!(v, "Tạo khóa mới", "Make a new key") } else { say!(v, "Tạo khóa", "Make the key") }, false);
+    out.push(form("base/key-new", make));
+    Ok(out)
+}
+
+fn prove_form(v: &Visit) -> Html {
+    form(
+        "base/key-prove",
+        html!(
+            "{}<div class=\"row\">{}</div>",
+            field(
+                "key",
+                &say!(v, "Gõ lại khóa từ tờ giấy", "Type the key back from the paper"),
+                "",
+                &say!(v, "Chữ hoa hay thường, có gạch nối hay không đều được.", "Capitals and dashes do not matter.")
+            ),
+            button(&say!(v, "Khóa đã được ghi đúng", "The key is written down"), true)
+        ),
+    )
 }
 
 fn access(v: &Visit) -> Result<Answer> {
@@ -1077,31 +1105,24 @@ fn role_take(v: &Visit) -> Result<Done> {
 }
 
 fn key_new(v: &Visit) -> Result<Done> {
-    let key = user::emergency_key(v.db, v.now, &v.who.name)?;
-    let prove = form(
-        "base/key-prove",
-        html!(
-            "{}<div class=\"row\">{}</div>",
-            field(
-                "key",
-                &say!(v, "Gõ lại khóa từ tờ giấy", "Type the key back from the paper"),
-                "",
-                &say!(v, "Chữ hoa hay thường, có gạch nối hay không đều được.", "Capitals and dashes do not matter.")
-            ),
-            button(&say!(v, "Khóa đã được ghi đúng", "The key is written down"), true)
-        ),
-    );
+    let key = user::renew_emergency(v.db, v.now, &v.who.name)?;
+    let old = if user::emergency_waiting(v.db)?.is_some() {
+        say!(v, " Khóa cũ còn dùng được cho đến khi bạn gõ lại khóa mới ở dưới.", " The old key works until you type the new one back below.")
+    } else {
+        String::new()
+    };
     Ok(Done::Show(Page {
         title: say!(v, "Khóa khẩn cấp mới", "The new emergency key"),
         body: html!(
-            "<section class=\"card\"><p class=\"key\">{}</p><p>{}</p>{}</section>",
+            "<section class=\"card\"><p class=\"key\">{}</p><p>{}{}</p>{}</section>",
             key,
             say!(
                 v,
                 "Khóa chỉ hiện một lần, phần mềm không giữ lại. Ghi ra giấy, đừng chụp ảnh hay gửi thư.",
                 "It is shown once and not kept. Write it on paper; do not photograph or mail it."
             ),
-            prove
+            old,
+            prove_form(v)
         ),
         ..Page::default()
     }))
@@ -1200,6 +1221,8 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "alert.off" => ("tắt cách báo", "switched a way to alert off"),
         "alert.test" => ("gửi tin thử", "sent a test"),
         "alert.remove" => ("xóa cách báo", "removed a way to alert"),
+        "logo.save" => ("đổi biểu trưng", "changed the logo"),
+        "logo.out" => ("bỏ biểu trưng", "removed the logo"),
         "screen.create" => ("tạo màn hình", "made a screen"),
         "screen.withdraw" => ("thu hồi màn hình", "withdrew a screen"),
         "role.give" => ("cho quyền", "gave a role"),
@@ -1315,8 +1338,9 @@ fn settings(v: &Visit) -> Result<Answer> {
     let look = if good { Look::Info } else { Look::Warn };
     body.push(card(
         &say!(v, "Sao lưu dữ liệu", "Copies of the data"),
-        html!("<p>{}</p>{}", Mark(look, text).html(), DESK.settings[1..].iter().map(one).collect::<Result<Html>>()?),
+        html!("<p>{}</p>{}", Mark(look, text).html(), DESK.settings[1..3].iter().map(one).collect::<Result<Html>>()?),
     ));
+    body.push(card(&say!(v, "Tổ chức", "Organisation"), html!("{}{}", DESK.settings[3..].iter().map(one).collect::<Result<Html>>()?, brand::form_of(v)?)));
     let rows = v
         .every
         .iter()

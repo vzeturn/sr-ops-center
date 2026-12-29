@@ -150,7 +150,7 @@ fn table(text: &str) -> Result<List> {
     };
     let mut list = List::default();
     for (line, r) in all {
-        let cell = |i: usize| r.get(i).map(|c| c.trim().to_string()).unwrap_or_default();
+        let cell = |i: usize| r.get(i).map(|c| text::csv_cell(c.trim()).to_string()).unwrap_or_default();
         let of = |column: &str| at.get(column).map(|i| cell(*i));
         let critical = match of("critical").map(|c| fold(&c)) {
             None => None,
@@ -558,13 +558,12 @@ mod tests {
     #[test]
     fn what_is_written_can_be_read_again() {
         let db = db::for_test(&[]);
-        run(&db, "Tên,Địa chỉ,Ghi chú,Phía sau\n\"a, \"\"b\"\"\",1.1.1.1,\"x\ny\",\nc,1.1.1.2,,\"a, \"\"b\"\"\"\n");
-        db.execute("UPDATE base_asset SET note='=1+1' WHERE name='c'", []).unwrap();
+        run(&db, "Tên,Địa chỉ,Ghi chú,Phía sau\n-d,1.1.1.3,'@e,\n\"a, \"\"b\"\"\",1.1.1.1,\"x\ny\",\nc,1.1.1.2,,\"a, \"\"b\"\"\"\n");
+        db.execute("UPDATE base_asset SET note=CASE name WHEN 'c' THEN '=1+1' WHEN '-d' THEN '''@e' ELSE note END", []).unwrap();
         let text = write(&db).unwrap();
-        assert!(text.contains(",'=1+1,"), "{text}");
-        db.execute("UPDATE base_asset SET note='' WHERE name='c'", []).unwrap();
+        assert!(["\n'-d,", ",'=1+1,", ",''@e,"].iter().all(|t| text.contains(t)), "{text}");
         let o = run(&db, &write(&db).unwrap());
-        assert_eq!((o.added.len(), o.changed.len(), o.same, o.left.len()), (0, 0, 2, 0));
+        assert_eq!((o.added.len(), o.changed.len(), o.same, o.left.len()), (0, 0, 3, 0));
     }
 
     #[test]

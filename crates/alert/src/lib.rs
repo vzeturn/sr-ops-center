@@ -654,6 +654,11 @@ fn tickets(db: &mut Connection, now: i64, send: Send) -> Result<()> {
                     "UPDATE alert_message SET tries=tries+1,why=?2,next=?3,given_up=?4 WHERE id=?1",
                     params![message, why, next, nobody_knows.then_some(now)],
                 )?;
+                if nobody_knows
+                    && let Some(reference) = tx.query_row("SELECT ref FROM alert_ticket WHERE mark=?1", [&t.mark], |r| r.get::<_, Option<String>>(0))?
+                {
+                    db::event(&tx, now, "ticket.unsure", &reference, &json!({}))?;
+                }
             }
         }
         if stuck != Some(None) {
@@ -765,7 +770,7 @@ fn look(db: &mut Connection, now: i64, read: Read) -> Result<()> {
         .query_row("SELECT id,config,tries,next FROM alert_way WHERE kind=?1 AND active", [SNOW], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .optional()?;
     // Asking about tickets waits as well while nothing goes through: ServiceNow locks an account that tries again and again.
-    let Some((way, config, tries, _)) = way.filter(|w| !waits_for(w.3, now)) else { return Ok(()) };
+    let Some((way, config, tries, next)) = way.filter(|w| !waits_for(w.3, now)) else { return Ok(()) };
     let open_ones: Vec<(String, String)> = db
         .prepare_cached(
             "SELECT id,mark FROM alert_ticket WHERE way=?1 AND ref IS NOT NULL AND number<>'' AND NOT closed AND made>?2 ORDER BY made DESC LIMIT 200",
@@ -790,8 +795,15 @@ fn look(db: &mut Connection, now: i64, read: Read) -> Result<()> {
         }
         Err(e) => Some(format!("{e:#}")),
     };
-    let (tries, next) = if why.is_some() { (tries + 1, now + pause(tries + 1)) } else { (0, 0) };
-    tx.execute("UPDATE alert_way SET unread=?2,tries=?3,next=?4 WHERE id=?1", params![way, why, tries, next])?;
+    let hold = match &why {
+        None => Some((0, 0)),
+        Some(why) => snow::leave_it_alone(why).then(|| (tries + 1, now + pause(tries + 1))),
+    };
+    if let Some((more, until)) = hold {
+        // Not when somebody put it right meanwhile.
+        tx.execute("UPDATE alert_way SET tries=?4,next=?5 WHERE id=?1 AND tries=?2 AND next=?3", params![way, tries, next, more, until])?;
+    }
+    tx.execute("UPDATE alert_way SET unread=?2 WHERE id=?1 AND unread IS NOT ?2", params![way, why])?;
     Ok(tx.commit()?)
 }
 

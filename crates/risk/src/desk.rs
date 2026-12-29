@@ -24,6 +24,7 @@ pub const DESK: Part = Part {
         View { path: "list", menu: Some(("Sổ rủi ro", "Risk register")), need: Role::Reader, build: list },
         View { path: "item", menu: None, need: Role::Reader, build: item },
         View { path: "edit", menu: None, need: Role::Operator, build: |v| edit(v, &RISKS) },
+        View { path: "months", menu: None, need: Role::Reader, build: months },
         View { path: "actions", menu: Some(("Việc cần làm", "Actions")), need: Role::Reader, build: actions },
         View { path: "action", menu: None, need: Role::Operator, build: |v| edit(v, &ACTIONS) },
         View { path: "controls", menu: Some(("Biện pháp", "Controls")), need: Role::Reader, build: controls },
@@ -184,6 +185,59 @@ fn map(v: &Visit, r: &Register) -> Html {
     )
 }
 
+/// New, closed and open risks at the end of each of the last twelve months.
+fn months(v: &Visit) -> Result<Answer> {
+    let day = |t: i64| text::local(t).format("%Y-%m-%d").to_string();
+    let mut by = Vec::new();
+    for back in 0..12 {
+        let from = text::month_start(v.now, back);
+        let until = if back == 0 { v.now + DAY } else { text::month_start(v.now, back - 1) };
+        let (new, closed, open): (i64, i64, i64) = v.db.query_row(
+            "SELECT COUNT(*) FILTER(WHERE identified>=?1 AND identified<?2),COUNT(*) FILTER(WHERE status='closed' AND closed>=?1 AND closed<?2),
+               COUNT(*) FILTER(WHERE identified<?2 AND (status<>'closed' OR closed>=?2)) FROM risk_item",
+            [day(from), day(until)],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        by.push((from, new, closed, open));
+    }
+    let most = by.iter().map(|m| m.3).max().unwrap_or(0).max(1) as f64;
+    let empty = by.iter().all(|m| m.1 + m.2 + m.3 == 0);
+    let rows = by
+        .into_iter()
+        .filter(|_| !empty)
+        .map(|(from, new, closed, open)| {
+            row(&[
+                plain(&text::local(from).format("%m/%Y").to_string()),
+                plain(&new.to_string()),
+                plain(&closed.to_string()),
+                plain(&open.to_string()),
+                strip(&say!(v, "{open} rủi ro đang mở", "{open} open risks"), [(0.0, open as f64 / most * 1000.0, "low")].into_iter()),
+            ])
+        })
+        .collect();
+    let heads = [
+        say!(v, "Tháng", "Month"),
+        say!(v, "Mới", "New"),
+        say!(v, "Đã đóng", "Closed"),
+        say!(v, "Đang mở cuối tháng", "Open at its end"),
+        say!(v, "So với tháng nhiều nhất", "Against the highest month"),
+    ];
+    Ok(Answer::Page(Page {
+        title: say!(v, "Rủi ro theo tháng", "Risks by month"),
+        sub: plain(&say!(
+            v,
+            "12 tháng gần nhất, tháng này tính đến hôm nay. Rủi ro được mở lại tính là đang mở từ khi nhận diện",
+            "The last 12 months, this one until today. A risk that was opened again counts as open since it was found"
+        )),
+        right: link_button("/risk/list", &say!(v, "Sổ rủi ro", "Risk register")),
+        body: html!(
+            "<section class=\"card\">{}</section>",
+            table(&heads.each_ref().map(String::as_str), rows, &say!(v, "Chưa có rủi ro nào.", "There is no risk yet."))
+        ),
+        ..Page::default()
+    }))
+}
+
 fn list(v: &Visit) -> Result<Answer> {
     let r = Register::load(&v.c)?;
     let all = chosen(v, &r)?;
@@ -232,7 +286,8 @@ fn list(v: &Visit) -> Result<Answer> {
     } else {
         say!(v, "Không có rủi ro nào khớp.", "No risk fits.")
     };
-    let mut right = link_button("/risk/export", &say!(v, "Xuất Excel", "Export to Excel"));
+    let mut right = link_button("/risk/months", &say!(v, "Theo tháng", "By month"));
+    right.push(link_button("/risk/export", &say!(v, "Xuất Excel", "Export to Excel")));
     if v.may(Role::Operator) {
         right.push(link_button("/risk/import", &say!(v, "Nhập từ Excel", "Take in from Excel")));
         right.push(html!("<a class=\"btn main\" href=\"/risk/edit\">{}</a>", say!(v, "Thêm rủi ro", "Add a risk")));

@@ -190,8 +190,13 @@ fn show(app: &App, ask: &Ask) -> Result<Response> {
             Ok(Answer::Page(p)) => whole(v, app, &here, StatusCode::OK, &p),
             Ok(Answer::File { name, kind, bytes }) => {
                 let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')).collect();
-                Ok(([(header::CONTENT_TYPE, kind.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], bytes)
-                    .into_response())
+                let mut answer = ([(header::CONTENT_TYPE, kind.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], bytes)
+                    .into_response();
+                // On every page, and a new one has a new address.
+                if here == "/base/logo" {
+                    answer.headers_mut().insert(header::CACHE_CONTROL, "private, max-age=31536000, immutable".parse().expect("header"));
+                }
+                Ok(answer)
             }
             Ok(Answer::Go(to)) => Ok(go(&to)),
             Ok(Answer::Missing) => missing(v, app, &here),

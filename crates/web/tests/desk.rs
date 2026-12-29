@@ -525,6 +525,195 @@ async fn an_incident_from_the_fault_to_the_solution() {
     assert!(r.body.contains("'=SUM(1)") && r.body.contains("INC0001"));
 }
 
+/// Five devices in two buildings: core, switch behind it, two printers behind that in another building, and one alone.
+async fn small_network() -> Site {
+    let s = site(true, None).await;
+    s.db()
+        .execute_batch(
+            "INSERT INTO base_site(id,name,pos) VALUES(1,'House One',1),(2,'House Two',2);
+             INSERT INTO base_zone(id,site,name,pos) VALUES(1,1,'Cellar',1),(2,2,'Office',1);
+             INSERT INTO base_asset(id,zone,name,address,behind,created) VALUES
+               (1,1,'core-x','10.0.0.1',NULL,1),(2,1,'switch-x','10.0.0.2',1,1),(3,2,'printer-a','10.0.0.3',2,1),(4,2,'printer-b','10.0.0.4',2,1),(5,1,'alone-x','10.0.0.5',NULL,1);",
+        )
+        .unwrap();
+    let at = now();
+    for (id, up) in [(1, 1), (2, 0), (3, 0), (4, 1), (5, 1)] {
+        s.db().execute("INSERT INTO monitor_state(asset,address,up,last_at) SELECT id,address,?2,?3 FROM base_asset WHERE id=?1", [id, up, at]).unwrap();
+    }
+    s
+}
+
+#[tokio::test]
+async fn the_map_shows_every_device_once_and_where_a_loss_begins() {
+    let s = small_network().await;
+    let page = get(&s, "reader", "/monitor/map").await.body.replace('\u{a0}', " ");
+    for id in 1..=5 {
+        assert_eq!(page.matches(&format!("href=\"/base/device/{id}\"")).count(), 1, "{id}");
+    }
+    let place = |text: &str| page.find(text).unwrap_or_else(|| panic!("{text}: {page}"));
+    assert!(place("core-x") < place("switch-x") && place("switch-x") < place("printer-a") && place("printer-b") < place("alone-x"));
+    assert_eq!(page.matches("Đứng sau thiết bị mất").count(), 1);
+    assert!(page.contains("5 thiết bị, 2 mất kết nối. Lỗi bắt đầu ở 1 thiết bị"), "{page}");
+    assert!(!page.contains("<details><summary>"), "a branch with a fault is open");
+}
+
+#[tokio::test]
+async fn the_map_of_one_building_keeps_what_stands_in_front() {
+    let s = small_network().await;
+    let page = get(&s, "reader", "/monitor/map?site=2").await.body;
+    assert!(["core-x", "switch-x", "printer-a", "printer-b"].iter().all(|n| page.contains(n)) && !page.contains("alone-x"));
+    // The other way round: the core switch stands alone in its building, all behind it is in the other one.
+    s.db().execute("UPDATE base_asset SET zone=2 WHERE id=2", []).unwrap();
+    let r = get(&s, "reader", "/monitor/map?site=1").await;
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("core-x") && r.body.contains("alone-x") && !r.body.contains("switch-x") && !r.body.contains("printer-a"), "{}", r.body);
+    assert_eq!(r.body.matches("Các thiết bị phía sau ở tòa nhà khác").count(), 1);
+    let page = get(&s, "reader", "/monitor/map?site=99").await.body;
+    assert!(page.contains("alone-x"), "a building that is not there means all");
+}
+
+#[tokio::test]
+async fn a_strange_map_does_no_harm() {
+    let s = small_network().await;
+    s.db()
+        .execute_batch(
+            "UPDATE base_asset SET behind=4 WHERE id=5; UPDATE base_asset SET behind=5 WHERE id=4;
+             WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i+1 FROM n WHERE i<3009)
+             INSERT INTO base_asset(id,zone,name,address,behind,created) SELECT i,1,'row-'||i,'10.1.'||(i/250)||'.'||(i%250),CASE i WHEN 10 THEN 1 ELSE i-1 END,1 FROM n;",
+        )
+        .unwrap();
+    let begin = std::time::Instant::now();
+    let r = get(&s, "reader", "/monitor/map").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body.matches("href=\"/base/device/").count(), 3005);
+    assert!(begin.elapsed().as_secs() < 5, "{:?}", begin.elapsed());
+}
+
+#[tokio::test]
+async fn trends_show_the_loss_and_what_was_before() {
+    let s = small_network().await;
+    let page = get(&s, "reader", "/monitor/trend").await.body;
+    assert!(page.contains("trước đó chưa có số liệu") && page.contains("Chưa có số liệu trong khoảng này"), "{page}");
+    // Ten days measured. Device 3 was away for six hours three days ago, in one fault.
+    let (t, hour) = (now(), base::HOUR);
+    let db = s.db();
+    db.execute("INSERT INTO monitor_run(began,ended) VALUES(?1,?2)", [t - 240 * hour, t]).unwrap();
+    db.execute("UPDATE monitor_state SET up=1,first_up=?1,since=?1", [t - 240 * hour]).unwrap();
+    db.execute("INSERT INTO monitor_fault(id,began,ended,place,devices) VALUES(1,?1,?2,'Office',1)", [t - 72 * hour, t - 66 * hour]).unwrap();
+    db.execute("INSERT INTO monitor_loss(asset,fault,began,ended) VALUES(3,1,?1,?2)", [t - 72 * hour, t - 66 * hour]).unwrap();
+    db.execute("INSERT INTO monitor_hour SELECT ?1,id,360,0,id*10.0,id*10.0 FROM base_asset", [(t - 20 * hour).div_euclid(hour) * hour]).unwrap();
+    let show = async |days: u8| get(&s, "reader", &format!("/monitor/trend?days={days}")).await.body.replace('\u{a0}', " ");
+    let page = show(7).await;
+    // Five devices for 168 hours, six hours of them lost: 99.2857, never rounded up.
+    assert!(page.contains("<strong>99,28%</strong>") && page.contains("trước đó 100%"), "{page}");
+    assert!(page.contains("<strong>1</strong>") && page.contains("<strong>6 giờ</strong>"), "{page}");
+    assert!(page.contains("trước đó 0 trong 3 ngày có đo"), "{page}");
+    assert_eq!(page.matches("class=\"gone\"").count(), 1);
+    assert!(page.contains("Thường là 30 ms; cao nhất 50 ms."), "{page}");
+    let page = show(1).await;
+    assert!(page.contains("<strong>100%</strong>") && page.contains("<strong>0</strong>") && page.contains("Không thiết bị nào mất kết nối."), "{page}");
+    // Ten of the thirty days were measured: one fault in ten days, not in thirty.
+    let page = show(30).await;
+    assert!(page.contains("<strong>10 ngày</strong>"), "{page}");
+    // The program stood still in the middle of the loss: two pieces are drawn.
+    s.db().execute("UPDATE monitor_run SET ended=?1", [t - 70 * hour]).unwrap();
+    s.db().execute("INSERT INTO monitor_run(began,ended) VALUES(?1,?2)", [t - 68 * hour, t]).unwrap();
+    let page = show(7).await;
+    assert!(page.contains("<strong>4 giờ</strong>") || page.contains("Mất kết nối 4 giờ"), "{page}");
+    assert_eq!(page.matches("class=\"gone\"").count(), 2);
+}
+
+#[tokio::test]
+async fn months_of_incidents_and_risks() {
+    let s = site(true, None).await;
+    let (t, minute) = (now(), base::MINUTE);
+    let db = s.db();
+    // Level 1 has 240 minutes. One in time, one late, one open within its limit, one that was joined to another.
+    for (id, began, ended, joined) in [(1, 60, Some(30), None), (2, 400, Some(10), None), (3, 5, None, None), (4, 50, Some(40), Some("1"))] {
+        db.execute(
+            "INSERT INTO incidents_case(id,place,severity,began,taken,taken_by,ended,joined) VALUES(?1,'x',1,?2,?2+?5,'an',?3,?4)",
+            base::rusqlite::params![id, t - began * minute, ended.map(|e: i64| t - e * minute), joined, 2 * minute],
+        )
+        .unwrap();
+    }
+    let page = get(&s, "reader", "/incidents/months").await.body.replace('\u{a0}', " ");
+    let all: i64 = page.split("aria-label=\"").filter_map(|p| p.split_once(" sự cố,")?.0.parse::<i64>().ok()).sum();
+    assert_eq!(all, 3, "{page}");
+    // In the first hours of a month the older ones are in the month before.
+    if base::text::month_start(t, 0) < t - 400 * minute {
+        assert!(page.contains("<td>50,00%</td>") && page.contains("<td>2 phút</td>"), "{page}");
+    }
+    let day = |back: u32, more: i64| base::text::local(base::text::month_start(t, back) + more * base::DAY).format("%Y-%m-%d").to_string();
+    for (code, status, identified, closed) in
+        [("a", "open", day(3, 1), None), ("b", "closed", day(3, 2), Some(day(1, 3))), ("c", "closed", day(14, 0), Some(day(13, 0)))]
+    {
+        db.execute(
+            "INSERT INTO risk_item(code,title,il,ii,rl,ri,status,identified,closed) VALUES(?1,'x',3,3,2,2,?2,?3,?4)",
+            base::rusqlite::params![code, status, identified, closed],
+        )
+        .unwrap();
+    }
+    let page = get(&s, "reader", "/risk/months").await.body.replace('\u{a0}', " ");
+    let rows: Vec<Vec<&str>> = page.split("<tr>").skip(2).map(|r| r.split("<td>").skip(2).take(3).map(|c| c.split('<').next().unwrap()).collect()).collect();
+    assert_eq!(rows[..5], [["0", "0", "1"], ["0", "1", "1"], ["0", "0", "2"], ["2", "0", "2"], ["0", "0", "0"]], "{page}");
+    assert_eq!(rows.len(), 12);
+}
+
+#[tokio::test]
+async fn the_page_for_auditors_tells_the_truth() {
+    let s = small_network().await;
+    let db = s.db();
+    db.execute("UPDATE base_asset SET address='tcp://10.0.0.5:443' WHERE id=5", []).unwrap();
+    db.execute(
+        "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since) VALUES('mail','Team mail','vi','secret-place.example',x'00',0,0,1)",
+        [],
+    )
+    .unwrap();
+    let page = get(&s, "reader", "/base/auditor").await.body.replace('\u{a0}', " ");
+    for text in ["group-operator", "4 thiết bị bằng ping, 1 bằng cổng, 0 bằng trang web", "Team mail", "Chỉ trên máy chủ này."] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    assert!(!page.contains("secret-place.example"));
+    let entries = s.one("SELECT COUNT(*) FROM base_audit");
+    assert!(entries > 0 && page.contains(&format!("{entries} mục từ")), "{page}");
+    s.db().execute("INSERT OR REPLACE INTO base_job(name,fault) VALUES('base.copy','no room in /secret-folder')", []).unwrap();
+    post(&s, "admin", "/base/setting-save", "key=copy.second&value=/secret-folder").await;
+    for (who, sees) in [("reader", false), ("admin", true)] {
+        let page = get(&s, who, "/base/auditor").await.body;
+        assert_eq!(page.contains("secret-folder"), sees, "{who}: {page}");
+        assert!(page.contains("thư mục thứ hai") && page.contains("không thành"));
+    }
+    assert!(get(&s, "admin", "/base/auditor").await.body.contains("secret-place.example"));
+}
+
+#[tokio::test]
+async fn name_and_logo_of_the_organisation() {
+    let s = site(true, None).await;
+    assert_eq!(get(&s, "reader", "/base/logo").await.status, 404);
+    assert!(!get(&s, "reader", "/monitor/now").await.body.contains("<img"));
+    assert_eq!(post(&s, "admin", "/base/setting-save", "key=org.name&value=%3Cb%3EACME").await.status, 200);
+    assert!(get(&s, "reader", "/monitor/now").await.body.contains("SR Ops Center · &lt;b&gt;ACME</b>"));
+    // "<html>" and "<svg><script/></svg>".
+    assert_eq!(post(&s, "admin", "/base/logo-save", "logo=PGh0bWw%2B").await.status, 422);
+    assert_eq!(post(&s, "operator", "/base/logo-save", "logo=PHN2Zz48c2NyaXB0Lz48L3N2Zz4%3D").await.status, 403);
+    assert_eq!(post(&s, "admin", "/base/logo-save", &format!("logo=PHN2Zz4{}", "A".repeat(400_004))).await.status, 422, "too large");
+    assert_eq!(post(&s, "admin", "/base/logo-save", "logo=PHN2Zz48c2NyaXB0Lz48L3N2Zz4%3D").await.status, 200);
+    assert!(get(&s, "reader", "/monitor/now").await.body.contains("<img class=\"logo\" src=\"/base/logo?"));
+    let r = get(&s, "reader", "/base/logo").await;
+    let head = r.head.to_lowercase();
+    assert_eq!((r.status, r.body.as_str()), (200, "<svg><script/></svg>"));
+    assert!(
+        head.contains("image/svg+xml")
+            && head.contains("attachment")
+            && head.contains("nosniff")
+            && head.contains("cache-control: private, max-age=")
+            && head.contains("script-src 'self'"),
+        "{head}"
+    );
+    assert_eq!(post(&s, "admin", "/base/logo-save", "logo=").await.status, 200);
+    assert!(!get(&s, "reader", "/monitor/now").await.body.contains("<img"));
+}
+
 #[tokio::test]
 async fn an_incident_that_a_person_opens_and_closes() {
     let s = site(true, Some("ok")).await;

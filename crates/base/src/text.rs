@@ -34,10 +34,20 @@ pub fn fold(s: &str) -> String {
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// Whether a spreadsheet would calculate this text, or only the marks in front of it keep it from that.
+fn calculates(s: &str) -> bool {
+    s.trim_start_matches('\'').starts_with(['=', '+', '-', '@', '\t', '\r'])
+}
+
+/// A cell of a CSV file without the mark that `csv_line` puts in front.
+pub fn csv_cell(s: &str) -> &str {
+    s.strip_prefix('\'').filter(|rest| calculates(rest)).unwrap_or(s)
+}
+
 /// One line of a CSV file. A text that a spreadsheet would calculate is marked as text.
 pub fn csv_line(cells: &[&str]) -> String {
     let cell = |s: &&str| {
-        let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
+        let s = if calculates(s) { format!("'{s}") } else { s.to_string() };
         if s.contains([',', ';', '"', '\n', '\r', '\t']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
     };
     cells.iter().map(cell).collect::<Vec<_>>().join(",") + "\r\n"

@@ -47,6 +47,14 @@ fn stuck(why: impl std::fmt::Display, unsure: bool) -> base::Error {
     base::Error::new(Stuck { why: why.to_string(), unsure })
 }
 
+const NO_ACCOUNT: &str = "ServiceNow does not take the account or its password";
+const TOO_MANY: &str = "ServiceNow answers 429: too many questions";
+
+/// Whether the same question would only make it worse.
+pub fn leave_it_alone(why: &str) -> bool {
+    [NO_ACCOUNT, TOO_MANY].contains(&why)
+}
+
 pub const NO_MARK: &str = "ServiceNow does not keep or show the correlation_id of a ticket: the account needs the right to write and to read it";
 pub const NOT_KNOWN: &str = "it is not known whether ServiceNow made this ticket: look there first, then press the button of the incident again";
 const LOOKED_FOR: &str = "it is not known whether ServiceNow made this ticket: it is being looked for";
@@ -71,7 +79,8 @@ enum Refused {
 impl From<Refused> for base::Error {
     fn from(r: Refused) -> Self {
         match r {
-            Refused::Status(401, _) => anyhow!("ServiceNow does not take the account or its password"),
+            Refused::Status(401, _) => anyhow!(NO_ACCOUNT),
+            Refused::Status(429, _) => anyhow!(TOO_MANY),
             Refused::Status(status, why) if why.is_empty() => anyhow!("ServiceNow answers {status}"),
             Refused::Status(status, why) => anyhow!("ServiceNow answers {status}: {why}"),
             Refused::Other(e) => e,
@@ -105,7 +114,7 @@ impl<'a> Snow<'a> {
             // What stands in the answer is not repeated: it is about the secret.
             match answer.status().as_u16() {
                 200 => format!("Bearer {}", body(answer)?["access_token"].as_str().ok_or_else(|| anyhow!("ServiceNow gives no access for this client"))?),
-                _ => bail!("ServiceNow does not take the account or its password"),
+                _ => bail!(NO_ACCOUNT),
             }
         } else {
             format!("Basic {}", base64(format!("{user}:{password}").as_bytes()))
@@ -208,7 +217,7 @@ impl<'a> Snow<'a> {
     /// A change that ServiceNow refuses is not tried for a day: it would hold up the tickets behind it.
     fn change(&self, f: Found, what: Value) -> Result<Sent> {
         match self.ask(Method::PATCH, &format!("{TABLE}/{}", f.ticket.id), &[SHOW, FIELDS], Some(what)) {
-            Ok(v) => Ok(sent(self.found(&v)?)),
+            Ok(v) => self.found(&v).map(sent).map_err(|e| stuck(e, false)),
             Err(e @ Refused::Status(400 | 403 | 404, _)) => Ok(Sent { note: Some(base::Error::from(e).to_string()), ..sent(f) }),
             Err(e @ Refused::Status(401 | 429, _)) => Err(e.into()),
             // ServiceNow answered just before, so it is about this ticket.

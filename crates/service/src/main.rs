@@ -97,8 +97,11 @@ fn main() -> Result<()> {
             Ok(())
         }
         ["emergency-key"] => {
-            let key = user::emergency_key(&file, now(), "server console")?;
-            user::prove_emergency(&file, now(), &key)?;
+            // In one step: a renewal in the browser cannot come in between.
+            let tx = file.transaction_with_behavior(base::rusqlite::TransactionBehavior::Immediate)?;
+            let key = user::emergency_key(&tx, now(), "server console")?;
+            user::prove_emergency(&tx, now(), &key)?;
+            tx.commit()?;
             println!("{key}");
             Ok(())
         }
