@@ -14,6 +14,9 @@ const TOGETHER: i64 = 15 * MINUTE;
 /// So long after the last device came back, the few that stay away are no longer the large fault. More than half of it still is.
 const SETTLED: i64 = 2 * MINUTE;
 
+/// Setting with the number of the last fault.
+const NUMBER: &str = "monitor.last_fault";
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub devices: BTreeSet<i64>,
@@ -53,7 +56,9 @@ pub fn groups(park: &Park, silent: &HashMap<i64, i64>, answered: &HashSet<i64>) 
         let known: Vec<i64> = members.into_iter().filter(|id| answered.contains(id)).collect();
         (known.len() >= 2 && known.iter().all(|id| silent.contains_key(id))).then_some(known)
     };
-    // What went away together is this fault when it is most of the whole. One more device of an area that was as good as dead is not.
+    // Several that went away together and left nothing standing are a large fault: those with the last device, not what was
+    // away before. One more single device of a dead area is none.
+    let last = |all: &[i64]| all.iter().copied().max_by_key(|id| (silent[id], *id));
     let mut wholes: Vec<(Vec<i64>, bool)> = Vec::new();
     for z in &park.zones {
         if let Some(all) = whole(park.assets.iter().filter(|a| a.zone == z.id).map(|a| a.id).collect()) {
@@ -86,8 +91,8 @@ pub fn groups(park: &Park, silent: &HashMap<i64, i64>, answered: &HashSet<i64>) 
             by_time.chunk_by(|a, b| silent[b] - silent[a] <= TOGETHER).map(|c| c.iter().copied().collect()).collect::<Vec<BTreeSet<i64>>>()
         })
         .map(|devices| {
-            let most = |all: &[i64]| matches!(all.iter().filter(|id| devices.contains(id)).count(), n if n >= 2 && 2 * n >= all.len());
-            let everything = wholes.iter().any(|(all, every)| *every && most(all));
+            let part = |all: &[i64]| last(all).is_some_and(|id| devices.contains(&id)) && all.iter().filter(|id| devices.contains(id)).count() >= 2;
+            let everything = wholes.iter().any(|(all, every)| *every && part(all));
             let front = devices
                 .iter()
                 .copied()
@@ -95,7 +100,7 @@ pub fn groups(park: &Park, silent: &HashMap<i64, i64>, answered: &HashSet<i64>) 
                 .max_by_key(|id| (behind(&order, &devices, *id), -id))
                 .filter(|id| behind(&order, &devices, *id) > 0);
             let zones: BTreeSet<i64> = devices.iter().filter_map(|id| by_id.get(id)).map(|a| a.zone).collect();
-            let wide = wholes.iter().any(|(all, _)| most(all)) || front.is_some_and(|f| behind(&order, &devices, f) >= 2);
+            let wide = wholes.iter().any(|(all, _)| part(all)) || front.is_some_and(|f| behind(&order, &devices, f) >= 2);
             let major = wide || devices.iter().any(|id| by_id.get(id).is_some_and(|a| a.critical));
             Group { devices, zones, front, major, wide, everything }
         })
@@ -122,11 +127,19 @@ pub fn place(park: &Park, zones: &BTreeSet<i64>) -> String {
 
 fn begin(db: &Connection, now: i64, g: &Group, place: &str, silent: &HashMap<i64, i64>) -> Result<i64> {
     let began = g.devices.iter().map(|id| silent[id]).min().unwrap_or(now);
-    db.execute(
-        "INSERT INTO monitor_fault(began,front,major,place,devices) VALUES(?1,?2,?3,?4,?5)",
-        params![began, g.front, g.major, place, g.devices.len() as i64],
+    // A number is never used twice, also when its fault went into another one: incidents and messages know a fault by it.
+    let used: i64 = db.query_row(
+        "SELECT MAX(COALESCE((SELECT MAX(id) FROM monitor_fault),0),COALESCE((SELECT CAST(value AS INTEGER) FROM base_setting WHERE key=?1),
+           (SELECT MAX(CAST(substr(ref,7) AS INTEGER)) FROM base_event WHERE ref LIKE 'fault:%'),0))",
+        [NUMBER],
+        |r| r.get(0),
     )?;
-    let id = db.last_insert_rowid();
+    let id = used + 1;
+    db::set(db, NUMBER, &id.to_string())?;
+    db.execute(
+        "INSERT INTO monitor_fault(id,began,front,major,place,devices) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![id, began, g.front, g.major, place, g.devices.len() as i64],
+    )?;
     db::event(
         db,
         now,
@@ -250,7 +263,9 @@ pub fn record(
     for (fault, last) in large {
         let Some(rest) = now_of.get(&fault).filter(|all| !all.iter().any(|(g, _)| g.wide)) else { continue };
         let had: i64 = db.query_row("SELECT COUNT(DISTINCT asset) FROM monitor_loss WHERE fault=?1", [fault], |r| r.get(0))?;
-        if 2 * rest.iter().map(|(g, _)| g.devices.len() as i64).sum::<i64>() > had {
+        // An important device and one behind it were never more than that device.
+        let small = had <= 2 && rest.iter().any(|(g, _)| g.major);
+        if small || 2 * rest.iter().map(|(g, _)| g.devices.len() as i64).sum::<i64>() > had {
             continue;
         }
         if now < last + SETTLED {
