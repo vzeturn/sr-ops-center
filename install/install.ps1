@@ -125,8 +125,9 @@ else {
     $todo.Add("Windows service ""$Site"", account NT SERVICE\$Service (no password, no administrator)")
     if (-not $NoFirewall) { $todo.Add("Firewall: let port $Port$(if ($HostName) { ' and 443' }) in on domain and private networks") }
 }
-Say 'This will be done. Other sites are not touched and IIS is not restarted:'
+Say 'This will be done. No other site is changed and IIS is not restarted:'
 $todo | ForEach-Object { Say "  - $_" }
+if (-not $haveModule) { Say 'The module is new here. When it goes in, IIS starts a fresh worker process for every site: no request is lost, but programs that keep sign-ins only in memory ask their users to sign in again. Best done outside working hours.' }
 if ($Check) { Say 'Only looked. Nothing was changed.'; exit 0 }
 
 # ---------------------------------------------------------------- change
@@ -216,9 +217,9 @@ try {
     if ($freshData) { $undo.Push({ Remove-Item $Data -Recurse -Force }) }
 
     # The service has an account that exists only for it.
-    Run sc.exe create $Service binPath= "\"$Folder\bin\sr-ops-service.exe\" service" start= delayed-auto obj= "NT SERVICE\$Service" DisplayName= $Site | Out-Null
+    New-Service -Name $Service -DisplayName $Site -StartupType Automatic -BinaryPathName ('"{0}\bin\sr-ops-service.exe" service' -f $Folder) -Description 'Watches devices, opens incidents and runs the timed work of SR Ops Center.' | Out-Null
     $undo.Push({ Stop-Service $Service -ErrorAction SilentlyContinue; Run sc.exe delete $Service | Out-Null })
-    Run sc.exe description $Service 'Watches devices, opens incidents and runs the timed work of SR Ops Center.' | Out-Null
+    Run sc.exe config $Service start= delayed-auto obj= "NT SERVICE\$Service" | Out-Null
     Run sc.exe failure $Service reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
     Run sc.exe failureflag $Service 1 | Out-Null
 

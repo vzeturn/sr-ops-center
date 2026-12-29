@@ -121,5 +121,7 @@ async fn jobs_run_beside_a_failing_one_and_rest_while_their_module_is_off() {
     assert_eq!(n(&db), still);
     tell.send(true).unwrap();
     all.await.unwrap().unwrap();
+    // Windows does not remove a file that is still open.
+    drop(db);
     std::fs::remove_dir_all(folder).unwrap();
 }
