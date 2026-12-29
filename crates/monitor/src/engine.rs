@@ -590,6 +590,46 @@ mod tests {
     }
 
     #[test]
+    fn a_fault_says_how_many_of_its_devices_never_came_back() {
+        let aside = |db: &Connection| -> Vec<i64> {
+            db.prepare("SELECT data->>'aside' FROM base_event WHERE kind='fault.ended' ORDER BY rowid")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        for (n, away) in [
+            "UPDATE base_asset SET paused=1 WHERE id=?1",
+            "UPDATE base_asset SET maint_from=1 WHERE id=?1",
+            "UPDATE base_asset SET removed=1 WHERE id=?1",
+            "UPDATE base_asset SET address='10.0.9.9' WHERE id=?1",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (mut db, ids) = world(&[("A", "x", 2), ("A", "y", 3)]);
+            let zone = ids[0].clone();
+            let mut k = Keeper::start(&db, T).unwrap();
+            feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+            feed(&mut k, &mut db, T + 60_000, T + 180_000, |id, _| zone.contains(&id));
+            assert_eq!(faults(&db).len(), 1);
+            // One is taken aside first, the other one answers again later.
+            db.execute(away, [zone[0]]).unwrap();
+            feed(&mut k, &mut db, T + 180_000, T + 240_000, |id, _| zone.contains(&id));
+            assert_eq!(aside(&db).len(), 0, "the other one is still away");
+            feed(&mut k, &mut db, T + 240_000, T + 300_000, |id, _| id == zone[0]);
+            assert_eq!(aside(&db).first(), Some(&1), "{n}");
+        }
+        let (mut db, ids) = world(&[("A", "x", 2), ("A", "y", 3)]);
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        feed(&mut k, &mut db, T + 60_000, T + 180_000, |id, _| ids[0].contains(&id));
+        feed(&mut k, &mut db, T + 180_000, T + 240_000, |_, _| false);
+        assert_eq!(aside(&db), [0]);
+    }
+
+    #[test]
     fn a_fault_that_was_open_when_the_clock_was_set_back_does_not_begin_tomorrow() {
         let (mut db, ids) = world(&[("A", "x", 3)]);
         let one = ids[0][0];

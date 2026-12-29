@@ -75,6 +75,40 @@ fn give(db: &Connection, now: i64) -> Result<()> {
     Ok(())
 }
 
+/// The latest end of the plans that are on for the device of the row, the plan ?3 left out.
+const OTHERS: &str =
+    "(SELECT MAX(w.until) FROM base_work w JOIN base_work_asset l ON l.work=w.id WHERE l.asset=base_asset.id AND w.state=1 AND w.until>?1 AND w.id<>?3)";
+
+/// Somebody announces a maintenance at the device itself. It never shortens a plan that is on.
+pub fn rest(db: &Connection, asset: i64, now: i64, until: i64) -> Result<()> {
+    db.execute(
+        &format!(
+            "UPDATE base_asset SET hand=?4,version=version+1,
+               maint_from=CASE WHEN maint_from IS NOT NULL AND COALESCE(maint_until,?5)>?1 THEN MIN(maint_from,?1) ELSE ?1 END,
+               maint_until=CASE WHEN maint_from IS NOT NULL AND COALESCE(maint_until,?5)>?1 THEN MAX(?4,COALESCE({OTHERS},0)) ELSE ?4 END
+             WHERE id=?2"
+        ),
+        params![now, asset, 0, until, i64::MAX],
+    )?;
+    Ok(())
+}
+
+/// Takes back the time that a plan gave. Another plan that is on, or a time announced at the device, stays.
+fn take_back(db: &Connection, w: &Work, now: i64) -> Result<()> {
+    db.execute(
+        &format!(
+            "UPDATE base_asset SET maint_until=n.until,maint_from=CASE WHEN n.until IS NULL THEN NULL ELSE maint_from END
+             FROM (SELECT base_asset.id AS id,CASE
+                 WHEN MAX(COALESCE({OTHERS},0),COALESCE(hand,0))>?1 THEN MAX(COALESCE({OTHERS},0),COALESCE(hand,0))
+                 WHEN maint_from>?1 THEN NULL ELSE ?1 END AS until
+               FROM base_asset WHERE maint_until=?2 AND id IN (SELECT asset FROM base_work_asset WHERE work=?3)) AS n
+             WHERE base_asset.id=n.id"
+        ),
+        [now, w.until, w.id],
+    )?;
+    Ok(())
+}
+
 /// Plans for one device that have not begun, for its page.
 pub fn ahead(v: &Visit, asset: i64) -> Result<Vec<(i64, String)>> {
     Ok(load(v.db, "w.state=0 AND w.until>?1 AND w.id IN (SELECT work FROM base_work_asset WHERE asset=?2) ORDER BY w.began", [v.now, asset])?
@@ -320,12 +354,7 @@ pub fn end(v: &Visit) -> Result<Done> {
     let w = load(v.db, "w.id=?1 AND w.state<>2 AND w.until>?2", [id, v.now])?.pop();
     let Some(w) = w else { return Err(refuse("Bảo trì này đã xong hoặc đã hủy.", "This maintenance is over or was called off.")) };
     if w.state == BEGUN {
-        // Only the time that this plan gave; a longer one that somebody announced at the device stays.
-        v.db.execute(
-            "UPDATE base_asset SET maint_until=CASE WHEN maint_from>?1 THEN NULL ELSE ?1 END,maint_from=CASE WHEN maint_from>?1 THEN NULL ELSE maint_from END
-             WHERE maint_until=?2 AND id IN (SELECT asset FROM base_work_asset WHERE work=?3)",
-            [v.now, w.until, id],
-        )?;
+        take_back(v.db, &w, v.now)?;
     }
     if w.began < v.now {
         v.db.execute("UPDATE base_work SET until=?2,state=1 WHERE id=?1", [id, v.now])?;
@@ -414,6 +443,60 @@ mod tests {
         db.execute("UPDATE base_asset SET maint_until=?2 WHERE id=?1", [d[0], T + HOUR + 1]).unwrap();
         begin(&mut db, T + HOUR + MINUTE).unwrap();
         assert_eq!(times(&db, d[0]).1, Some(T + HOUR + 1));
+    }
+
+    fn over(db: &Connection, id: i64, now: i64) {
+        let w = load(db, "w.id=?1 AND w.until>?2", [id, now]).unwrap().pop().unwrap();
+        take_back(db, &w, now).unwrap();
+        db.execute("UPDATE base_work SET until=?2 WHERE id=?1", [id, now]).unwrap();
+    }
+
+    #[test]
+    fn a_plan_that_ends_early_leaves_the_others_on() {
+        let (mut db, d) = world();
+        let a = plan(&db, T, T + 4 * HOUR, &d[..2]);
+        let b = plan(&db, T, T + 6 * HOUR, &d);
+        begin(&mut db, T).unwrap();
+        over(&db, b, T + HOUR);
+        let short = (Some(T), Some(T + 4 * HOUR));
+        assert_eq!((times(&db, d[0]), times(&db, d[1]), times(&db, d[2])), (short, short, (Some(T), Some(T + HOUR))));
+        over(&db, a, T + 2 * HOUR);
+        assert_eq!(times(&db, d[0]), (Some(T), Some(T + 2 * HOUR)));
+        // Two with the same end: the first to end changes nothing.
+        let (c, e) = (plan(&db, T + 3 * HOUR, T + 9 * HOUR, &d[..1]), plan(&db, T + 3 * HOUR, T + 9 * HOUR, &d[..1]));
+        begin(&mut db, T + 3 * HOUR).unwrap();
+        over(&db, c, T + 4 * HOUR);
+        assert_eq!(times(&db, d[0]), (Some(T + 3 * HOUR), Some(T + 9 * HOUR)));
+        over(&db, e, T + 5 * HOUR);
+        assert_eq!(times(&db, d[0]), (Some(T + 3 * HOUR), Some(T + 5 * HOUR)));
+        // Called off in the minute before it begins.
+        let f = plan(&db, T + 8 * HOUR, T + 9 * HOUR, &d[2..]);
+        begin(&mut db, T + 8 * HOUR - AHEAD).unwrap();
+        over(&db, f, T + 8 * HOUR - AHEAD);
+        assert_eq!(times(&db, d[2]), (None, None));
+    }
+
+    #[test]
+    fn a_plan_and_a_time_announced_at_the_device_live_side_by_side() {
+        let (mut db, d) = world();
+        let p = plan(&db, T, T + 6 * HOUR, &d);
+        rest(&db, d[0], T - HOUR, T + 2 * HOUR).unwrap();
+        begin(&mut db, T).unwrap();
+        rest(&db, d[1], T + HOUR, T + 2 * HOUR).unwrap();
+        rest(&db, d[2], T + HOUR, T + 9 * HOUR).unwrap();
+        assert_eq!(times(&db, d[0]), (Some(T - HOUR), Some(T + 6 * HOUR)));
+        assert_eq!(times(&db, d[1]), (Some(T), Some(T + 6 * HOUR)), "an hour more never shortens the plan");
+        assert_eq!(times(&db, d[2]), (Some(T), Some(T + 9 * HOUR)));
+        over(&db, p, T + HOUR + MINUTE);
+        assert_eq!(times(&db, d[0]).1, Some(T + 2 * HOUR), "what was announced at the device stays");
+        assert_eq!(times(&db, d[1]).1, Some(T + 2 * HOUR));
+        assert_eq!(times(&db, d[2]).1, Some(T + 9 * HOUR));
+        // Without a plan the last word counts, also a shorter one.
+        rest(&db, d[2], T + 2 * HOUR, T + 3 * HOUR).unwrap();
+        assert_eq!(times(&db, d[2]), (Some(T), Some(T + 3 * HOUR)));
+        // After it ended the next one begins anew.
+        rest(&db, d[2], T + 5 * HOUR, T + 7 * HOUR).unwrap();
+        assert_eq!(times(&db, d[2]), (Some(T + 5 * HOUR), Some(T + 7 * HOUR)));
     }
 
     #[test]

@@ -79,9 +79,10 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
             // It went on in the old program. What is still open here is filled in, nothing that was written here is replaced.
             Seen::Changed(id) => (db.execute(
                 "UPDATE incidents_case SET ended=COALESCE(ended,?3),ended_by=CASE WHEN ended IS NULL AND ?3 IS NOT NULL THEN 'kuma-dash' ELSE ended_by END,
-                   taken=COALESCE(taken,?4),taken_by=CASE WHEN taken IS NULL AND ?4 IS NOT NULL THEN ?5 ELSE taken_by END,ticket=CASE WHEN ticket='' THEN ?6 ELSE ticket END
+                   taken=COALESCE(taken,?4),taken_by=CASE WHEN taken IS NULL AND ?4 IS NOT NULL THEN ?5 ELSE taken_by END,ticket=CASE WHEN ticket='' THEN ?6 ELSE ticket END,
+                   low=CASE WHEN level_by IS NULL THEN ?9 ELSE low END,guessed=?10
                  WHERE id=?1 AND began=?2 AND title=?7 AND (severity=?8 OR level_by IS NOT NULL) AND (ended IS NULL OR ended=?3) AND (ticket='' OR ?6='' OR ticket=?6)",
-                params![id, w.began, ended, w.acked, person, w.ticket.trim(), w.name, severity],
+                params![id, w.began, ended, w.acked, person, w.ticket.trim(), w.name, severity, low, w.guessed],
             )? > 0)
                 .then_some(id),
             Seen::New => {
@@ -229,10 +230,16 @@ mod tests {
         assert_eq!(one, "5000000|kuma-dash|chi|TIC-9|Thay dây");
         assert_eq!(count(&db), 3);
 
+        // The level and the kind of end follow the old program too.
+        c.execute_batch("UPDATE incidents SET name='PC-1',started=2000,severity='P3',estimated=0 WHERE id=2").unwrap();
+        old::take(&mut db, &modules, &path, &folder, now + 3, true).unwrap();
+        let marks: String = db.query_row("SELECT low||guessed FROM incidents_case WHERE title='PC-1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(marks, "00");
+
         // A file without one of the tables says which part is missing.
         c.execute_batch("DROP TABLE snow").unwrap();
         drop(c);
-        let text = old::take(&mut db, &modules, &path, &folder, now + 3, true).unwrap();
+        let text = old::take(&mut db, &modules, &path, &folder, now + 4, true).unwrap();
         assert!(text.contains("NOT READ: incidents, snow") && text.contains("no table snow"), "{text}");
         assert!(old::take(&mut db, &modules, &folder.join("none.db"), &folder, now, true).is_err());
         std::fs::write(folder.join("text.db"), "not a database, only some text that is long enough to look at").unwrap();

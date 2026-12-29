@@ -230,6 +230,20 @@ fn a_ticket_follows_its_fault() {
 }
 
 #[test]
+fn a_ticket_stays_open_when_the_device_was_only_taken_aside() {
+    let (url, table) = servicenow();
+    let mut db = data();
+    snow(&db, &url, EVERY, &[("after", "resolve")]);
+    began(&db, T, 1, false, &[1]);
+    round(&mut db, T + MINUTE);
+    tell(&db, T + 5 * MINUTE, "fault.ended", 1, json!({"ended": T + 5 * MINUTE, "aside": 1}));
+    round(&mut db, T + 5 * MINUTE);
+    assert_eq!(field(&table, 0, "state"), "1");
+    assert_eq!(field(&table, 0, "close_notes"), "");
+    assert!(field(&table, 0, "work_notes").starts_with("No longer watched"));
+}
+
+#[test]
 fn two_faults_that_become_one_keep_one_ticket() {
     let (url, table) = servicenow();
     let mut db = data();

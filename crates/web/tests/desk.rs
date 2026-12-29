@@ -586,8 +586,14 @@ async fn a_way_to_alert_has_its_own_wait_and_buildings() {
     let r = get(&s, "admin", "/alert/ways").await;
     assert!(r.body.contains("House Two, sau 10 phút"));
     let id = s.one("SELECT id FROM alert_way WHERE name='one'");
-    let r = get(&s, "admin", &format!("/alert/way/{id}")).await;
-    assert!(r.body.contains("value=\"2\" checked") && r.body.contains("value=\"10\""));
+    let page = async || get(&s, "admin", &format!("/alert/way/{id}")).await.body;
+    let body = page().await;
+    assert!(body.contains("value=\"2\" checked") && body.contains("value=\"10\""));
+    // A building that lost its last device stays chosen, and one that never was chosen cannot come in without devices.
+    s.db().execute_batch("INSERT INTO base_site(id,name,pos) VALUES(3,'House Three',3); UPDATE base_asset SET removed=1 WHERE zone=2").unwrap();
+    assert!(page().await.contains("value=\"2\" checked"));
+    assert_eq!(post(&s, "admin", "/alert/save", &format!("id={id}&kind=webhook&lang=en&url=&token=&name=one&when=all&wait=5&site=2&site=3")).await.status, 200);
+    assert_eq!(of("one"), (3, Some(5), "[2]".into()));
 }
 
 /// Five devices in two buildings: core, switch behind it, two printers behind that in another building, and one alone.

@@ -65,10 +65,12 @@ CREATE TABLE alert_ticket(
 CREATE INDEX alert_ticket_way ON alert_ticket(way);
 ";
 
+/// `aside`: devices of an ended fault that did not answer again but were paused, taken out or put into maintenance.
 /// `wait`: minutes of this way instead of those of all. `sites`: the buildings it is for; none named means all.
 const OWN: &str = "
 ALTER TABLE alert_way ADD COLUMN wait INTEGER;
 ALTER TABLE alert_way ADD COLUMN sites TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE alert_fault ADD COLUMN aside INTEGER NOT NULL DEFAULT 0;
 ";
 
 /// Minutes that a fault has to last before anybody is told.
@@ -154,7 +156,10 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
             db.execute("DELETE FROM alert_fault WHERE ref=?1", [&e.reference])?;
         }
         "fault.ended" => {
-            db.execute("UPDATE alert_fault SET ended=MAX(began,?2) WHERE ref=?1", params![e.reference, e.data["ended"].as_i64().unwrap_or(e.at)])?;
+            db.execute(
+                "UPDATE alert_fault SET ended=MAX(began,?2),aside=?3 WHERE ref=?1",
+                params![e.reference, e.data["ended"].as_i64().unwrap_or(e.at), e.data["aside"].as_i64().unwrap_or(0)],
+            )?;
         }
         "incident.ticket" => ask(db, e)?,
         kind @ ("incident.note" | "incident.resolve") => {
@@ -277,9 +282,16 @@ struct Fault {
     everything: bool,
     assets: Vec<i64>,
     ended: Option<i64>,
+    /// Devices that did not answer again although it ended.
+    aside: i64,
 }
 
 impl Fault {
+    /// How its end is told. One that people put aside is not solved, so a ticket stays open.
+    fn end(&self) -> &'static str {
+        if self.aside > 0 { "aside" } else { "ended" }
+    }
+
     fn stage(&self) -> i64 {
         if self.major { MAJOR } else { BEGAN }
     }
@@ -326,7 +338,7 @@ impl Way {
 /// All faults that are known, or one.
 fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
     Ok(db
-        .prepare_cached("SELECT ref,began,place,major,everything,assets,ended,grew FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref")?
+        .prepare_cached("SELECT ref,began,place,major,everything,assets,ended,grew,aside FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref")?
         .query_map([one], |r| {
             let assets: String = r.get(5)?;
             Ok(Fault {
@@ -338,6 +350,7 @@ fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
                 assets: serde_json::from_str(&assets).unwrap_or_default(),
                 ended: r.get(6)?,
                 grew: r.get(7)?,
+                aside: r.get(8)?,
             })
         })?
         .collect::<Result<_, _>>()?)
@@ -391,8 +404,8 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 .unwrap_or(0);
             let (stage, spared) = (f.stage(), !w.hears(f, &place));
             let kind = match f.ended {
-                Some(_) if had > 0 && !w.off => "ended",
-                Some(_) if had > 0 && ticket(db, &f.key)?.is_some_and(|t| t.0 == w.id) => "ended",
+                Some(_) if had > 0 && !w.off => f.end(),
+                Some(_) if had > 0 && ticket(db, &f.key)?.is_some_and(|t| t.0 == w.id) => f.end(),
                 Some(_) => continue,
                 // Nothing but the end is said by a way that is off, and only into a ticket.
                 None if w.off => continue,
@@ -445,12 +458,35 @@ fn words(db: &Connection, w: &Way, f: &Fault, kind: &str) -> Result<(String, Str
                 (format!("Connection is back: {place}"), format!("It was lost from {began} until {until}, {took} in total."))
             }
         }
+        ("aside", _) => {
+            let (n, all) = (w.lang.count(f.aside, ("thiết bị", "device")), f.aside >= f.assets.len() as i64);
+            match (vi, all) {
+                (true, true) => (
+                    format!("Ngừng theo dõi: {place}"),
+                    format!("{n} chưa trả lời lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
+                ),
+                (true, false) => (
+                    format!("Đã có lại một phần kết nối: {place}"),
+                    format!("{n} chưa trả lời lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Các thiết bị khác đã trả lời. Mất kết nối từ {began}."),
+                ),
+                (false, true) => (
+                    format!("No longer watched: {place}"),
+                    format!("{n} did not answer again (paused, taken out, given another address or in maintenance). The loss began at {began}."),
+                ),
+                (false, false) => (
+                    format!("Connection is partly back: {place}"),
+                    format!(
+                        "{n} did not answer again (paused, taken out, given another address or in maintenance). The others answer. The loss began at {began}."
+                    ),
+                ),
+            }
+        }
         ("major", _) if vi => (format!("Sự cố lớn: {place}"), format!("{devices} không trả lời. Bắt đầu lúc {began}.")),
         ("major", _) => (format!("Major fault: {place}"), format!("No answer from {devices}. It began at {began}.")),
         _ if vi => (format!("Mất kết nối: {place}"), format!("{devices} không trả lời. Bắt đầu lúc {began}.")),
         _ => (format!("Connection lost: {place}"), format!("No answer from {devices}. It began at {began}.")),
     };
-    if w.names && kind != "ended" {
+    if w.names && !matches!(kind, "ended" | "aside") {
         let mut ask = db.prepare_cached("SELECT name FROM base_asset WHERE id=?1")?;
         let named = f
             .assets
@@ -529,7 +565,7 @@ fn tidy(db: &Connection, now: i64) -> Result<()> {
     // into a ticket waits as long as the way is off.
     db.execute(
         "UPDATE alert_message SET given_up=?1 WHERE sent IS NULL AND given_up IS NULL AND made<?2
-           AND (CASE WHEN way IN (SELECT id FROM alert_way WHERE active) THEN tries>0 ELSE NOT (mark IS NOT NULL AND kind IN ('ended','joined','note','resolve','found')) END)",
+           AND (CASE WHEN way IN (SELECT id FROM alert_way WHERE active) THEN tries>0 ELSE NOT (mark IS NOT NULL AND kind IN ('ended','aside','joined','note','resolve','found')) END)",
         [now, now - GIVE_UP],
     )?;
     db.execute("DELETE FROM alert_message WHERE made<?1", [now - KEEP])?;
@@ -733,7 +769,7 @@ fn turn(db: &Connection, now: i64, way: i64, on: bool) -> Result<()> {
         [way],
     )?;
     db.execute(
-        "DELETE FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND NOT (mark IS NOT NULL AND kind IN ('ended','joined','note','resolve','found'))",
+        "DELETE FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND NOT (mark IS NOT NULL AND kind IN ('ended','aside','joined','note','resolve','found'))",
         [way],
     )?;
     db.execute("UPDATE alert_message SET tries=0,next=?2 WHERE way=?1 AND sent IS NULL AND given_up IS NULL", params![way, now])?;

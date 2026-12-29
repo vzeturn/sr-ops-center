@@ -173,7 +173,14 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
             )?;
         }
         "fault.ended" => {
-            db.execute("UPDATE incidents_case SET ended=MAX(began,?2) WHERE ref=?1 AND ended IS NULL", params![e.reference, number("ended")])?;
+            let ended = db.execute("UPDATE incidents_case SET ended=MAX(began,?2) WHERE ref=?1 AND ended IS NULL", params![e.reference, number("ended")])?;
+            // Some did not answer again: people paused them, took them out or put them into maintenance.
+            if let (1, n @ 1..) = (ended, e.data["aside"].as_i64().unwrap_or(0)) {
+                db.execute(
+                    "INSERT INTO incidents_note(incident,at,who,kind,text) SELECT id,ended,'','aside',?2 FROM incidents_case WHERE ref=?1",
+                    params![e.reference, n.to_string()],
+                )?;
+            }
         }
         _ => {}
     }

@@ -253,10 +253,11 @@ const SHOWN: i64 = 50;
 /// Minutes that a way can be told to wait.
 const LONGEST: i64 = 1440;
 
-fn sites(v: &Visit) -> Result<Vec<(i64, String)>> {
+/// The buildings with devices, and the ones that were chosen before.
+fn sites(v: &Visit, chosen: &[i64]) -> Result<Vec<(i64, String)>> {
     Ok(v.db
-        .prepare_cached("SELECT id,name FROM base_site s WHERE EXISTS(SELECT 1 FROM base_zone z JOIN base_asset a ON a.zone=z.id WHERE z.site=s.id AND a.removed IS NULL) ORDER BY pos,name")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .prepare_cached("SELECT id,name FROM base_site s WHERE EXISTS(SELECT 1 FROM base_zone z JOIN base_asset a ON a.zone=z.id WHERE z.site=s.id AND a.removed IS NULL) OR id IN (SELECT value FROM json_each(?1)) ORDER BY pos,name")?
+        .query_map([base::serde_json::to_string(chosen)?], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?)
 }
 
@@ -270,7 +271,7 @@ fn ways(v: &Visit) -> Result<Answer> {
             ONLY_ALL => say!(v, "Chỉ khi mất toàn bộ mạng", "Only when the whole network is lost"),
             _ => say!(v, "Chỉ sự cố lớn", "Major faults only"),
         };
-        let mut less: Vec<String> = sites(v)?.into_iter().filter(|(id, _)| w.sites.contains(id)).map(|(_, name)| name).collect();
+        let mut less: Vec<String> = sites(v, &w.sites)?.into_iter().filter(|(id, _)| w.sites.contains(id)).map(|(_, name)| name).collect();
         if let (Some(n), true) = (w.wait, w.least != NEVER) {
             less.push(say!(v, "sau {n} phút", "after {n} min"));
         }
@@ -451,7 +452,7 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
             &say!(v, "Để trống thì theo cài đặt chung, đang là {usual} phút.", "Empty: as in the settings for all, which is {usual} min now."),
         )
     );
-    let there = sites(v)?;
+    let there = sites(v, w.map_or(&[], |w| &w.sites))?;
     if there.len() > 1 {
         let on = |id: &i64| w.is_some_and(|w| w.sites.contains(id));
         let ticks: Html = there
@@ -574,7 +575,7 @@ fn save(v: &Visit) -> Result<Done> {
             refuse("Thời gian chờ là số phút từ 0 đến 1440, hoặc để trống.", "The time to wait is a number of minutes from 0 to 1440, or empty.")
         })?),
     };
-    let there = sites(v)?;
+    let there = sites(v, old.as_ref().map_or(&[], |w| &w.sites))?;
     let mut only: Vec<i64> = v.sent.all("site").filter_map(|s| s.parse().ok()).filter(|id| there.iter().any(|s| s.0 == *id)).collect();
     only.sort_unstable();
     only.dedup();

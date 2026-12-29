@@ -26,8 +26,9 @@ pub struct Row {
     pub every: Option<Option<i64>>,
     /// Questions without an answer until it counts as lost.
     pub misses: Option<Option<i64>>,
-    /// Comes in without being asked.
-    pub paused: bool,
+    pub paused: Option<bool>,
+    /// Paused in the program it comes from: a new device comes in paused, one that is here already stays as it is.
+    pub was_paused: bool,
 }
 
 #[derive(Debug, Default)]
@@ -67,7 +68,7 @@ pub struct Outcome {
 pub const NOWHERE: (&str, &str) = ("Chưa xếp tòa nhà", "Chưa xếp khu vực");
 
 /// Names of the columns, as [`fold`] writes them.
-const COLUMNS: [(&str, &[&str]); 11] = [
+const COLUMNS: [(&str, &[&str]); 12] = [
     ("name", &["ten", "ten thiet bi", "thiet bi", "ten may", "name", "device", "device name", "hostname", "host name", "friendly name"]),
     ("address", &["dia chi", "dia chi ip", "ip", "address", "ip address", "host", "dia chi mang"]),
     ("site", &["toa nha", "toa", "nha may", "co so", "building", "site"]),
@@ -78,6 +79,7 @@ const COLUMNS: [(&str, &[&str]); 11] = [
     ("behind", &["phia sau", "dung sau", "noi qua", "ket noi qua", "behind", "parent", "upstream"]),
     ("critical", &["quan trong", "thiet bi quan trong", "critical", "important"]),
     ("every", &["nhip hoi", "nhip hoi giay", "chu ky", "interval", "interval seconds", "check interval"]),
+    ("paused", &["tam dung", "paused"]),
     ("misses", &["so lan hong", "so lan khong tra loi", "misses", "failures"]),
 ];
 
@@ -160,49 +162,57 @@ fn table(text: &str) -> Result<List> {
     for (line, r) in all {
         let cell = |i: usize| r.get(i).map(|c| text::csv_cell(c.trim()).to_string()).unwrap_or_default();
         let of = |column: &str| at.get(column).map(|i| cell(*i));
-        let critical = match of("critical").map(|c| fold(&c)) {
-            None => None,
-            Some(c) => match c.as_str() {
-                "" => None,
-                "0" | "khong" | "no" | "false" | "n" => Some(false),
-                "1" | "co" | "yes" | "true" | "x" | "y" | "cao" | "high" => Some(true),
-                other => {
-                    list.left.push(note(
-                        line,
-                        &cell(name),
-                        format!("Cột \"Quan trọng\" ghi \"{other}\"; chỉ nhận có hoặc không."),
-                        format!("Column \"Critical\" says \"{other}\"; only yes or no is known."),
-                    ));
-                    continue;
-                }
-            },
+        let yes = |column: &str| match of(column).map(|c| fold(&c)).as_deref() {
+            None | Some("") => Ok(None),
+            Some("0" | "khong" | "no" | "false" | "n") => Ok(Some(false)),
+            Some("1" | "co" | "yes" | "true" | "x" | "y" | "cao" | "high") => Ok(Some(true)),
+            Some(other) => Err(other.to_string()),
+        };
+        let (critical, paused) = match (yes("critical"), yes("paused")) {
+            (Ok(c), Ok(p)) => (c, p),
+            (Err(other), _) => {
+                list.left.push(note(
+                    line,
+                    &cell(name),
+                    format!("Cột \"Quan trọng\" ghi \"{other}\"; chỉ nhận có hoặc không."),
+                    format!("Column \"Critical\" says \"{other}\"; only yes or no is known."),
+                ));
+                continue;
+            }
+            (_, Err(other)) => {
+                list.left.push(note(
+                    line,
+                    &cell(name),
+                    format!("Cột \"Tạm dừng\" ghi \"{other}\"; chỉ nhận có hoặc không."),
+                    format!("Column \"Paused\" says \"{other}\"; only yes or no is known."),
+                ));
+                continue;
+            }
         };
         let number = |column: &str, range: std::ops::RangeInclusive<i64>| match of(column).as_deref() {
             None => Ok(None),
             Some("") => Ok(Some(None)),
             Some(t) => t.parse().ok().filter(|n| range.contains(n)).map(|n| Some(Some(n))).ok_or_else(|| t.to_string()),
         };
-        let (every, misses) = match (number("every", asset::EVERY), number("misses", asset::MISSES)) {
-            (Ok(e), Ok(m)) => (e, m),
-            (Err(t), _) => {
-                list.left.push(note(
-                    line,
-                    &cell(name),
-                    format!("Nhịp hỏi ghi \"{t}\"; phải là số giây từ 5 đến 3600."),
-                    format!("The interval says \"{t}\"; it must be 5 to 3600 seconds."),
-                ));
-                continue;
-            }
-            (_, Err(t)) => {
-                list.left.push(note(
-                    line,
-                    &cell(name),
-                    format!("Số lần hỏng ghi \"{t}\"; phải từ 1 đến 20."),
-                    format!("The number of misses says \"{t}\"; it must be 1 to 20."),
-                ));
-                continue;
-            }
-        };
+        // A pace nobody can read is no reason to leave the device out.
+        let every = number("every", asset::EVERY).unwrap_or_else(|t| {
+            list.simpler.push(note(
+                line,
+                &cell(name),
+                format!("Nhịp hỏi ghi \"{t}\" nên bỏ qua; phải là số giây từ 5 đến 3600."),
+                format!("The interval says \"{t}\" and was left out; it must be 5 to 3600 seconds."),
+            ));
+            None
+        });
+        let misses = number("misses", asset::MISSES).unwrap_or_else(|t| {
+            list.simpler.push(note(
+                line,
+                &cell(name),
+                format!("Số lần hỏng ghi \"{t}\" nên bỏ qua; phải từ 1 đến 20."),
+                format!("The number of misses says \"{t}\" and was left out; it must be 1 to 20."),
+            ));
+            None
+        });
         list.rows.push(Row {
             line,
             name: cell(name),
@@ -216,7 +226,8 @@ fn table(text: &str) -> Result<List> {
             critical,
             every,
             misses,
-            paused: false,
+            paused,
+            was_paused: false,
         });
     }
     Ok(list)
@@ -267,12 +278,12 @@ fn kuma(text: &str) -> Result<List> {
             list.simpler.push(note(
                 line,
                 name,
-                "Đang tạm dừng trong Uptime Kuma nên vào cũng ở trạng thái tạm dừng.",
-                "It is paused in Uptime Kuma, so it comes in paused.",
+                "Đang tạm dừng trong Uptime Kuma. Thiết bị mới vào ở trạng thái tạm dừng; thiết bị đã có ở đây giữ nguyên.",
+                "It is paused in Uptime Kuma. A new device comes in paused; one that is here already stays as it is.",
             ));
         }
         let zone = m["parent"].as_i64().and_then(|p| groups.get(&p)).map(|g| g.to_string());
-        list.rows.push(Row { line, name: name.into(), address, zone, paused, ..Row::default() });
+        list.rows.push(Row { line, name: name.into(), address, zone, was_paused: paused, ..Row::default() });
     }
     Ok(list)
 }
@@ -298,11 +309,12 @@ struct Known {
     behind: Option<i64>,
     every: Option<i64>,
     misses: Option<i64>,
+    paused: bool,
 }
 
 fn known(db: &Connection) -> Result<Vec<Known>> {
     let all = db
-        .prepare("SELECT a.id,a.name,a.address,s.name,z.name,a.kind,a.owner,a.note,a.critical,a.behind,a.every,a.misses FROM base_asset a JOIN base_zone z ON z.id=a.zone JOIN base_site s ON s.id=z.site WHERE a.removed IS NULL ORDER BY a.id")?
+        .prepare("SELECT a.id,a.name,a.address,s.name,z.name,a.kind,a.owner,a.note,a.critical,a.behind,a.every,a.misses,a.paused IS NOT NULL FROM base_asset a JOIN base_zone z ON z.id=a.zone JOIN base_site s ON s.id=z.site WHERE a.removed IS NULL ORDER BY a.id")?
         .query_map([], |r| {
             Ok(Known {
                 id: r.get(0)?,
@@ -317,6 +329,7 @@ fn known(db: &Connection) -> Result<Vec<Known>> {
                 behind: r.get(9)?,
                 every: r.get(10)?,
                 misses: r.get(11)?,
+                paused: r.get(12)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -379,8 +392,9 @@ pub fn take(db: &Connection, now: i64, who: &str, list: List) -> Result<Outcome>
         let critical = r.critical.unwrap_or_else(|| old.map_or_else(|| heavy.contains(&fold(&kind)), |k| k.critical));
         let every = r.every.unwrap_or(old.and_then(|k| k.every));
         let misses = r.misses.unwrap_or(old.and_then(|k| k.misses));
+        let paused = r.paused.unwrap_or_else(|| old.map_or(r.was_paused, |k| k.paused));
         if let Some(k) = old
-            && (k.every, k.misses) == (every, misses)
+            && (k.every, k.misses, k.paused) == (every, misses, paused)
             && (&k.name, &k.address, &k.site, &k.zone, &k.kind, &k.owner, &k.note, k.critical)
                 == (&r.name, &r.address, &site, &zone, &kind, &owner, &text, critical)
         {
@@ -393,12 +407,9 @@ pub fn take(db: &Connection, now: i64, who: &str, list: List) -> Result<Outcome>
             None => asset::add(db, now, zone, &r.name, &r.address)?,
         };
         db.execute(
-            "UPDATE base_asset SET zone=?2,name=?3,address=?4,kind=?5,owner=?6,note=?7,critical=?8,every=?9,misses=?10,version=version+1 WHERE id=?1",
-            params![id, zone, r.name, r.address, kind, owner, text, critical, every, misses],
+            "UPDATE base_asset SET zone=?2,name=?3,address=?4,kind=?5,owner=?6,note=?7,critical=?8,every=?9,misses=?10,paused=CASE WHEN ?11 THEN COALESCE(paused,?12) END,version=version+1 WHERE id=?1",
+            params![id, zone, r.name, r.address, kind, owner, text, critical, every, misses, paused, now],
         )?;
-        if old.is_none() && r.paused {
-            db.execute("UPDATE base_asset SET paused=?2 WHERE id=?1", params![id, now])?;
-        }
         taken.push((r, id, old.is_none(), true));
     }
     // Only now every name of the list is there.
@@ -459,15 +470,28 @@ pub fn write(db: &Connection, lang: crate::Lang) -> Result<String> {
     let all = known(db)?;
     let names: HashMap<i64, &str> = all.iter().map(|k| (k.id, k.name.as_str())).collect();
     let heads = lang.pick((
-        "Tên,Địa chỉ,Tòa nhà,Khu vực,Loại,Người quản lý,Ghi chú,Phía sau,Quan trọng,Nhịp hỏi (giây),Số lần hỏng",
-        "Name,Address,Building,Area,Kind,Owner,Note,Behind,Critical,Interval (seconds),Misses",
+        "Tên,Địa chỉ,Tòa nhà,Khu vực,Loại,Người quản lý,Ghi chú,Phía sau,Quan trọng,Nhịp hỏi (giây),Số lần hỏng,Tạm dừng",
+        "Name,Address,Building,Area,Kind,Owner,Note,Behind,Critical,Interval (seconds),Misses,Paused",
     ));
     let mut out = format!("\u{feff}{heads}\r\n");
     let number = |n: Option<i64>| n.map(|n| n.to_string()).unwrap_or_default();
     for k in &all {
         let behind = k.behind.and_then(|b| names.get(&b)).copied().unwrap_or("");
-        let critical = lang.pick(if k.critical { ("có", "yes") } else { ("không", "no") });
-        out += &text::csv_line(&[&k.name, &k.address, &k.site, &k.zone, &k.kind, &k.owner, &k.note, behind, critical, &number(k.every), &number(k.misses)]);
+        let yes = |on: bool| lang.pick(if on { ("có", "yes") } else { ("không", "no") });
+        out += &text::csv_line(&[
+            &k.name,
+            &k.address,
+            &k.site,
+            &k.zone,
+            &k.kind,
+            &k.owner,
+            &k.note,
+            behind,
+            yes(k.critical),
+            &number(k.every),
+            &number(k.misses),
+            yes(k.paused),
+        ]);
     }
     Ok(out)
 }
@@ -626,6 +650,43 @@ mod tests {
         assert!(["\n'-d,", ",'=1+1,", ",''@e,"].iter().all(|t| text.contains(t)), "{text}");
         let o = run(&db, &write(&db, crate::Lang::Vi).unwrap());
         assert_eq!((o.added.len(), o.changed.len(), o.same, o.left.len()), (0, 0, 3, 0));
+    }
+
+    #[test]
+    fn a_pause_goes_out_and_comes_in_with_the_list() {
+        let db = db::for_test(&[]);
+        let o = run(&db, "Tên,Địa chỉ,Tạm dừng\na,1.1.1.1,có\nb,1.1.1.2,\nc,1.1.1.3,không\nd,1.1.1.4,có lẽ\n");
+        assert_eq!((o.added.len(), o.left.iter().map(|n| n.line).collect::<Vec<_>>()), (3, vec![5]));
+        let paused = |db: &Connection| -> String {
+            db.query_row("SELECT group_concat(name,'') FROM (SELECT name FROM base_asset WHERE paused IS NOT NULL ORDER BY id)", [], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .unwrap()
+            .unwrap_or_default()
+        };
+        assert_eq!(paused(&db), "a");
+        for lang in [crate::Lang::Vi, crate::Lang::En] {
+            assert_eq!(run(&db, &write(&db, lang).unwrap()).same, 3, "what is written says the same");
+        }
+        let o = run(&db, "Tên,Địa chỉ,Tạm dừng\na,1.1.1.1,không\nb,1.1.1.2,có\nc,1.1.1.3,\n");
+        assert_eq!((o.changed.len(), o.same, paused(&db).as_str()), (2, 1, "b"));
+        assert_eq!(run(&db, "Tên,Địa chỉ\nb,1.1.1.2\n").same, 1, "a list without the column pauses and wakes nobody");
+        assert_eq!(paused(&db), "b");
+        // The other program only says how a device begins here.
+        let kuma = r#"{"version":"1.23.0","monitorList":[{"id":1,"name":"b","type":"ping","hostname":"1.1.1.2","active":true},
+            {"id":2,"name":"c","type":"ping","hostname":"1.1.1.3","active":false},{"id":3,"name":"e","type":"ping","hostname":"1.1.1.5","active":false}]}"#;
+        run(&db, kuma);
+        assert_eq!(paused(&db), "be");
+    }
+
+    #[test]
+    fn a_pace_that_cannot_be_read_leaves_no_device_out() {
+        let db = db::for_test(&[]);
+        let o = run(&db, "Tên,Địa chỉ,Nhịp hỏi (giây),Số lần hỏng\na,1.1.1.1,1m,3\nb,1.1.1.2,30,99\n");
+        assert_eq!((o.added.len(), o.left.len()), (2, 0));
+        assert_eq!(o.simpler.iter().map(|n| n.line).collect::<Vec<_>>(), [2, 3]);
+        let all: String = db.query_row("SELECT group_concat(COALESCE(every,'-')||'/'||COALESCE(misses,'-'),' ') FROM base_asset", [], |r| r.get(0)).unwrap();
+        assert_eq!(all, "-/3 30/-");
     }
 
     #[test]

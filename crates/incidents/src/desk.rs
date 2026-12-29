@@ -471,7 +471,12 @@ fn story(v: &Visit, k: &Full) -> Result<Html> {
     let notes = notes
         .query_map([k.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut aside = String::new();
     for (id, at, who, kind, words) in notes {
+        if kind == "aside" {
+            aside = v.lang.count(words.parse().unwrap_or(1), ("thiết bị", "device"));
+            continue;
+        }
         let did = match kind.as_str() {
             "level" => say!(v, "đổi mức:", "changed the level:"),
             "over" => say!(v, "nhận thay.", "took it over."),
@@ -484,6 +489,11 @@ fn story(v: &Visit, k: &Full) -> Result<Html> {
     if let Some(t) = k.ended {
         let how = match &k.ended_by {
             Some(who) => html!("<b>{}</b> {}", who, say!(v, "kết thúc sự cố.", "closed the incident.")),
+            None if !aside.is_empty() => plain(&say!(
+                v,
+                "Sự cố kết thúc. {aside} chưa phản hồi lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì).",
+                "The incident is over. {aside} did not answer again (paused, taken out, given another address or in maintenance)."
+            )),
             None => plain(&say!(v, "Mọi thiết bị đã phản hồi lại, sự cố kết thúc.", "All devices answer again; the incident is over.")),
         };
         all.push((t, i64::MAX, how));

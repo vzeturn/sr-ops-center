@@ -57,6 +57,24 @@ fn faults_that_turn_out_to_be_one_count_once_and_keep_what_people_did() {
 }
 
 #[test]
+fn a_fault_that_ended_by_a_pause_says_so() {
+    let mut db = db::for_test(&[MODULE]);
+    began(&db, 1, NOW - HOUR, false, false);
+    began(&db, 2, NOW - HOUR, false, false);
+    db::event(&db, NOW, "fault.ended", "fault:1", &json!({"ended": NOW, "aside": 2})).unwrap();
+    db::event(&db, NOW, "fault.ended", "fault:2", &json!({"ended": NOW, "aside": 0})).unwrap();
+    read(&mut db, NOW).unwrap();
+    let all: Vec<(i64, String)> = db
+        .prepare("SELECT incident,text FROM incidents_note WHERE kind='aside'")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(all, [(1, "2".into())]);
+}
+
+#[test]
 fn events_of_an_unknown_fault_change_nothing() {
     let mut db = db::for_test(&[MODULE]);
     for (kind, data) in

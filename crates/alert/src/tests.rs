@@ -66,6 +66,29 @@ fn a_fault_is_told_once_after_the_wait_and_so_is_its_end() {
 }
 
 #[test]
+fn a_device_that_was_only_taken_aside_is_not_said_to_be_back() {
+    let mut db = data();
+    let w = way(&db, "a", false, false);
+    for n in 1..=3 {
+        began(&db, T, n, false, &[n * 2, n * 2 + 1]);
+    }
+    read(&mut db, T + MINUTE).unwrap();
+    for (n, aside) in [(1, 0), (2, 1), (3, 2)] {
+        tell(&db, T + HOUR + n * SECOND, "fault.ended", n, json!({"ended": T + HOUR, "aside": aside}));
+        read(&mut db, T + HOUR + n * SECOND).unwrap();
+    }
+    assert_eq!(
+        said(&db)[3..],
+        [
+            format!("{w} ended Connection is back: Room 1"),
+            format!("{w} aside Connection is partly back: Room 2"),
+            format!("{w} aside No longer watched: Room 3")
+        ]
+    );
+    assert_eq!(one::<i64>(&db, "SELECT (SELECT COUNT(*) FROM alert_fault)+(SELECT COUNT(*) FROM alert_told)"), 0, "nothing stays behind");
+}
+
+#[test]
 fn a_short_loss_disturbs_nobody() {
     let mut db = data();
     way(&db, "a", false, false);

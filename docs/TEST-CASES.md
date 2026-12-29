@@ -199,6 +199,11 @@ Written before the code. The name in square brackets is the test that holds the 
 165. The page of one device shows its losses and answer times. [web: the_page_of_one_device_shows_its_losses]
 166. The map of risks before controls and of today, risks by NIST CSF function and level, and the search of actions and controls lead to the right risks. [web: a_risk_with_its_actions_controls_and_a_proposal]
 167. The fourth level and the guessed end of kuma-dash are taken over. [incidents: the_incidents_of_kuma_dash_are_taken_over_once]
+168. Two maintenance plans for one device: ending one early leaves the other one on, and a time announced at the device stays. [base: a_plan_that_ends_early_leaves_the_others_on, a_plan_and_a_time_announced_at_the_device_live_side_by_side]
+169. A dead device that is paused, taken out, given another address or put into maintenance ends its fault, but nobody is told that the connection is back: the alert says that it is no longer watched, a ticket stays open, and the incident names how many never answered. [monitor: a_fault_says_how_many_of_its_devices_never_came_back] [alert: a_device_that_was_only_taken_aside_is_not_said_to_be_back, a_ticket_stays_open_when_the_device_was_only_taken_aside] [incidents: a_fault_that_ended_by_a_pause_says_so]
+170. A pause goes out and comes in with the list; a copy of Uptime Kuma pauses only new devices. [base: a_pause_goes_out_and_comes_in_with_the_list]
+171. A pace in the list that cannot be read is named and leaves no device out. [base: a_pace_that_cannot_be_read_leaves_no_device_out]
+172. A building without devices stays chosen for a way to alert. [web: a_way_to_alert_has_its_own_wait_and_buildings]
 
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 86. What is missing is named and nothing is changed: the module, a port in use, a certificate.
