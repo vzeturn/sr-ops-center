@@ -1,10 +1,10 @@
 //! The pages where an administrator says who is told, and sees whether it works.
 
 use crate::{
-    EVERY, NEVER, ON, ONLY_MAJOR, PROXY, SITE, SNOW, WAIT, forget_tickets, open, queue,
+    EVERY, NEVER, ON, ONLY_MAJOR, PROXY, SITE, SNOW, WAIT, forget_tickets, newest_kept, open, queue,
     send::{Config, KINDS, Kind, Text, check, kind, names},
-    snow::NO_MARK,
-    turn, unmarked,
+    snow::{NO_MARK, NOT_KNOWN},
+    turn,
 };
 use base::{
     Lang, Result, db,
@@ -139,7 +139,9 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
             let why = one_waits(v, w.id)?.unwrap_or_default();
             (Mark(Look::Warn, say!(v, "Có phiếu chưa tạo hoặc chưa ghi được", "A ticket could not be made or changed yet")), reason(v, &why))
         }
-        Some((Some(_), None)) if unmarked(v.db, w.id)? => (Mark(Look::Warn, say!(v, "Tài khoản thiếu quyền", "The account lacks a right")), reason(v, NO_MARK)),
+        Some((Some(_), None)) if newest_kept(v.db, w.id)? == Some(false) => {
+            (Mark(Look::Warn, say!(v, "Tài khoản thiếu quyền", "The account lacks a right")), reason(v, NO_MARK))
+        }
         Some((Some(_), None)) if w.unread.is_some() => {
             (Mark(Look::Warn, say!(v, "Không đọc được trạng thái phiếu", "The state of tickets cannot be read")), reason(v, w.unread.as_deref().unwrap_or("")))
         }
@@ -159,9 +161,10 @@ fn one_waits(v: &Visit, way: i64) -> Result<Option<String>> {
 
 /// The reason as it is stored, in the language of the reader. What a server says itself stays as it is.
 fn reason(v: &Visit, why: &str) -> String {
-    const SAID: [(&str, &str); 16] = [
+    const SAID: [(&str, &str); 17] = [
         ("ServiceNow does not take the account or its password", "ServiceNow không nhận tài khoản hoặc mật khẩu này"),
         (NO_MARK, "ServiceNow không lưu hoặc không cho xem correlation_id của phiếu: tài khoản cần quyền ghi và đọc trường này"),
+        (NOT_KNOWN, "chưa rõ ServiceNow đã tạo phiếu này chưa: hãy xem bên đó trước, rồi bấm lại nút ở trang sự cố"),
         ("it is not known whether ServiceNow made this ticket: it is being looked for", "chưa rõ ServiceNow đã tạo phiếu này chưa: đang tìm lại"),
         ("the ticket is closed: nothing was written into it", "phiếu đã đóng: không ghi thêm được"),
         ("ServiceNow answers", "ServiceNow trả lời"),

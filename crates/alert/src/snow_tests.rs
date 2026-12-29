@@ -324,7 +324,7 @@ fn a_ticket_without_its_mark_is_followed_and_named() {
     table.lock().unwrap().drop = true;
     began(&db, T, 1, false, &[1]);
     round(&mut db, T + MINUTE);
-    assert_eq!((one::<String>(&db, "SELECT why FROM alert_message"), unmarked(&db, w).unwrap()), (snow::NO_MARK.to_string(), true));
+    assert_eq!((one::<String>(&db, "SELECT why FROM alert_message"), newest_kept(&db, w).unwrap()), (snow::NO_MARK.to_string(), Some(false)));
     assert_eq!(news(&db), ["fault:1 INC0000001 New "], "its number is known");
     tell(&db, T + 2 * MINUTE, "fault.major", 1, json!({"place": "House", "everything": true}));
     round(&mut db, T + 2 * MINUTE);
@@ -332,18 +332,39 @@ fn a_ticket_without_its_mark_is_followed_and_named() {
     tell(&db, T + 4 * MINUTE, "fault.ended", 1, json!({"ended": T + 4 * MINUTE}));
     round(&mut db, T + 4 * MINUTE);
     assert_eq!((rows(&table), field(&table, 0, "impact"), field(&table, 0, "state")), (1, "1".into(), "6".into()));
-    // Without marks a lost answer cannot be put right: it is not made a second time.
+    // Without marks a lost answer cannot be put right: it is not made a second time, also not when the right is given meanwhile.
     began(&db, T + HOUR, 2, false, &[2]);
     table.lock().unwrap().lose = true;
-    for m in 1..60 {
+    round(&mut db, T + HOUR + MINUTE);
+    table.lock().unwrap().drop = false;
+    began(&db, T + HOUR + MINUTE, 3, false, &[3]);
+    for m in 2..60 {
         round(&mut db, T + HOUR + m * MINUTE);
     }
-    assert_eq!(rows(&table), 2);
-    // With the right to write it, all is well again with the next one.
-    table.lock().unwrap().drop = false;
-    began(&db, T + 2 * HOUR, 3, false, &[3]);
-    round(&mut db, T + 2 * HOUR + MINUTE);
-    assert!(!unmarked(&db, w).unwrap());
+    assert_eq!((rows(&table), newest_kept(&db, w).unwrap()), (3, Some(true)));
+    let given_up = "SELECT why FROM alert_message WHERE given_up IS NOT NULL";
+    assert_eq!(one::<String>(&db, given_up), snow::NOT_KNOWN);
+    // Somebody looked and wants one.
+    db::event(&db, T + 2 * HOUR, "incident.ticket", "fault:2", &json!({"severity": 2})).unwrap();
+    round(&mut db, T + 2 * HOUR);
+    assert_eq!(rows(&table), 4);
+}
+
+#[test]
+fn the_first_ticket_without_an_answer_is_not_made_twice() {
+    // Nothing shows yet whether ServiceNow keeps the marks.
+    for (drop, lost) in [(true, true), (false, true), (true, false)] {
+        let (url, table) = servicenow();
+        let mut db = data();
+        snow(&db, &url, EVERY, &[]);
+        table.lock().unwrap().drop = drop;
+        table.lock().unwrap().lose = lost;
+        began(&db, T, 1, false, &[1]);
+        for m in 1..60 {
+            round(&mut db, T + m * MINUTE);
+        }
+        assert_eq!((rows(&table), news(&db).len()), (1, usize::from(!(drop && lost))));
+    }
 }
 
 #[test]
@@ -366,15 +387,38 @@ fn a_ticket_that_is_refused_holds_up_no_other() {
     assert_eq!(field(&table, 0, "state"), "6");
     // A wrong password is no matter of one ticket: ServiceNow locks an account that tries again and again.
     table.lock().unwrap().refuse = Some(("GET", 401));
-    let before = table.lock().unwrap().asked.len();
-    for s in 0..180 {
-        round(&mut db, T + HOUR + s * 20 * SECOND);
-    }
-    assert!(table.lock().unwrap().asked.len() - before < 12);
+    let asked = || table.lock().unwrap().asked.len();
+    let hours = |db: &mut Connection, from: i64, hours: i64| {
+        let before = asked();
+        for s in 0..hours * 180 {
+            round(db, from + s * 20 * SECOND);
+            if s % 6 == 0 {
+                look(db, from + s * 20 * SECOND, send::tickets).unwrap();
+            }
+        }
+        asked() - before
+    };
+    let all = hours(&mut db, T + HOUR, 2);
+    assert!(all < 16, "{all}");
     table.lock().unwrap().refuse = None;
-    round(&mut db, T + 3 * HOUR);
-    round(&mut db, T + 3 * HOUR + MINUTE);
+    round(&mut db, T + 4 * HOUR);
+    round(&mut db, T + 4 * HOUR + MINUTE);
     assert_eq!(rows(&table), 7);
+    // The same when nothing waits and only the state of the tickets is asked for.
+    table.lock().unwrap().refuse = Some(("GET", 401));
+    let all = hours(&mut db, T + 5 * HOUR, 24);
+    assert!((24..110).contains(&all), "{all}");
+    table.lock().unwrap().refuse = None;
+    look(&mut db, T + 30 * HOUR, send::tickets).unwrap();
+    // A change that does not go through is a matter of its ticket as well.
+    table.lock().unwrap().refuse = Some(("PATCH", 409));
+    tell(&db, T + 30 * HOUR, "fault.ended", 2, json!({"ended": T + 30 * HOUR}));
+    for s in 0..90 {
+        round(&mut db, T + 30 * HOUR + s * 20 * SECOND);
+    }
+    began(&db, T + 31 * HOUR, 9, true, &[9]);
+    round(&mut db, T + 31 * HOUR + MINUTE);
+    assert_eq!(rows(&table), 8);
 }
 
 #[test]
@@ -401,6 +445,19 @@ fn a_ticket_hears_of_the_end_that_came_while_its_way_was_off() {
     assert_eq!((field(&table, 2, "state"), rows(&table)), ("6".into(), 3), "nothing is told about the fourth");
     forget_tickets(&db, T + 5 * DAY, w).unwrap();
     assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM base_event WHERE kind='ticket.gone'"), 2);
+    // Switched off while nobody knows whether a ticket was made: it is found, and hears of the end.
+    table.lock().unwrap().late = Some(Vec::new());
+    began(&db, T + 6 * DAY, 5, false, &[5]);
+    round(&mut db, T + 6 * DAY + MINUTE);
+    turn(&db, T + 6 * DAY + 2 * MINUTE, w, false).unwrap();
+    tell(&db, T + 6 * DAY + 2 * MINUTE, "fault.ended", 5, json!({"ended": T + 6 * DAY + 2 * MINUTE}));
+    read(&mut db, T + 6 * DAY + 2 * MINUTE).unwrap();
+    turn(&db, T + 6 * DAY + 3 * MINUTE, w, true).unwrap();
+    round(&mut db, T + 6 * DAY + 3 * MINUTE);
+    let row = table.lock().unwrap().late.take().unwrap().remove(0);
+    table.lock().unwrap().rows.push(row);
+    round(&mut db, T + 6 * DAY + 4 * MINUTE);
+    assert_eq!((posts(&table), field(&table, 3, "state")), (4, "6".into()));
 }
 
 #[test]
