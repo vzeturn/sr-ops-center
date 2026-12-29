@@ -129,8 +129,8 @@ fn begin(db: &Connection, now: i64, g: &Group, place: &str, silent: &HashMap<i64
     let began = g.devices.iter().map(|id| silent[id]).min().unwrap_or(now);
     // A number is never used twice, also when its fault went into another one: incidents and messages know a fault by it.
     let used: i64 = db.query_row(
-        "SELECT MAX(COALESCE((SELECT MAX(id) FROM monitor_fault),0),COALESCE((SELECT CAST(value AS INTEGER) FROM base_setting WHERE key=?1),
-           (SELECT MAX(CAST(substr(ref,7) AS INTEGER)) FROM base_event WHERE ref LIKE 'fault:%'),0))",
+        "SELECT MAX(COALESCE((SELECT MAX(id) FROM monitor_fault),0),COALESCE((SELECT CAST(value AS INTEGER) FROM base_setting WHERE key=?1),0),
+           COALESCE((SELECT MAX(CAST(substr(ref,7) AS INTEGER)) FROM base_event WHERE ref LIKE 'fault:%'),0))",
         [NUMBER],
         |r| r.get(0),
     )?;
