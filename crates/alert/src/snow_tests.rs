@@ -16,6 +16,10 @@ struct Table {
     asked: Vec<String>,
     /// The next new ticket is made, and its answer gets lost.
     lose: bool,
+    /// New tickets are taken, nothing is answered, and they stand in the table only when somebody moves them there.
+    late: Option<Vec<base::Value>>,
+    /// The account may not write the correlation_id, which nobody says.
+    drop: bool,
     refuse: Option<(&'static str, u16)>,
     /// The account may not read the correlation_id.
     hide: bool,
@@ -49,16 +53,26 @@ fn answer(t: &mut Table, method: &str, path: &str, body: &str) -> Option<(u16, b
     Some(match (method, path) {
         ("POST", "/oauth_token.do") if body.contains("client_id=u&") && body.contains("client_secret=pass-word") => (200, json!({"access_token": "short"})),
         ("GET", "/api/now/table/incident") => {
-            let marks = query.split('&').find_map(|q| q.strip_prefix("sysparm_query=correlation_idIN")).map(|m| m.replace("%3A", ":").replace("%2C", ","));
-            let all = t.rows.iter().filter(|r| marks.as_ref().is_none_or(|m| m.split(',').any(|m| r["correlation_id"] == m)));
+            let asked =
+                |by: &str| query.split('&').find_map(|q| q.strip_prefix(&format!("sysparm_query={by}IN"))).map(|m| m.replace("%3A", ":").replace("%2C", ","));
+            let (marks, ids) = (asked("correlation_id"), asked("sys_id"));
+            let is = |these: &Option<String>, value: &base::Value| these.as_ref().is_none_or(|m| m.split(',').any(|m| value == m));
+            let all = t.rows.iter().filter(|r| is(&marks, &r["correlation_id"]) && is(&ids, &r["sys_id"]));
             (200, json!({"result": all.map(|r| shown(r, t.hide)).collect::<Vec<_>>()}))
         }
         ("POST", "/api/now/table/incident") => {
             assert!(query.contains("sysparm_input_display_value=true"));
             let mut row = data;
+            if t.drop {
+                row["correlation_id"] = "".into();
+            }
             row["sys_id"] = format!("{:032x}", t.rows.len() + 1).into();
             row["number"] = format!("INC{:07}", t.rows.len() + 1).into();
             row["state"] = "1".into();
+            if let Some(late) = &mut t.late {
+                late.push(row);
+                return None;
+            }
             t.rows.push(row.clone());
             if std::mem::take(&mut t.lose) {
                 return None;
@@ -130,6 +144,7 @@ fn snow(db: &Connection, url: &str, least: i64, more: &[(&str, &str)]) -> i64 {
 fn round(db: &mut Connection, at: i64) {
     read(db, at).unwrap();
     deliver(db, at, send::send).unwrap();
+    tickets(db, at, send::send).unwrap();
 }
 
 fn field(table: &Shared, n: usize, key: &str) -> String {
@@ -154,10 +169,10 @@ fn a_ticket_is_made_once_also_when_the_answer_is_lost() {
     began(&db, T, 1, false, &[1, 2]);
     table.lock().unwrap().lose = true;
     round(&mut db, T + MINUTE);
-    assert_eq!(table.lock().unwrap().rows.len(), 1);
+    assert_eq!(rows(&table), 1);
     assert!(one::<String>(&db, "SELECT why FROM alert_message").starts_with("no connection"), "nobody knows yet that it was made");
     round(&mut db, T + 2 * MINUTE);
-    assert_eq!(table.lock().unwrap().rows.len(), 1, "it is found again");
+    assert_eq!(rows(&table), 1, "it is found again");
     assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM alert_message WHERE sent IS NULL"), 0);
     assert_eq!(news(&db), ["fault:1 INC0000001 New "]);
     let (mark, link) = (one::<String>(&db, "SELECT mark FROM alert_ticket"), one::<String>(&db, "SELECT link FROM alert_ticket"));
@@ -233,7 +248,7 @@ fn two_faults_that_become_one_keep_one_ticket() {
     tell(&db, T + HOUR + MINUTE, "fault.joined", 4, json!({"into": "fault:3"}));
     tell(&db, T + 2 * HOUR, "fault.ended", 3, json!({"ended": T + 2 * HOUR}));
     round(&mut db, T + 2 * HOUR);
-    assert_eq!(table.lock().unwrap().rows.len(), 3);
+    assert_eq!(rows(&table), 3);
     assert_eq!((field(&table, 2, "state"), news(&db).pop().unwrap()), ("6".into(), "fault:3 INC0000003 Resolved ".to_string()));
 }
 
@@ -245,12 +260,181 @@ fn tickets_stay_apart_and_do_not_hold_up_the_mail() {
     for n in 1..=7 {
         began(&db, T, n, false, &[n]);
     }
+    read(&mut db, T + MINUTE).unwrap();
+    deliver(&mut db, T + MINUTE, |_, _, _, _| panic!("a ticket goes its own way")).unwrap();
+    tickets(&mut db, T + MINUTE, send::send).unwrap();
+    assert_eq!(rows(&table), 5);
+    tickets(&mut db, T + 2 * MINUTE, send::send).unwrap();
+    assert_eq!(rows(&table), 7);
+}
+
+fn rows(table: &Shared) -> usize {
+    table.lock().unwrap().rows.len()
+}
+
+fn posts(table: &Shared) -> usize {
+    table.lock().unwrap().asked.iter().filter(|a| a.starts_with("POST ")).count()
+}
+
+#[test]
+fn a_ticket_that_comes_late_is_not_made_twice() {
+    let (url, table) = servicenow();
+    let mut db = data();
+    snow(&db, &url, EVERY, &[]);
+    began(&db, T, 1, false, &[1]);
+    table.lock().unwrap().late = Some(Vec::new());
+    for s in 0..16 {
+        round(&mut db, T + MINUTE + s * 10 * SECOND);
+    }
+    assert_eq!(posts(&table), 1, "for minutes it is only looked for");
+    assert!(one::<String>(&db, "SELECT why FROM alert_message").starts_with("it is not known whether"));
+    {
+        let mut t = table.lock().unwrap();
+        let row = t.late.take().unwrap().remove(0);
+        t.rows.push(row);
+    }
+    round(&mut db, T + 10 * MINUTE);
+    assert_eq!((posts(&table), news(&db)), (1, vec!["fault:1 INC0000001 New ".to_string()]));
+    // One that never came is made again, but only after that time.
+    began(&db, T + HOUR, 2, false, &[2]);
+    table.lock().unwrap().late = Some(Vec::new());
+    round(&mut db, T + HOUR + MINUTE);
+    table.lock().unwrap().late = None;
+    round(&mut db, T + HOUR + 2 * MINUTE);
+    assert_eq!(rows(&table), 1);
+    round(&mut db, T + HOUR + 5 * MINUTE);
+    assert_eq!((posts(&table), rows(&table)), (3, 2));
+    // The service stopped while it asked: nobody knows more than after a lost answer.
+    began(&db, T + 2 * HOUR, 3, false, &[3]);
+    read(&mut db, T + 2 * HOUR + MINUTE).unwrap();
+    db.execute("UPDATE alert_ticket SET asked=?1 WHERE ref='fault:3'", [T + 2 * HOUR + MINUTE]).unwrap();
+    round(&mut db, T + 2 * HOUR + 2 * MINUTE);
+    assert_eq!(posts(&table), 3);
+    // The clock was ahead then: it does not take longer than that time.
+    round(&mut db, T + HOUR + 10 * MINUTE);
+    round(&mut db, T + HOUR + 14 * MINUTE);
+    assert_eq!(posts(&table), 4);
+}
+
+#[test]
+fn a_ticket_without_its_mark_is_followed_and_named() {
+    let (url, table) = servicenow();
+    let mut db = data();
+    let w = snow(&db, &url, EVERY, &[("after", "resolve")]);
+    table.lock().unwrap().drop = true;
+    began(&db, T, 1, false, &[1]);
     round(&mut db, T + MINUTE);
-    assert_eq!(table.lock().unwrap().rows.len(), 5);
-    round(&mut db, T + MINUTE + 5 * SECOND);
-    assert_eq!(table.lock().unwrap().rows.len(), 5, "the others wait for their time");
+    assert_eq!((one::<String>(&db, "SELECT why FROM alert_message"), unmarked(&db, w).unwrap()), (snow::NO_MARK.to_string(), true));
+    assert_eq!(news(&db), ["fault:1 INC0000001 New "], "its number is known");
+    tell(&db, T + 2 * MINUTE, "fault.major", 1, json!({"place": "House", "everything": true}));
     round(&mut db, T + 2 * MINUTE);
-    assert_eq!(table.lock().unwrap().rows.len(), 7);
+    look(&mut db, T + 3 * MINUTE, send::tickets).unwrap();
+    tell(&db, T + 4 * MINUTE, "fault.ended", 1, json!({"ended": T + 4 * MINUTE}));
+    round(&mut db, T + 4 * MINUTE);
+    assert_eq!((rows(&table), field(&table, 0, "impact"), field(&table, 0, "state")), (1, "1".into(), "6".into()));
+    // Without marks a lost answer cannot be put right: it is not made a second time.
+    began(&db, T + HOUR, 2, false, &[2]);
+    table.lock().unwrap().lose = true;
+    for m in 1..60 {
+        round(&mut db, T + HOUR + m * MINUTE);
+    }
+    assert_eq!(rows(&table), 2);
+    // With the right to write it, all is well again with the next one.
+    table.lock().unwrap().drop = false;
+    began(&db, T + 2 * HOUR, 3, false, &[3]);
+    round(&mut db, T + 2 * HOUR + MINUTE);
+    assert!(!unmarked(&db, w).unwrap());
+}
+
+#[test]
+fn a_ticket_that_is_refused_holds_up_no_other() {
+    let (url, table) = servicenow();
+    let mut db = data();
+    snow(&db, &url, EVERY, &[("after", "resolve")]);
+    began(&db, T, 1, false, &[1]);
+    round(&mut db, T + MINUTE);
+    table.lock().unwrap().refuse = Some(("POST", 400));
+    for n in 2..=7 {
+        began(&db, T + 2 * MINUTE, n, false, &[n]);
+    }
+    for m in 3..20 {
+        round(&mut db, T + m * MINUTE);
+    }
+    tell(&db, T + 20 * MINUTE, "fault.ended", 1, json!({"ended": T + 20 * MINUTE}));
+    round(&mut db, T + 20 * MINUTE);
+    round(&mut db, T + 20 * MINUTE + 20 * SECOND);
+    assert_eq!(field(&table, 0, "state"), "6");
+    // A wrong password is no matter of one ticket: ServiceNow locks an account that tries again and again.
+    table.lock().unwrap().refuse = Some(("GET", 401));
+    let before = table.lock().unwrap().asked.len();
+    for s in 0..180 {
+        round(&mut db, T + HOUR + s * 20 * SECOND);
+    }
+    assert!(table.lock().unwrap().asked.len() - before < 12);
+    table.lock().unwrap().refuse = None;
+    round(&mut db, T + 3 * HOUR);
+    round(&mut db, T + 3 * HOUR + MINUTE);
+    assert_eq!(rows(&table), 7);
+}
+
+#[test]
+fn a_ticket_hears_of_the_end_that_came_while_its_way_was_off() {
+    let (url, table) = servicenow();
+    let mut db = data();
+    let w = snow(&db, &url, EVERY, &[("after", "resolve")]);
+    for n in 1..=3 {
+        began(&db, T, n, false, &[n]);
+    }
+    round(&mut db, T + MINUTE);
+    turn(&db, T + 2 * MINUTE, w, false).unwrap();
+    tell(&db, T + 3 * MINUTE, "fault.ended", 1, json!({"ended": T + 3 * MINUTE}));
+    tell(&db, T + 3 * MINUTE, "fault.joined", 2, json!({"into": "fault:3"}));
+    began(&db, T + 3 * MINUTE, 4, false, &[4]);
+    round(&mut db, T + 5 * MINUTE);
+    round(&mut db, T + 3 * DAY);
+    assert_eq!((field(&table, 0, "state"), field(&table, 1, "state")), ("1".into(), "1".into()), "off is off");
+    turn(&db, T + 3 * DAY, w, true).unwrap();
+    round(&mut db, T + 3 * DAY + MINUTE);
+    assert_eq!((field(&table, 0, "state"), field(&table, 1, "state")), ("6".into(), "6".into()));
+    tell(&db, T + 4 * DAY, "fault.ended", 3, json!({"ended": T + 4 * DAY}));
+    round(&mut db, T + 4 * DAY);
+    assert_eq!((field(&table, 2, "state"), rows(&table)), ("6".into(), 3), "nothing is told about the fourth");
+    forget_tickets(&db, T + 5 * DAY, w).unwrap();
+    assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM base_event WHERE kind='ticket.gone'"), 2);
+}
+
+#[test]
+fn all_that_waits_for_a_ticket_goes_in_its_order() {
+    let (url, table) = servicenow();
+    let mut db = data();
+    snow(&db, &url, EVERY, &[("after", "resolve")]);
+    table.lock().unwrap().drop = true;
+    began(&db, T, 1, false, &[1]);
+    read(&mut db, T + MINUTE).unwrap();
+    tell(&db, T + 2 * MINUTE, "fault.major", 1, json!({"place": "House", "everything": true}));
+    read(&mut db, T + 2 * MINUTE).unwrap();
+    tell(&db, T + 3 * MINUTE, "fault.ended", 1, json!({"ended": T + 3 * MINUTE}));
+    round(&mut db, T + 3 * MINUTE);
+    assert_eq!((rows(&table), field(&table, 0, "impact"), field(&table, 0, "state")), (1, "1".into(), "6".into()), "also without its mark there is one");
+    // Nothing goes into one that a person closed, and that is said.
+    table.lock().unwrap().rows[0]["state"] = "7".into();
+    db::event(&db, T + HOUR, "incident.note", "fault:1", &json!({"text": "Toner", "who": "An"})).unwrap();
+    round(&mut db, T + HOUR);
+    assert_eq!(one::<String>(&db, "SELECT why FROM alert_message ORDER BY id DESC LIMIT 1"), "the ticket is closed: nothing was written into it");
+    assert_eq!(one::<i64>(&db, "SELECT data->>'closed' FROM base_event WHERE kind='ticket.seen' ORDER BY id DESC LIMIT 1"), 1);
+}
+
+#[test]
+fn a_joined_fault_gives_its_number_to_the_one_that_goes_on() {
+    let (url, _table) = servicenow();
+    let mut db = data();
+    snow(&db, &url, EVERY, &[]);
+    began(&db, T, 2, false, &[2]);
+    round(&mut db, T + MINUTE);
+    began(&db, T + MINUTE, 1, false, &[1]);
+    tell(&db, T + MINUTE, "fault.joined", 2, json!({"into": "fault:1"}));
+    round(&mut db, T + 2 * MINUTE);
+    assert_eq!(news(&db), ["fault:2 INC0000001 New ", "fault:1 INC0000001 New "]);
 }
 
 #[test]
@@ -271,7 +455,7 @@ fn a_ticket_only_when_somebody_asks() {
     round(&mut db, T + 2 * MINUTE);
     ask(&db, T + 3 * MINUTE, "fault:1", json!({}));
     round(&mut db, T + 3 * MINUTE);
-    assert_eq!(table.lock().unwrap().rows.len(), 2);
+    assert_eq!(rows(&table), 2);
     assert_eq!((field(&table, 0, "short_description"), field(&table, 0, "impact")), ("Major fault: Room 1".into(), "2".into()));
     assert_eq!(field(&table, 1, "short_description"), "Printer");
     assert!(field(&table, 1, "description").starts_with("A\nIt began at "));
@@ -322,8 +506,16 @@ fn what_servicenow_refuses_is_named_without_the_password() {
     let c = |sign: &str, password: &str| -> Config {
         [("url", url.as_str()), ("sign", sign), ("user", "u"), ("password", password)].map(|(k, v)| (k.to_string(), v.to_string())).into()
     };
-    let text =
-        |kind: &str, mark: Option<&str>| Text { kind: kind.into(), subject: "a".into(), body: "b".into(), at: T, mark: mark.map(str::to_string), level: 3 };
+    let text = |kind: &str, mark: Option<&str>| Text {
+        kind: kind.into(),
+        subject: "a".into(),
+        body: "b".into(),
+        at: T,
+        mark: mark.map(str::to_string),
+        level: 3,
+        make: true,
+        ..Text::default()
+    };
     let why = |c: &Config, t: &Text| send::send(SNOW, c, "", t).unwrap_err().to_string();
     let good = c("basic", "pass-word");
     assert_eq!(send::send(SNOW, &good, "", &text("test", None)).unwrap(), Sent::default());

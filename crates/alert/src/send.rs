@@ -296,6 +296,7 @@ fn host(url: &str) -> Option<(bool, String)> {
     (!host.as_str().contains('@') && !host.host().is_empty()).then(|| (safe, host.host().to_string()))
 }
 
+#[derive(Default)]
 pub struct Text {
     pub kind: String,
     pub subject: String,
@@ -305,6 +306,10 @@ pub struct Text {
     pub mark: Option<String>,
     /// 1 is the whole network, 2 a major fault, 3 any other.
     pub level: i64,
+    /// The id of that ticket, when it is known.
+    pub known: Option<String>,
+    /// Whether that ticket may be made now when it is not found.
+    pub make: bool,
 }
 
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -318,12 +323,15 @@ pub fn send(kind: &str, c: &Config, proxy: &str, t: &Text) -> Result<Sent> {
         SNOW => snow::send(c, proxy, t),
         _ => post(kind, c, proxy, t).map(|()| Sent::default()),
     };
-    sent.map(|s| Sent { note: s.note.map(|n| clean(kind, c, n)), ..s }).map_err(|e| base::anyhow!("{}", clean(kind, c, format!("{e:#}"))))
+    sent.map(|s| Sent { note: s.note.map(|n| clean(kind, c, n)), ..s }).map_err(|e| {
+        let why = clean(kind, c, format!("{e:#}"));
+        e.downcast_ref::<snow::Stuck>().map_or_else(|| base::anyhow!("{why}"), |s| base::Error::new(snow::Stuck { why: why.clone(), unsure: s.unsure }))
+    })
 }
 
-/// How some tickets are now.
-pub fn tickets(c: &Config, proxy: &str, marks: &[String]) -> Result<Vec<(String, snow::Ticket)>> {
-    snow::read(c, proxy, marks).map_err(|e| base::anyhow!("{}", clean(SNOW, c, format!("{e:#}"))))
+/// How the tickets with these ids are now.
+pub fn tickets(c: &Config, proxy: &str, ids: &[String]) -> Result<Vec<snow::Ticket>> {
+    snow::read(c, proxy, ids).map_err(|e| base::anyhow!("{}", clean(SNOW, c, format!("{e:#}"))))
 }
 
 fn clean(kind: &str, c: &Config, mut why: String) -> String {
@@ -466,7 +474,9 @@ mod tests {
     }
 
     fn text() -> Text {
-        Text { kind: "began".into(), subject: "Mất kết nối: Tòa A".into(), body: "3 thiết bị\nTừ 10:32".into(), at: 5, mark: None, level: 3 }
+        Text {
+            kind: "began".into(), subject: "Mất kết nối: Tòa A".into(), body: "3 thiết bị\nTừ 10:32".into(), at: 5, level: 3, ..Text::default()
+        }
     }
 
     /// A server that takes one request, gives it back and answers with this status.

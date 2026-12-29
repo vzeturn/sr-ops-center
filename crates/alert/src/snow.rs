@@ -10,6 +10,10 @@ use ureq::http::{Method, Request};
 /// How a ticket is.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ticket {
+    /// By this it is found again once it is known.
+    pub id: String,
+    /// The mark that it carries. It is empty when ServiceNow did not keep or does not show it.
+    pub mark: String,
     pub number: String,
     pub link: String,
     pub state: String,
@@ -19,11 +23,32 @@ pub struct Ticket {
 }
 
 struct Found {
-    id: String,
-    mark: String,
     resolved: bool,
     ticket: Ticket,
 }
+
+/// Something is wrong with this one ticket, while ServiceNow itself answers.
+#[derive(Debug)]
+pub struct Stuck {
+    pub why: String,
+    /// Nobody knows whether the ticket was made.
+    pub unsure: bool,
+}
+
+impl std::fmt::Display for Stuck {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+
+impl std::error::Error for Stuck {}
+
+fn stuck(why: impl std::fmt::Display, unsure: bool) -> base::Error {
+    base::Error::new(Stuck { why: why.to_string(), unsure })
+}
+
+pub const NO_MARK: &str = "ServiceNow does not keep or show the correlation_id of a ticket: the account needs the right to write and to read it";
+const LOOKED_FOR: &str = "it is not known whether ServiceNow made this ticket: it is being looked for";
 
 /// So many tickets are asked for at once.
 const MANY: usize = 50;
@@ -117,18 +142,18 @@ impl<'a> Snow<'a> {
         to
     }
 
-    /// The tickets with these marks. ServiceNow leaves out a condition that it does not understand and then answers with any
-    /// ticket at all, so each one has to show its mark.
-    fn find(&self, marks: &[String]) -> Result<Vec<Found>> {
-        let (which, most) = (format!("correlation_idIN{}", marks.join(",")), marks.len().to_string());
+    /// The tickets with these ids or marks. ServiceNow leaves out a condition that it does not understand and then answers with
+    /// any ticket at all, so each one has to show what it was asked for by.
+    fn find(&self, by: By, these: &[String]) -> Result<Vec<Found>> {
+        let (which, most) = (format!("{}IN{}", if by == By::Id { "sys_id" } else { "correlation_id" }, these.join(",")), these.len().to_string());
         let query = [("sysparm_query", which.as_str()), ("sysparm_limit", &most), SHOW, FIELDS];
         let all = match self.ask(Method::GET, TABLE, &query, None) {
             Err(Refused::Status(404, why)) if why.contains("No Record found") => return Ok(Vec::new()),
             all => all?,
         };
         let all = all.as_array().ok_or_else(|| anyhow!("{STRANGE}"))?.iter().map(|v| self.found(v)).collect::<Result<Vec<_>>>()?;
-        if all.iter().any(|f| !marks.contains(&f.mark)) {
-            bail!("ServiceNow does not show the correlation_id of a ticket: the account needs the right to read it");
+        if all.iter().any(|f| !these.contains(if by == By::Id { &f.ticket.id } else { &f.ticket.mark })) {
+            bail!("{}", if by == By::Id { STRANGE } else { NO_MARK });
         }
         Ok(all)
     }
@@ -142,20 +167,20 @@ impl<'a> Snow<'a> {
         }
         let short = |t: String| t.chars().take(80).collect::<String>();
         Ok(Found {
-            mark: part("correlation_id", "value"),
             resolved: state == RESOLVED,
             ticket: Ticket {
+                mark: part("correlation_id", "value"),
                 number: short(number),
                 link: format!("{}/nav_to.do?uri=incident.do%3Fsys_id%3D{id}", self.url),
                 state: short(part("state", "display_value")),
                 who: short(part("assigned_to", "display_value")),
                 closed: ["7", "8"].contains(&state.as_str()),
+                id,
             },
-            id,
         })
     }
 
-    fn make(&self, c: &Config, t: &Text, mark: &str) -> Result<Found> {
+    fn make(&self, c: &Config, t: &Text, mark: &str) -> Result<Sent> {
         let (impact, urgency) = weight(t.level);
         let mut new = json!({
             "short_description": t.subject.chars().take(160).collect::<String>(), "description": t.body,
@@ -166,17 +191,34 @@ impl<'a> Snow<'a> {
                 new[field] = get(c, key).into();
             }
         }
-        self.found(&self.ask(Method::POST, TABLE, &[("sysparm_input_display_value", "true"), SHOW, FIELDS], Some(new))?)
+        let made = match self.ask(Method::POST, TABLE, &[("sysparm_input_display_value", "true"), SHOW, FIELDS], Some(new)) {
+            Ok(v) => self.found(&v).map_err(|e| stuck(e, true))?,
+            Err(e @ Refused::Status(401 | 429, _)) => return Err(e.into()),
+            // Everything else that is not a clear no may have made it all the same.
+            Err(e) => {
+                let unsure = !matches!(&e, Refused::Status(s, _) if (400..500).contains(s) && *s != 408);
+                return Err(stuck(base::Error::from(e), unsure));
+            }
+        };
+        let note = (made.ticket.mark != mark).then(|| NO_MARK.to_string());
+        Ok(Sent { note, ..sent(made) })
     }
 
     /// A change that ServiceNow refuses is not tried for a day: it would hold up the tickets behind it.
     fn change(&self, f: Found, what: Value) -> Result<Sent> {
-        match self.ask(Method::PATCH, &format!("{TABLE}/{}", f.id), &[SHOW, FIELDS], Some(what)) {
+        match self.ask(Method::PATCH, &format!("{TABLE}/{}", f.ticket.id), &[SHOW, FIELDS], Some(what)) {
             Ok(v) => Ok(sent(self.found(&v)?)),
             Err(e @ Refused::Status(400 | 403 | 404, _)) => Ok(Sent { note: Some(base::Error::from(e).to_string()), ..sent(f) }),
+            Err(e @ Refused::Status(500.., _)) => Err(stuck(base::Error::from(e), false)),
             Err(e) => Err(e.into()),
         }
     }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum By {
+    Id,
+    Mark,
 }
 
 const SHOW: (&str, &str) = ("sysparm_display_value", "all");
@@ -209,13 +251,18 @@ pub fn send(c: &Config, proxy: &str, t: &Text) -> Result<Sent> {
         snow.ask(Method::GET, TABLE, &[("sysparm_limit", "1"), SHOW, FIELDS], None)?.as_array().ok_or_else(|| anyhow!("{STRANGE}"))?;
         return Ok(Sent::default());
     };
-    let there = snow.find(std::slice::from_ref(mark))?.pop();
+    let there = match &t.known {
+        Some(id) => snow.find(By::Id, std::slice::from_ref(id)),
+        None => snow.find(By::Mark, std::slice::from_ref(mark)),
+    }?
+    .pop();
     let words = if t.subject.is_empty() { t.body.clone() } else { format!("{}\n{}", t.subject, t.body) };
     let (f, kind) = match (there, t.kind.as_str()) {
-        (None, "began" | "major" | "ticket") => return Ok(sent(snow.make(c, t, mark)?)),
+        (None, "began" | "major" | "ticket") if t.known.is_none() => return if t.make { snow.make(c, t, mark) } else { Err(stuck(LOOKED_FOR, true)) },
         (None, _) => return Ok(Sent { note: Some("the ticket is not there any more".into()), ..Sent::default() }),
         (Some(f), "began" | "ticket") => return Ok(sent(f)),
-        (Some(f), _) if f.ticket.closed => return Ok(sent(f)),
+        (Some(f), "ended" | "joined") if f.ticket.closed => return Ok(sent(f)),
+        (Some(f), _) if f.ticket.closed => return Ok(Sent { note: Some("the ticket is closed: nothing was written into it".into()), ..sent(f) }),
         (Some(f), kind) => (f, kind),
     };
     let (impact, urgency) = weight(t.level);
@@ -231,12 +278,12 @@ pub fn send(c: &Config, proxy: &str, t: &Text) -> Result<Sent> {
     }
 }
 
-/// How the tickets with these marks are now.
-pub fn read(c: &Config, proxy: &str, marks: &[String]) -> Result<Vec<(String, Ticket)>> {
+/// How the tickets with these ids are now.
+pub fn read(c: &Config, proxy: &str, ids: &[String]) -> Result<Vec<Ticket>> {
     let snow = Snow::new(c, proxy)?;
     let mut all = Vec::new();
-    for some in marks.chunks(MANY) {
-        all.extend(snow.find(some)?.into_iter().map(|f| (f.mark, f.ticket)));
+    for some in ids.chunks(MANY) {
+        all.extend(snow.find(By::Id, some)?.into_iter().map(|f| f.ticket));
     }
     Ok(all)
 }

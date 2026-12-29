@@ -60,6 +60,7 @@ ALTER TABLE incidents_case ADD COLUMN ticket_link TEXT NOT NULL DEFAULT '';
 ALTER TABLE incidents_case ADD COLUMN ticket_state TEXT NOT NULL DEFAULT '';
 ALTER TABLE incidents_case ADD COLUMN ticket_who TEXT NOT NULL DEFAULT '';
 ALTER TABLE incidents_case ADD COLUMN ticket_asked INTEGER;
+ALTER TABLE incidents_case ADD COLUMN ticket_closed INTEGER NOT NULL DEFAULT 0;
 ";
 
 /// What an incident without a fault is called in events.
@@ -119,20 +120,29 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                 "UPDATE incidents_case AS a SET ticket=CASE WHEN a.ticket='' THEN b.ticket ELSE a.ticket END,
                    ticket_link=CASE WHEN a.ticket='' THEN b.ticket_link ELSE a.ticket_link END,
                    ticket_state=CASE WHEN a.ticket='' THEN b.ticket_state ELSE a.ticket_state END,
-                   ticket_who=CASE WHEN a.ticket='' THEN b.ticket_who ELSE a.ticket_who END, ticket_asked=COALESCE(a.ticket_asked,b.ticket_asked),
+                   ticket_who=CASE WHEN a.ticket='' THEN b.ticket_who ELSE a.ticket_who END,
+                   ticket_closed=CASE WHEN a.ticket='' THEN b.ticket_closed ELSE a.ticket_closed END, ticket_asked=COALESCE(a.ticket_asked,b.ticket_asked),
                    solution=CASE WHEN a.solution='' THEN b.solution ELSE a.solution END, level_by=COALESCE(a.level_by,b.level_by)
                  FROM incidents_case AS b WHERE a.ref=?1 AND b.ref=?2",
                 params![into, e.reference],
             )?;
             db.execute("UPDATE incidents_case SET ended=COALESCE(ended,?2),joined=?3 WHERE ref=?1", params![e.reference, e.at, into])?;
         }
+        // The program that keeps the ticket is not connected any more: the number stays, as if a person had typed it in.
+        "ticket.gone" => {
+            db.execute(
+                "UPDATE incidents_case SET ticket_link='',ticket_state='',ticket_who='',ticket_closed=0,ticket_asked=NULL
+                 WHERE (ref=?1 OR id=?2 AND ref IS NULL) AND (ticket='' OR ticket_link<>'')",
+                params![e.reference, by_hand(&e.reference)],
+            )?;
+        }
         "ticket.seen" => {
             let part = |key: &str| e.data[key].as_str().unwrap_or("");
-            let id = e.reference.strip_prefix(BY_HAND).and_then(|t| t.parse::<i64>().ok());
             // A number that a person typed in stays.
             db.execute(
-                "UPDATE incidents_case SET ticket=?3,ticket_link=?4,ticket_state=?5,ticket_who=?6 WHERE (ref=?1 OR id=?2 AND ref IS NULL) AND (ticket='' OR ticket_link<>'')",
-                params![e.reference, id, part("number"), part("link"), part("state"), part("who")],
+                "UPDATE incidents_case SET ticket=?3,ticket_link=?4,ticket_state=?5,ticket_who=?6,ticket_closed=?7
+                 WHERE (ref=?1 OR id=?2 AND ref IS NULL) AND (ticket='' OR ticket_link<>'')",
+                params![e.reference, by_hand(&e.reference), part("number"), part("link"), part("state"), part("who"), e.data["closed"].as_bool() == Some(true)],
             )?;
         }
         "fault.ended" => {
@@ -141,6 +151,11 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
         _ => {}
     }
     Ok(())
+}
+
+/// The number of an incident that a person opened.
+fn by_hand(reference: &str) -> Option<i64> {
+    reference.strip_prefix(BY_HAND)?.parse().ok()
 }
 
 /// The devices that the event names belong to its incident.
