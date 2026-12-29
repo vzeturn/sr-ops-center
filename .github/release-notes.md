@@ -7,7 +7,11 @@ One dashboard for an IT department behind IIS, with one sign-in (the Windows acc
 - **Alerts** by mail, Teams, Telegram or webhook: a fault is seen on the screen only
 - Checks of **ports and web pages**; only ping
 - Tickets in **ServiceNow**
-- **Nightly copies** of the data: copy the data folder yourself. An update makes a copy by itself
+- **Nightly copies** of the data. An update makes a copy by itself; for one by hand, stop everything first, because a copy of a file in use can be broken. In PowerShell as administrator:
+
+      Stop-Service SROpsCenter; Stop-WebAppPool 'SR Ops Center'; Start-Sleep 15
+      Copy-Item "$env:ProgramData\SR Ops Center" D:\copy-of-sr-ops -Recurse
+      Start-WebAppPool 'SR Ops Center'; Start-Service SROpsCenter
 
 ## Before you install
 - Windows Server 2022 or 2025, 64 bit, with IIS. No internet needed on the server.
@@ -18,7 +22,7 @@ Steps with pictures: [Tiếng Việt](https://github.com/vzeturn/sr-ops-center/b
 ## Files
 | File | What it is |
 |---|---|
-| `sr-ops-center-@VERSION@-amd64.zip` | The programs, `install.ps1` and `uninstall.ps1` |
+| `sr-ops-center-@VERSION@-amd64.zip` | The programs, `install.ps1`, `uninstall.ps1` and the licences of the libraries inside |
 | `sr-ops-center-@VERSION@-amd64.cdx.json` | Every library inside, with version and licence (CycloneDX) |
 | `SHA256SUMS` | Checksums |
 
