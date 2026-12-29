@@ -140,8 +140,46 @@ fn keep(db: &Connection, folder: &Path) -> Result<PathBuf> {
     Ok(to)
 }
 
-/// Puts a copy in the place of the data. What was there is copied first; returns where.
-pub fn back(db: &mut Connection, modules: &[crate::Module], from: &Path, now: i64) -> Result<PathBuf> {
+/// Puts a copy in the place of the data in this file. When it is damaged so much that it cannot even be opened, its files are set
+/// aside as they are and the data is made anew.
+pub fn back_at(file: &Path, modules: &[crate::Module], from: &Path, now: i64) -> Result<PathBuf> {
+    // First of all: is the copy good?
+    drop(source(modules, from)?);
+    let why = match db::open(file) {
+        Ok(mut db) => return back(&mut db, modules, from, now),
+        Err(why) => why,
+    };
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    let damaged =
+        why.downcast_ref::<rusqlite::Error>().and_then(rusqlite::Error::sqlite_error_code).is_some_and(|c| matches!(c, DatabaseCorrupt | NotADatabase));
+    anyhow::ensure!(damaged, "{} cannot be opened: {why:#}", file.display());
+    let before = before(file.parent().ok_or_else(|| anyhow::anyhow!("no folder"))?, now);
+    fs::create_dir_all(&before)?;
+    let parts = ["-wal", "-shm", ""].map(|end| (PathBuf::from(format!("{}{end}", file.display())), before.join(format!("damaged.db{end}"))));
+    let bring_back = || parts.iter().filter(|(_, there)| there.is_file()).try_for_each(|(here, there)| fs::rename(there, here));
+    // The data itself goes last: as long as it is there, nothing new was begun.
+    for (here, there) in parts.iter().filter(|(here, _)| here.is_file()) {
+        if let Err(e) = fs::rename(here, there) {
+            bring_back()?;
+            anyhow::bail!("{} is in use. Stop the service and the application pool and start this again: {e}", here.display());
+        }
+    }
+    if let Err(e) = db::open(file).and_then(|mut db| put(&mut db, modules, &source(modules, from)?, from, now)) {
+        for (here, _) in &parts {
+            let _ = fs::remove_file(here);
+        }
+        bring_back()?;
+        return Err(e);
+    }
+    Ok(before.join("damaged.db"))
+}
+
+fn before(folder: &Path, now: i64) -> PathBuf {
+    folder.join("copies").join(format!("before-going-back-{}", text::local(now).format("%Y%m%d-%H%M%S")))
+}
+
+/// A copy that is whole and that this version can read.
+fn source(modules: &[crate::Module], from: &Path) -> Result<Connection> {
     let source = whole(from)?;
     let steps: Vec<(String, i64)> =
         source.prepare("SELECT module,step FROM base_step")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
@@ -150,14 +188,24 @@ pub fn back(db: &mut Connection, modules: &[crate::Module], from: &Path, now: i6
         steps.iter().all(|(m, s)| known.iter().any(|(k, t)| k == m && s <= t)),
         "this copy is from a newer version of the product: install that version first"
     );
-    let before = folder(db).ok_or_else(|| anyhow::anyhow!("no folder"))?.join(format!("before-going-back-{}", text::local(now).format("%Y%m%d-%H%M%S")));
+    Ok(source)
+}
+
+/// Puts a copy in the place of the data. What was there is copied first; returns where.
+pub fn back(db: &mut Connection, modules: &[crate::Module], from: &Path, now: i64) -> Result<PathBuf> {
+    let source = source(modules, from)?;
+    let before = before(&home(db).ok_or_else(|| anyhow::anyhow!("no folder"))?, now);
     // The data may be damaged, and that is why somebody goes back.
     let before = make(db, &before, now)
         .or_else(|why| keep(db, &before).map_err(|e| anyhow::anyhow!("what is there now cannot be kept, so nothing was changed: {why}; {e}")))?;
-    rusqlite::backup::Backup::new(&source, db)?.run_to_completion(1000, std::time::Duration::ZERO, None)?;
-    db::migrate(db, modules)?;
-    db::audit(db, now, "server console", "data.back", "base", &from.display().to_string())?;
+    put(db, modules, &source, from, now)?;
     Ok(before)
+}
+
+fn put(db: &mut Connection, modules: &[crate::Module], source: &Connection, from: &Path, now: i64) -> Result<()> {
+    rusqlite::backup::Backup::new(source, db)?.run_to_completion(1000, std::time::Duration::ZERO, None)?;
+    db::migrate(db, modules)?;
+    db::audit(db, now, "server console", "data.back", "base", &from.display().to_string())
 }
 
 /// What the page of the settings says about it.
@@ -285,6 +333,32 @@ mod tests {
         assert_eq!(fs::read(before).unwrap(), bytes, "the files are kept as they were");
         assert_eq!(db.query_row("SELECT COUNT(*) FROM base_site", [], |r| r.get::<_, i64>(0)).unwrap(), 2000);
         assert_eq!(db.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).unwrap(), "ok");
+    }
+
+    #[test]
+    fn back_from_data_that_cannot_even_be_opened() {
+        for n in 0..3 {
+            let (f, db) = place(&format!("broken{n}"));
+            crate::asset::site(&db, "A").unwrap();
+            let now = crate::now();
+            let copy = make(&db, &f.0.join("copies"), now).unwrap();
+            db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+            drop(db);
+            let path = f.0.join("sr-ops-center.db");
+            let mut bytes = fs::read(&path).unwrap();
+            let from = [0, 100, bytes.len() * 2 / 5][n];
+            bytes[from..].fill(255);
+            fs::write(&path, &bytes).unwrap();
+            assert!(n == 2 || db::open(&path).is_err(), "this one is for data that cannot be opened");
+            // A copy that is none leaves everything as it is.
+            fs::write(f.0.join("strange.db"), "no database").unwrap();
+            assert!(back_at(&path, &[], &f.0.join("strange.db"), now).is_err());
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            let kept = back_at(&path, &[], &copy, now + 5000).unwrap();
+            assert_eq!(fs::read(kept).unwrap(), bytes, "the damaged file is kept as it was");
+            let db = db::open(&path).unwrap();
+            assert_eq!(db.query_row("SELECT COUNT(*) FROM base_site", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        }
     }
 
     #[test]
