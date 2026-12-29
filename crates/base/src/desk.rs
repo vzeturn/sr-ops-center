@@ -415,7 +415,7 @@ fn menu(v: &Visit, here: &str) -> Html {
     let entries = |module: &str, views: &[View], system: bool| -> Html {
         views
             .iter()
-            .filter(|w| v.may(w.need) && (w.need == Role::Admin || w.path == "log") == system)
+            .filter(|w| v.may(w.need) && (w.need == Role::Admin || matches!(w.path, "log" | "auditor")) == system)
             .filter_map(|w| Some(entry(&format!("/{module}/{}", w.path), v.lang.pick(w.menu?))))
             .collect()
     };

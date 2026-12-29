@@ -70,6 +70,8 @@ Written before the code. The name in square brackets is the test that holds the 
 55. A name with HTML in it stays text on every working page.
 56. The audit log says who, what, on what and when, for every change; it cannot be changed. No key and no address of a TV is in it.
 
+148. A new emergency key takes the place of the old one only when it was typed back: a sheet that nobody wrote down locks nobody out. Only the newest one counts. A key from the console of the server holds at once. [base: the_old_emergency_key_holds_until_the_new_one_is_typed_back]
+
 ## Devices
 57. A device is added, changed, moved, taken out, taken back. Its history stays. Two people change it at the same time: the second one is told and nothing is lost.
 58. Behind: a circle is refused in the form and in the import. A device that others stand behind can be taken out; the others then stand alone and the page says how many.

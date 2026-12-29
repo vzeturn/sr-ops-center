@@ -33,6 +33,8 @@ CREATE TABLE base_key(kind TEXT PRIMARY KEY CHECK(kind IN ('setup','emergency'))
 CREATE TABLE base_session(digest BLOB PRIMARY KEY, kind TEXT NOT NULL, began INTEGER NOT NULL, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 ", "
 CREATE TABLE base_taken(product TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL COLLATE NOCASE, item INTEGER NOT NULL, content BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(product, kind, key)) STRICT, WITHOUT ROWID;
+", "
+CREATE TABLE base_key_next(id INTEGER PRIMARY KEY CHECK(id=1), digest BLOB NOT NULL, made INTEGER NOT NULL) STRICT;
 "];
 
 /// Opens the file, or creates it, without changing its structure.

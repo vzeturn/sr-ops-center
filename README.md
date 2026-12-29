@@ -4,7 +4,7 @@ One dashboard for an IT department: monitoring, incidents and risks on one base,
 It takes the place of two separate dashboards, [kuma-dash](https://github.com/vzeturn/kuma-dash) and
 [grc-dashboard](https://github.com/vzeturn/grc-dashboard). Rust, SQLite, no internet needed.
 
-**There is a release to try, release 1 is not complete yet:** see "Not there yet" below. [Download](https://github.com/vzeturn/sr-ops-center/releases) · [Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md)
+**There is a release to try.** A run of 24 hours with 500 devices and a real ServiceNow are still to come. [Download](https://github.com/vzeturn/sr-ops-center/releases) · [Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md)
 
 ![The six wall pages with example data](docs/pictures/wall.png)
 
@@ -26,13 +26,12 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |
 | Alerts by e-mail, Microsoft Teams, Telegram and webhook, told once and after a wait | works |
 | Tickets in ServiceNow: one for each incident, made by itself or by a button, with state and assignee shown here | works; proven against a stand-in, not yet against a real ServiceNow |
+| A page for auditors: who may do what, what leaves the server, what is kept | works |
+| Name and logo of the organisation on every page | works |
 | A copy of the data every night, a second one on another machine, and the way back | works |
 | Installer for Windows Server 2022 and 2025 with IIS: install, update with a way back, remove | works, no signed package yet |
 
 Everything is in Vietnamese and English.
-
-## Not there yet
-- A page for auditors
 
 ## Try it
 Built and tested with Rust 1.100. This makes example data, without network, and shows it on port 3274:

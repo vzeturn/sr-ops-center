@@ -1028,22 +1028,40 @@ fn key_card(v: &Visit) -> Result<Html> {
             }
         }
     };
-    let ask = if made.is_some() {
-        say!(v, "Tạo khóa mới? Khóa cũ hết hiệu lực ngay.", "Make a new key? The old one ends at once.")
-    } else {
-        String::new()
-    };
-    Ok(html!(
-        "<p>{}</p><p class=\"sub\">{}</p><form method=\"post\" action=\"/base/key-new\" data-ask=\"{}\">{}</form>",
+    let mut out = html!(
+        "<p>{}</p><p class=\"sub\">{}</p>",
         say!(
             v,
             "Dùng khi máy chủ miền ngừng và không ai đăng nhập được bằng Windows. Ghi khóa ra giấy, cất vào phong bì.",
             "For the day the domain is down and nobody can sign in with Windows. Write it on paper and keep it in an envelope."
         ),
-        state,
-        ask,
-        button(&if made.is_some() { say!(v, "Tạo khóa mới", "Make a new key") } else { say!(v, "Tạo khóa", "Make the key") }, false)
-    ))
+        state
+    );
+    if let Some(at) = user::emergency_waiting(v.db)? {
+        let at = moment(v, at);
+        let text =
+            say!(v, "Khóa mới tạo lúc {at} chưa được gõ lại. Khóa cũ vẫn dùng được.", "A new key from {at} was not typed back yet. The old one still works.");
+        out.push(html!("<p>{}</p>{}", Mark(Look::Warn, text).html(), prove_form(v)));
+    }
+    let make = button(&if made.is_some() { say!(v, "Tạo khóa mới", "Make a new key") } else { say!(v, "Tạo khóa", "Make the key") }, false);
+    out.push(form("base/key-new", make));
+    Ok(out)
+}
+
+fn prove_form(v: &Visit) -> Html {
+    form(
+        "base/key-prove",
+        html!(
+            "{}<div class=\"row\">{}</div>",
+            field(
+                "key",
+                &say!(v, "Gõ lại khóa từ tờ giấy", "Type the key back from the paper"),
+                "",
+                &say!(v, "Chữ hoa hay thường, có gạch nối hay không đều được.", "Capitals and dashes do not matter.")
+            ),
+            button(&say!(v, "Khóa đã được ghi đúng", "The key is written down"), true)
+        ),
+    )
 }
 
 fn access(v: &Visit) -> Result<Answer> {
@@ -1087,31 +1105,24 @@ fn role_take(v: &Visit) -> Result<Done> {
 }
 
 fn key_new(v: &Visit) -> Result<Done> {
-    let key = user::emergency_key(v.db, v.now, &v.who.name)?;
-    let prove = form(
-        "base/key-prove",
-        html!(
-            "{}<div class=\"row\">{}</div>",
-            field(
-                "key",
-                &say!(v, "Gõ lại khóa từ tờ giấy", "Type the key back from the paper"),
-                "",
-                &say!(v, "Chữ hoa hay thường, có gạch nối hay không đều được.", "Capitals and dashes do not matter.")
-            ),
-            button(&say!(v, "Khóa đã được ghi đúng", "The key is written down"), true)
-        ),
-    );
+    let key = user::renew_emergency(v.db, v.now, &v.who.name)?;
+    let old = if user::emergency_waiting(v.db)?.is_some() {
+        say!(v, " Khóa cũ còn dùng được cho đến khi bạn gõ lại khóa mới ở dưới.", " The old key works until you type the new one back below.")
+    } else {
+        String::new()
+    };
     Ok(Done::Show(Page {
         title: say!(v, "Khóa khẩn cấp mới", "The new emergency key"),
         body: html!(
-            "<section class=\"card\"><p class=\"key\">{}</p><p>{}</p>{}</section>",
+            "<section class=\"card\"><p class=\"key\">{}</p><p>{}{}</p>{}</section>",
             key,
             say!(
                 v,
                 "Khóa chỉ hiện một lần, phần mềm không giữ lại. Ghi ra giấy, đừng chụp ảnh hay gửi thư.",
                 "It is shown once and not kept. Write it on paper; do not photograph or mail it."
             ),
-            prove
+            old,
+            prove_form(v)
         ),
         ..Page::default()
     }))

@@ -154,12 +154,41 @@ pub fn setup_code(db: &Connection, now: i64, by: &str) -> Result<String> {
     make_key(db, now, by, SETUP)
 }
 
+/// A key that holds at once. For the first one, and for the console of the server when the old one is lost.
 pub fn emergency_key(db: &Connection, now: i64, by: &str) -> Result<String> {
+    db.execute("DELETE FROM base_key_next", [])?;
     make_key(db, now, by, EMERGENCY)
+}
+
+/// A key that takes the place of the old one only when it is typed back. Until then the paper in the envelope still opens the door.
+pub fn renew_emergency(db: &Connection, now: i64, by: &str) -> Result<String> {
+    if !emergency_ready(db)? {
+        return emergency_key(db, now, by);
+    }
+    let key = screen::random_groups(5)?;
+    db.execute("INSERT OR REPLACE INTO base_key_next(id,digest,made) VALUES(1,?1,?2)", params![digest(&key), now])?;
+    db::audit(db, now, by, "emergency.key", "", "")?;
+    Ok(key)
+}
+
+/// When a new key was made that nobody has typed back yet.
+pub fn emergency_waiting(db: &Connection) -> Result<Option<i64>> {
+    Ok(db.query_row("SELECT made FROM base_key_next", [], |r| r.get(0)).optional()?)
 }
 
 /// The key was typed back, so somebody has really written it down.
 pub fn prove_emergency(db: &Connection, now: i64, typed: &str) -> Result<()> {
+    let next: Option<i64> = db.query_row("SELECT made FROM base_key_next WHERE digest=?1", [digest(typed)], |r| r.get(0)).optional()?;
+    if let Some(made) = next {
+        db.execute("UPDATE base_key SET digest=?1,made=?2,proven=?3 WHERE kind='emergency'", params![digest(typed), made, now])?;
+        db.execute("DELETE FROM base_key_next", [])?;
+        // Whoever came in with the old paper has to show the new one.
+        db.execute("DELETE FROM base_session WHERE kind='emergency'", [])?;
+        return Ok(());
+    }
+    if emergency_waiting(db)?.is_some() {
+        return Err(refuse("Khóa gõ lại không đúng. Hãy xem lại bản bạn đã ghi.", "This is not the key. Compare it with what you wrote down."));
+    }
     if db.execute("UPDATE base_key SET proven=?2 WHERE kind='emergency' AND digest=?1", params![digest(typed), now])? == 0 {
         return Err(refuse("Khóa gõ lại không đúng. Hãy xem lại bản bạn đã ghi.", "This is not the key. Compare it with what you wrote down."));
     }
@@ -371,6 +400,32 @@ mod tests {
         emergency_key(&db, 1, "server").unwrap();
         assert!(session(&db, 2, &open).unwrap().is_none());
         assert!(enter(&db, 2, &key).unwrap().is_none());
+    }
+
+    #[test]
+    fn the_old_emergency_key_holds_until_the_new_one_is_typed_back() {
+        let db = db::for_test(&[]);
+        let first = renew_emergency(&db, 0, "an").unwrap();
+        assert!(emergency_waiting(&db).unwrap().is_none(), "the first one needs no waiting");
+        prove_emergency(&db, 0, &first).unwrap();
+        let open = enter(&db, 1, &first).unwrap().unwrap();
+        let lost = renew_emergency(&db, 2, "an").unwrap();
+        let new = renew_emergency(&db, 3, "an").unwrap();
+        assert!(emergency_ready(&db).unwrap() && session(&db, 4, &open).unwrap().is_some(), "nothing has changed yet");
+        assert!(enter(&db, 4, &new).unwrap().is_none(), "not typed back, so not a key yet");
+        assert!(enter(&db, 4, &first).unwrap().is_some());
+        for wrong in [&lost, &first] {
+            assert!(prove_emergency(&db, 5, wrong).is_err(), "neither the one that was replaced nor the old one");
+        }
+        assert_eq!(emergency_waiting(&db).unwrap(), Some(3));
+        prove_emergency(&db, 6, &new).unwrap();
+        assert!(emergency_waiting(&db).unwrap().is_none() && session(&db, 7, &open).unwrap().is_none());
+        assert!(enter(&db, 7, &first).unwrap().is_none() && enter(&db, 7, &new).unwrap().is_some());
+        // The console of the server is for the day the paper is lost: at once, and nothing waits any more.
+        let waiting = renew_emergency(&db, 8, "an").unwrap();
+        let console = emergency_key(&db, 9, "server").unwrap();
+        prove_emergency(&db, 9, &console).unwrap();
+        assert!(enter(&db, 10, &new).unwrap().is_none() && prove_emergency(&db, 10, &waiting).is_err() && enter(&db, 10, &console).unwrap().is_some());
     }
 
     #[test]
