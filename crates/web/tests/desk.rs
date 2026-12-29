@@ -58,7 +58,7 @@ impl Drop for Site {
 }
 
 fn modules() -> Vec<base::Module> {
-    vec![monitor::MODULE, incidents::MODULE, risk::MODULE]
+    vec![monitor::MODULE, incidents::MODULE, alert::MODULE, risk::MODULE]
 }
 
 impl Site {
@@ -358,6 +358,60 @@ async fn settings_are_checked_and_a_part_can_be_switched_off() {
     assert_eq!(post(&s, "admin", "/base/module-switch", "module=risk&to=off").await.status, 200);
     assert_eq!(s.one("SELECT COUNT(*) FROM base_setting WHERE key='module.risk' AND value='off'"), 1);
     assert_eq!(post(&s, "admin", "/base/module-switch", "module=risk&to=on").await.status, 200);
+}
+
+#[tokio::test]
+async fn a_way_to_alert_keeps_its_secret() {
+    let s = site(true, None).await;
+    let hook = "kind=webhook&lang=en&names=1&url=https%3A%2F%2Fhooks.example%2Fkey-1&token=token-1";
+    for who in ["reader", "operator"] {
+        assert_eq!(get(&s, who, "/alert/ways").await.status, 403);
+        assert_eq!(post(&s, who, "/alert/save", &format!("id=0&name=Duty&{hook}")).await.status, 403);
+    }
+    assert_eq!(get(&s, "admin", "/alert/new?kind=mail").await.status, 200);
+    assert_eq!(get(&s, "admin", "/alert/new?kind=pigeon").await.status, 404);
+    assert_eq!(post(&s, "admin", "/alert/save", &format!("id=0&name=&{hook}")).await.status, 422);
+    assert_eq!(post(&s, "admin", "/alert/save", &format!("id=0&name=Duty&{hook}")).await.status, 200);
+    assert_eq!(post(&s, "admin", "/alert/save", &format!("id=0&name=Duty&{hook}")).await.status, 422, "the name is taken");
+    assert_eq!(s.one("SELECT COUNT(*) FROM alert_message WHERE kind='test'"), 1, "a new way is tried");
+    let id = s.one("SELECT id FROM alert_way");
+    let page = format!("/alert/way/{id}");
+    for p in [page.as_str(), "/alert/ways", "/base/log", "/"] {
+        let r = get(&s, "admin", p).await;
+        assert!(r.status == 200 && !r.body.contains("key-1") && !r.body.contains("token-1"), "{p}");
+    }
+    // Left empty they stay; a new address does not get the old token.
+    let config = || {
+        let sealed: Vec<u8> = s.db().query_row("SELECT config FROM alert_way WHERE id=?1", [id], |r| r.get(0)).unwrap();
+        base::secret::open(&sealed).unwrap()
+    };
+    let save = async |more: &str| post(&s, "admin", "/alert/save", &format!("id={id}&lang=vi&{more}")).await.status;
+    assert_eq!(save("name=Night&url=&token=").await, 200);
+    assert!(config().contains("key-1") && config().contains("token-1"));
+    assert_eq!(save("name=Night&url=https%3A%2F%2Felsewhere.example%2Fkey-2&token=").await, 200);
+    assert!(config().contains("key-2") && !config().contains("token-1"));
+    // The same with the password of a mail server.
+    let mail =
+        |host: &str, password: &str| format!("name=Mail&to=a%40example.com&from=b%40example.com&host={host}&port=587&tls=starttls&user=u&password={password}");
+    assert_eq!(post(&s, "admin", "/alert/save", &format!("id=0&kind=mail&lang=vi&{}", mail("mail.example", "word-1"))).await.status, 200);
+    let of_mail = s.one("SELECT id FROM alert_way WHERE kind='mail'");
+    let save = async |more: String| post(&s, "admin", "/alert/save", &format!("id={of_mail}&lang=vi&{more}")).await.status;
+    assert_eq!(save(mail("mail.example", "")).await, 200);
+    assert_eq!(save(mail("elsewhere.example", "")).await, 422, "the password does not go to another server");
+    // Test, off, on, gone.
+    let act = async |path: &str, more: &str| post(&s, "admin", &format!("/alert/{path}"), &format!("id={id}{more}")).await.status;
+    assert_eq!(act("test", "").await, 200);
+    assert_eq!(s.one(&format!("SELECT COUNT(*) FROM alert_message WHERE way={id}")), 1, "one test waits already");
+    assert_eq!(act("switch", "&to=off").await, 200);
+    assert_eq!(s.one(&format!("SELECT COUNT(*) FROM alert_message WHERE way={id}")), 0);
+    assert_eq!(act("test", "").await, 422);
+    assert_eq!(act("switch", "&to=on").await, 200);
+    assert_eq!(act("remove", "").await, 200);
+    assert_eq!(get(&s, "admin", &page).await.status, 404);
+    for bad in ["key=alert.wait&value=90", "key=alert.proxy&value=http%3A%2F%2Fa%3Ab%40proxy", "key=alert.site&value=javascript%3A1"] {
+        assert_eq!(post(&s, "admin", "/base/setting-save", bad).await.status, 422, "{bad}");
+    }
+    assert_eq!(post(&s, "admin", "/base/setting-save", "key=alert.site&value=https%3A%2F%2Fops.example").await.status, 200);
 }
 
 fn read_events(s: &Site) {

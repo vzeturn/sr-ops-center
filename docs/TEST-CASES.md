@@ -114,6 +114,19 @@ Written before the code. The name in square brackets is the test that holds the 
 97. A second folder on another machine: when it cannot be reached, that is said on the overview, and it gets the copy as soon as it can. [base: the_second_folder_gets_it_as_soon_as_it_can]
 98. Back to a copy while the web program has the data open; what was there is copied first. A damaged or strange file and one of a newer version change nothing. [base: back_to_a_copy_and_back_again]
 
+## Alerts
+99. A fault is told once per way, after the wait; its end is told only to whom its beginning was told; a loss shorter than the wait disturbs nobody. [alert: a_fault_is_told_once_after_the_wait_and_so_is_its_end, a_short_loss_disturbs_nobody]
+100. A fault that becomes major is told once more, and for the first time to whom only major ones matter. [alert: who_wants_only_major_faults_hears_when_one_becomes_major]
+101. Two faults that become one are told as one, also when the older one began before this part was there. [alert: two_faults_that_become_one_are_told_as_one]
+102. A new way, or one that was switched on again, hears nothing of what was before. [alert: a_new_way_does_not_hear_about_what_was_before]
+103. Devices are named only if it was chosen for that way, ten at most. [alert: devices_are_named_only_if_it_was_chosen_and_not_without_end]
+104. A server that does not answer holds up no other way; its messages wait in order, are tried again with growing pauses of at most 15 minutes, and are given up after a day. [alert: a_way_that_fails_is_tried_again_and_holds_up_no_other, many_messages_go_out_as_one_and_an_old_one_is_given_up]
+105. More than three waiting messages go out as one. The list keeps 90 days. [alert: many_messages_go_out_as_one_and_an_old_one_is_given_up]
+106. A password, a token and the address of a webhook are never shown again: not on a page, not in the log, not in an error. After a move to another server they are typed in again. [web: a_way_to_alert_keeps_its_secret; alert: a_failure_is_named_without_the_key, what_another_server_sealed_is_named_and_not_sent; base: what_is_sealed_can_be_read_here_and_not_when_it_was_changed]
+107. A stored secret stays only while it goes to the same place: another mail server, account or webhook address asks for it again. [web: a_way_to_alert_keeps_its_secret]
+108. No password and no token over a connection without encryption; a mail server that does not offer the encryption that was chosen gets nothing; a redirect is not followed. [alert: what_is_typed_in_is_looked_at, a_mail_without_the_promised_encryption_is_not_sent, a_failure_is_named_without_the_key]
+109. Only an administrator sees and changes it. A way that cannot send stands on the overview with its reason. [web: a_way_to_alert_keeps_its_secret]
+
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 86. What is missing is named and nothing is changed: the module, a port in use, a certificate.
 87. A folder that an ordinary user filled, or can replace, is refused for the programs and for the data; so are a link, a folder in use for something else and a whole drive. An empty one is made anew.

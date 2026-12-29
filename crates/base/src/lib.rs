@@ -13,6 +13,7 @@ mod pages;
 pub mod park;
 pub mod place;
 pub mod screen;
+pub mod secret;
 pub mod text;
 pub mod user;
 pub mod wall;

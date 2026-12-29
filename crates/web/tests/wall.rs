@@ -18,7 +18,7 @@ const STATES: [&str; 10] = ["ok", "warn", "one", "fault", "faults", "all", "orde
 const PAGES: [&str; 8] = ["infra", "links", "stable", "response", "risk", "today", "nist", "before"];
 
 fn modules() -> Vec<base::Module> {
-    vec![monitor::MODULE, incidents::MODULE, risk::MODULE]
+    vec![monitor::MODULE, incidents::MODULE, alert::MODULE, risk::MODULE]
 }
 
 struct Site {

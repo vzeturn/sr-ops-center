@@ -19,6 +19,7 @@ base = { path = "crates/base" }
 monitor = { path = "crates/monitor" }
 incidents = { path = "crates/incidents" }
 risk = { path = "crates/risk" }
+alert = { path = "crates/alert" }
 sheet = { path = "crates/sheet" }
 
 [profile.release]
