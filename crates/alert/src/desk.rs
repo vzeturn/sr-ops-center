@@ -226,6 +226,9 @@ fn facts(v: &Visit) -> Result<Vec<Fact>> {
         if v.may(Role::Admin) {
             text += &format!(": {}", w.shown);
         }
+        if !w.active {
+            text += &say!(v, ", đang tắt", ", switched off");
+        }
         out.push(Fact { goes_out: true, what: say!(v, "Cảnh báo", "Alerts"), text: format!("{} ({text})", w.name) });
     }
     if out.is_empty() {

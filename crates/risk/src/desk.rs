@@ -224,7 +224,11 @@ fn months(v: &Visit) -> Result<Answer> {
     ];
     Ok(Answer::Page(Page {
         title: say!(v, "Rủi ro theo tháng", "Risks by month"),
-        sub: plain(&say!(v, "12 tháng gần nhất, tháng này tính đến hôm nay", "The last 12 months, this one until today")),
+        sub: plain(&say!(
+            v,
+            "12 tháng gần nhất, tháng này tính đến hôm nay. Rủi ro được mở lại tính là đang mở từ khi nhận diện",
+            "The last 12 months, this one until today. A risk that was opened again counts as open since it was found"
+        )),
         right: link_button("/risk/list", &say!(v, "Sổ rủi ro", "Risk register")),
         body: html!(
             "<section class=\"card\">{}</section>",

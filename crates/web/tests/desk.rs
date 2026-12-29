@@ -562,6 +562,12 @@ async fn the_map_of_one_building_keeps_what_stands_in_front() {
     let s = small_network().await;
     let page = get(&s, "reader", "/monitor/map?site=2").await.body;
     assert!(["core-x", "switch-x", "printer-a", "printer-b"].iter().all(|n| page.contains(n)) && !page.contains("alone-x"));
+    // The other way round: the core switch stands alone in its building, all behind it is in the other one.
+    s.db().execute("UPDATE base_asset SET zone=2 WHERE id=2", []).unwrap();
+    let r = get(&s, "reader", "/monitor/map?site=1").await;
+    assert_eq!(r.status, 200);
+    assert!(r.body.contains("core-x") && r.body.contains("alone-x") && !r.body.contains("switch-x") && !r.body.contains("printer-a"), "{}", r.body);
+    assert_eq!(r.body.matches("Các thiết bị phía sau ở tòa nhà khác").count(), 1);
     let page = get(&s, "reader", "/monitor/map?site=99").await.body;
     assert!(page.contains("alone-x"), "a building that is not there means all");
 }
@@ -601,10 +607,20 @@ async fn trends_show_the_loss_and_what_was_before() {
     // Five devices for 168 hours, six hours of them lost: 99.2857, never rounded up.
     assert!(page.contains("<strong>99,28%</strong>") && page.contains("trước đó 100%"), "{page}");
     assert!(page.contains("<strong>1</strong>") && page.contains("<strong>6 giờ</strong>"), "{page}");
+    assert!(page.contains("trước đó 0 trong 3 ngày có đo"), "{page}");
     assert_eq!(page.matches("class=\"gone\"").count(), 1);
     assert!(page.contains("Thường là 30 ms; cao nhất 50 ms."), "{page}");
     let page = show(1).await;
     assert!(page.contains("<strong>100%</strong>") && page.contains("<strong>0</strong>") && page.contains("Không thiết bị nào mất kết nối."), "{page}");
+    // Ten of the thirty days were measured: one fault in ten days, not in thirty.
+    let page = show(30).await;
+    assert!(page.contains("<strong>10 ngày</strong>"), "{page}");
+    // The program stood still in the middle of the loss: two pieces are drawn.
+    s.db().execute("UPDATE monitor_run SET ended=?1", [t - 70 * hour]).unwrap();
+    s.db().execute("INSERT INTO monitor_run(began,ended) VALUES(?1,?2)", [t - 68 * hour, t]).unwrap();
+    let page = show(7).await;
+    assert!(page.contains("<strong>4 giờ</strong>") || page.contains("Mất kết nối 4 giờ"), "{page}");
+    assert_eq!(page.matches("class=\"gone\"").count(), 2);
 }
 
 #[tokio::test]
@@ -658,9 +674,16 @@ async fn the_page_for_auditors_tells_the_truth() {
         assert!(page.contains(text), "{text}: {page}");
     }
     assert!(!page.contains("secret-place.example"));
-    assert!(get(&s, "admin", "/base/auditor").await.body.contains("secret-place.example"));
     let entries = s.one("SELECT COUNT(*) FROM base_audit");
     assert!(entries > 0 && page.contains(&format!("{entries} mục từ")), "{page}");
+    s.db().execute("INSERT OR REPLACE INTO base_job(name,fault) VALUES('base.copy','no room in /secret-folder')", []).unwrap();
+    post(&s, "admin", "/base/setting-save", "key=copy.second&value=/secret-folder").await;
+    for (who, sees) in [("reader", false), ("admin", true)] {
+        let page = get(&s, who, "/base/auditor").await.body;
+        assert_eq!(page.contains("secret-folder"), sees, "{who}: {page}");
+        assert!(page.contains("thư mục thứ hai") && page.contains("không thành"));
+    }
+    assert!(get(&s, "admin", "/base/auditor").await.body.contains("secret-place.example"));
 }
 
 #[tokio::test]
@@ -679,7 +702,14 @@ async fn name_and_logo_of_the_organisation() {
     let r = get(&s, "reader", "/base/logo").await;
     let head = r.head.to_lowercase();
     assert_eq!((r.status, r.body.as_str()), (200, "<svg><script/></svg>"));
-    assert!(head.contains("image/svg+xml") && head.contains("attachment") && head.contains("nosniff") && head.contains("script-src 'self'"), "{head}");
+    assert!(
+        head.contains("image/svg+xml")
+            && head.contains("attachment")
+            && head.contains("nosniff")
+            && head.contains("cache-control: private, max-age=")
+            && head.contains("script-src 'self'"),
+        "{head}"
+    );
     assert_eq!(post(&s, "admin", "/base/logo-save", "logo=").await.status, 200);
     assert!(!get(&s, "reader", "/monitor/now").await.body.contains("<img"));
 }

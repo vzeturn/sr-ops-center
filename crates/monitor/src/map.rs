@@ -124,7 +124,15 @@ impl<'a> Map<'a> {
     }
 
     fn branch(&self, a: &Asset, level: usize) -> Html {
-        let below = self.below[&a.id];
+        let title = || html!("<b>{}</b> {} <span class=\"sub\">{}", device_link(a.id, &self.names[&a.id]), self.state(a), self.places[&a.zone]);
+        // On the map of one building the first device can stand here while all behind it is elsewhere.
+        let (Some(below), Some(next)) = (self.below.get(&a.id), self.next.get(&a.id)) else {
+            return html!(
+                "<li>{}<br>{}</span></li>",
+                title(),
+                say!(self.v, "Các thiết bị phía sau ở tòa nhà khác", "What stands behind it is in other buildings")
+            );
+        };
         let mut text = devices(self.v, below.all);
         if below.lost > 0 {
             let n = below.lost;
@@ -133,20 +141,14 @@ impl<'a> Map<'a> {
         let inner = if level + 1 >= DEEPEST {
             self.list(self.deep(a))
         } else {
-            let (more, last): (Vec<_>, Vec<_>) = self.next[&a.id].iter().copied().partition(|b| self.next.contains_key(&b.id));
+            let (more, last): (Vec<_>, Vec<_>) = next.iter().copied().partition(|b| self.next.contains_key(&b.id));
             let mut inner = if last.is_empty() { Html::default() } else { self.list(last) };
             if !more.is_empty() {
                 inner.push(html!("<ul class=\"tree\">{}</ul>", more.into_iter().map(|b| self.branch(b, level + 1)).collect::<Html>()));
             }
             inner
         };
-        let head = html!(
-            "<b>{}</b> {} <span class=\"sub\">{}<br>{}</span>",
-            device_link(a.id, &self.names[&a.id]),
-            self.state(a),
-            self.places[&a.zone],
-            say!(self.v, "Phía sau: {text}", "Behind it: {text}")
-        );
+        let head = html!("{}<br>{}</span>", title(), say!(self.v, "Phía sau: {text}", "Behind it: {text}"));
         fold(level < OPEN || below.wrong, head, inner)
     }
 }

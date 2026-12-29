@@ -171,14 +171,18 @@ pub fn renew_emergency(db: &Connection, now: i64, by: &str) -> Result<String> {
     Ok(key)
 }
 
+/// A key made later in another way, such as by an older version of the program, ends the waiting one.
+const STILL_WAITS: &str = "made>=(SELECT made FROM base_key WHERE kind='emergency')";
+
 /// When a new key was made that nobody has typed back yet.
 pub fn emergency_waiting(db: &Connection) -> Result<Option<i64>> {
-    Ok(db.query_row("SELECT made FROM base_key_next", [], |r| r.get(0)).optional()?)
+    Ok(db.query_row(&format!("SELECT made FROM base_key_next WHERE {STILL_WAITS}"), [], |r| r.get(0)).optional()?)
 }
 
 /// The key was typed back, so somebody has really written it down.
 pub fn prove_emergency(db: &Connection, now: i64, typed: &str) -> Result<()> {
-    let next: Option<i64> = db.query_row("SELECT made FROM base_key_next WHERE digest=?1", [digest(typed)], |r| r.get(0)).optional()?;
+    let next: Option<i64> =
+        db.query_row(&format!("SELECT made FROM base_key_next WHERE digest=?1 AND {STILL_WAITS}"), [digest(typed)], |r| r.get(0)).optional()?;
     if let Some(made) = next {
         db.execute("UPDATE base_key SET digest=?1,made=?2,proven=?3 WHERE kind='emergency'", params![digest(typed), made, now])?;
         db.execute("DELETE FROM base_key_next", [])?;
@@ -187,7 +191,10 @@ pub fn prove_emergency(db: &Connection, now: i64, typed: &str) -> Result<()> {
         return Ok(());
     }
     if emergency_waiting(db)?.is_some() {
-        return Err(refuse("Khóa gõ lại không đúng. Hãy xem lại bản bạn đã ghi.", "This is not the key. Compare it with what you wrote down."));
+        return Err(refuse(
+            "Khóa gõ lại không đúng. Hãy xem lại bản bạn đã ghi. Nếu có người vừa tạo khóa khác sau bạn thì chỉ khóa mới nhất đó được nhận.",
+            "This is not the key. Compare it with what you wrote down. If somebody made another one after yours, only that newest one is accepted.",
+        ));
     }
     if db.execute("UPDATE base_key SET proven=?2 WHERE kind='emergency' AND digest=?1", params![digest(typed), now])? == 0 {
         return Err(refuse("Khóa gõ lại không đúng. Hãy xem lại bản bạn đã ghi.", "This is not the key. Compare it with what you wrote down."));
@@ -426,6 +433,12 @@ mod tests {
         let console = emergency_key(&db, 9, "server").unwrap();
         prove_emergency(&db, 9, &console).unwrap();
         assert!(enter(&db, 10, &new).unwrap().is_none() && prove_emergency(&db, 10, &waiting).is_err() && enter(&db, 10, &console).unwrap().is_some());
+        // An older version of the program knows nothing of waiting keys and leaves one behind.
+        let waiting = renew_emergency(&db, 11, "an").unwrap();
+        let older = make_key(&db, 12, "server", EMERGENCY).unwrap();
+        prove_emergency(&db, 12, &older).unwrap();
+        assert!(emergency_waiting(&db).unwrap().is_none() && prove_emergency(&db, 13, &waiting).is_err());
+        assert!(enter(&db, 13, &older).unwrap().is_some());
     }
 
     #[test]

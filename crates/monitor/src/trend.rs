@@ -18,6 +18,8 @@ const HIGH: f64 = 200.0;
 #[derive(Default)]
 struct Sums {
     reach: Month,
+    /// The longest time that one device was measured: a young installation has less than the page shows.
+    watched: i64,
     faults: usize,
     /// Middle time from the beginning to the end of a fault.
     repair: Option<i64>,
@@ -31,6 +33,7 @@ fn average(all: impl Iterator<Item = i64>) -> Option<i64> {
 fn sums(of: &HashMap<i64, Month>, faults: &[Fault]) -> Sums {
     Sums {
         reach: of.values().fold(Month::default(), |a, m| a.add(*m)),
+        watched: of.values().map(|m| m.measured).max().unwrap_or(0),
         faults: faults.len(),
         repair: average(faults.iter().filter_map(|f| f.ended.map(|e| e - f.began))),
     }
@@ -105,14 +108,21 @@ fn chart(v: &Visit, from: i64, step: i64, points: usize) -> Result<Html> {
 /// Losses of one device, cut to the time that is shown.
 fn losses(db: &Connection, from: i64, until: i64) -> Result<HashMap<i64, Vec<(i64, i64)>>> {
     let mut out: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
+    // Time in which the program stood still is not counted, so it is not drawn either.
+    let runs = figures::runs(db, from, until)?;
     let mut query = db.prepare_cached(
-        "SELECT asset,MAX(began,?1),MIN(COALESCE(ended,?2),?2) FROM monitor_loss WHERE began<?2 AND (ended IS NULL OR ended>?1)
-         UNION ALL SELECT p.asset,MAX(p.began,?1),MIN(p.ended,?2,COALESCE(s.first_up,?2)) FROM monitor_past p LEFT JOIN monitor_state s ON s.asset=p.asset
+        "SELECT asset,MAX(began,?1),MIN(COALESCE(ended,?2),?2),1 FROM monitor_loss WHERE began<?2 AND (ended IS NULL OR ended>?1)
+         UNION ALL SELECT p.asset,MAX(p.began,?1),MIN(p.ended,?2,COALESCE(s.first_up,?2)),0 FROM monitor_past p LEFT JOIN monitor_state s ON s.asset=p.asset
          WHERE p.status=0 AND p.ended>?1 AND p.began<MIN(?2,COALESCE(s.first_up,?2)) ORDER BY 2",
     )?;
-    for row in query.query_map([from, until], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))? {
-        let (id, a, b): (i64, i64, i64) = row?;
-        out.entry(id).or_default().push((a, b));
+    for row in query.query_map([from, until], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))? {
+        let (id, a, b, own): (i64, i64, i64, bool) = row?;
+        let all = out.entry(id).or_default();
+        if own {
+            all.extend(runs.iter().map(|r| (a.max(r.0), b.min(r.1))).filter(|p| p.0 < p.1));
+        } else {
+            all.push((a, b));
+        }
     }
     Ok(out)
 }
@@ -135,13 +145,20 @@ pub fn trend(v: &Visit) -> Result<Answer> {
     let before =
         |text: String| if known { say!(v, "trước đó {text}", "before: {text}") } else { say!(v, "trước đó chưa có số liệu", "no data before") };
     let span = |t: Option<i64>| t.map(|t| v.lang.span(t));
-    let between = |s: &Sums| (s.reach.measured > 0 && s.faults > 0).then(|| long / s.faults as i64);
+    let between = |s: &Sums| (s.reach.measured > 0 && s.faults > 0).then(|| s.watched / s.faults as i64);
+    // Three faults in one measured day are not fewer than four in thirty.
+    let past_faults = if past.watched < long / 10 * 9 {
+        let (n, time) = (past.faults, v.lang.span(past.watched));
+        say!(v, "{n} trong {time} có đo", "{n} in {time} of measuring")
+    } else {
+        past.faults.to_string()
+    };
     let none = || say!(v, "không có lỗi", "no fault");
     let text_of = |s: Option<String>| s.unwrap_or_else(none);
     let figures = html!(
         "<div class=\"now\">{}{}{}{}</div><p class=\"hint\">{}</p>",
         figure(&say!(v, "Có kết nối", "Connected"), now.reach.share().map(|s| v.lang.percent(s)), before(percent(v, past.reach))),
-        figure(&say!(v, "Số lỗi", "Faults"), (now.reach.measured > 0).then(|| now.faults.to_string()), before(past.faults.to_string())),
+        figure(&say!(v, "Số lỗi", "Faults"), (now.reach.measured > 0).then(|| now.faults.to_string()), before(past_faults)),
         figure(&say!(v, "Trung bình đến khi có lại", "Average until it is back"), span(now.repair), before(text_of(span(past.repair)))),
         figure(&say!(v, "Trung bình một lỗi mỗi", "On average one fault every"), span(between(&now)), before(text_of(span(between(&past))))),
         say!(

@@ -16,6 +16,7 @@ pub fn page(v: &Visit) -> Result<Answer> {
     let version = env!("CARGO_PKG_VERSION");
     let one = |sql: &str| -> Result<i64> { Ok(v.db.query_row(sql, [], |r| r.get(0))?) };
 
+    // Auditors come in as readers, and who may do what is their first question: names and roles are here for every reader, paths are not.
     let grants = user::grants(v.db)?;
     let rows = grants
         .iter()
@@ -39,7 +40,10 @@ pub fn page(v: &Visit) -> Result<Answer> {
         }
     };
     let used: Option<i64> = v.db.query_row("SELECT MAX(at) FROM base_audit WHERE who=?1", [user::name_of("emergency")], |r| r.get(0))?;
-    let used = used.map(|t| moment(v, t)).map(|t| say!(v, " Thao tác gần nhất bằng khóa này: {t}.", " Last change made with it: {t}.")).unwrap_or_default();
+    let used = used
+        .map(|t| moment(v, t))
+        .map(|t| say!(v, " Thao tác gần nhất bằng khóa khẩn cấp: {t}.", " Last change made with an emergency key: {t}."))
+        .unwrap_or_default();
     let screens = one("SELECT COUNT(*) FROM base_screen WHERE withdrawn IS NULL")?;
     let people = card(
         &say!(v, "Ai được làm gì", "Who may do what"),
@@ -73,8 +77,8 @@ pub fn page(v: &Visit) -> Result<Answer> {
         say!(v, "Nói chung", "In general"),
         say!(
             v,
-            "Phần mềm không tự gọi Internet, không gửi số liệu về nhà sản xuất, không tự tải bản mới. Chỉ những kết nối dưới đây do người quản trị nhập.",
-            "The software calls nothing on the internet by itself, reports nothing to its maker and loads no update. There are only the connections below, which an administrator entered."
+            "Phần mềm không tự gọi Internet, không gửi số liệu về nhà sản xuất, không tự tải bản mới. Chỉ có những kết nối dưới đây, do người có quyền nhập.",
+            "The software calls nothing on the internet by itself, reports nothing to its maker and loads no update. There are only the connections below, entered by people with the right to do so."
         ),
     )];
     out.extend(told.extract_if(.., |f| f.goes_out).map(|f| (f.what, f.text)));
@@ -83,8 +87,10 @@ pub fn page(v: &Visit) -> Result<Answer> {
         say!(v, "Bản sao dữ liệu", "Copies of the data"),
         if second.is_empty() {
             say!(v, "Chỉ trên máy chủ này.", "On this server only.")
-        } else {
+        } else if v.may(user::Role::Admin) {
             say!(v, "Cả ở thư mục thứ hai: {second}", "Also in a second folder: {second}")
+        } else {
+            say!(v, "Cả ở một thư mục thứ hai.", "Also in a second folder.")
         },
     ));
     if !failed.is_empty() {
@@ -94,7 +100,15 @@ pub fn page(v: &Visit) -> Result<Answer> {
 
     let (entries, first): (i64, Option<i64>) = v.db.query_row("SELECT COUNT(*),MIN(at) FROM base_audit", [], |r| Ok((r.get(0)?, r.get(1)?)))?;
     let since = first.map(|t| moment(v, t)).unwrap_or_default();
-    let (_, copies) = copy::state(v)?;
+    let (fine, mut copies) = copy::state(v)?;
+    // The reason can name a folder.
+    if !fine && !v.may(user::Role::Admin) {
+        copies = say!(
+            v,
+            "Lần sao lưu gần nhất không thành hoặc đã quá lâu. Quản trị viên xem được lý do.",
+            "The last copy failed or is too old. An administrator can see why."
+        );
+    }
     let mut kept = vec![(
         say!(v, "Nhật ký thao tác", "Audit log"),
         if entries == 0 {
