@@ -1,5 +1,7 @@
 //! Risks, the actions and controls that belong to them, and proposals to change a level.
 
+mod book;
+mod desk;
 mod old;
 mod pages;
 mod register;
@@ -28,7 +30,7 @@ pub const MODULE: Module = Module {
         seen: None,
     }),
     jobs: &[],
-    desk: None,
+    desk: Some(desk::DESK),
     old: &[old::GRC],
 };
 

@@ -114,7 +114,7 @@ Every module is a crate that hands the base one description: name, menu entry, p
 | Outgoing | Only the watched devices, the mail server and connectors that were switched on. No call to the internet |
 | Secrets of connectors | Encrypted in the data folder with the key protected by Windows |
 | Watched systems | Read only in the first releases |
-| Logs | Windows Event Log for operation; the audit log in the product for who did what |
+| Logs | Files in the data folder for operation (`log`), what the service manager and IIS report in the Windows Event Log; the audit log in the product for who did what |
 
 The page "for auditors" in the product is written from this table and from the real installation, not by hand.
 
@@ -122,4 +122,6 @@ The page "for auditors" in the product is written from this table and from the r
 The address of a TV belongs to one screen, reads only, works only from the internal network and can be withdrawn; an open page then closes at once. It carries counts and the names of buildings, never addresses, accounts or the names of devices.
 
 ## Installer
-`sr-ops-center-<version>-x64.msi`, works without internet. It first checks Windows version, IIS and its Windows sign-in, the module, the port and free disk space, and names what is missing before it changes anything. An update makes a copy of the data first and goes back to it if the new version does not start. Removing the product removes its own site, pool and service; the module stays if another site uses it.
+`sr-ops-center-<version>-x64.zip` with `install.ps1` and `uninstall.ps1`; works without internet. A script instead of an MSI, because an administrator can read every step before it runs and IIS is set up by its own tool either way. It first checks Windows, IIS and its Windows sign-in, the module, the port, the certificate and free disk space, names what is missing, and lists what it will do; `-Check` stops there. An update copies the data first and goes back to the old version with its data if the new one does not answer. Removing takes away the site, the pool, the service, the firewall rule and the programs; the data and the module of Microsoft stay.
+
+Other sites: none is changed and IIS is not restarted. When the module of Microsoft is not there yet, IIS gives every site a fresh worker process once; no request is lost, but sign-ins kept only in the memory of a program are. Everything after that, updates included, leaves the processes of other sites alone. `install/proof.ps1` walks all of this on Windows Server 2022 and 2025 for every change, beside another site that is asked ten times a second.

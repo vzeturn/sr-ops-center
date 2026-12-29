@@ -10,20 +10,24 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 
 *Photographed from the running program. All names and figures are invented.*
 
-## What works on this branch
+## What works
 | Part | State |
 |---|---|
-| Wall pages for a TV: infrastructure, connections, stability, incidents, risks, today; Vietnamese and English | works |
-| Address of its own for every TV: reads only, internal network only, can be withdrawn at once | works |
-| Monitoring by ping, faults grouped by the device in front | works |
-| An incident for every fault | works, shown on the TV |
-| Risk register | tables and TV page; no way to enter risks yet |
+| Sign-in with the Windows account; roles for reading, working and administering; an emergency key | works |
+| Wall pages for a TV: infrastructure, connections, stability, incidents, risks, today. Every TV has an address of its own that only reads | works |
+| Monitoring by ping, faults grouped by the device in front, availability by month | works |
+| Devices by hand, from Excel or CSV, from Uptime Kuma | works |
+| Incidents from faults and by hand, with steps, limits and solutions | works |
+| Risk register with actions, controls, evidence and proposals; Excel in and out | works |
+| Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |
+| Installer for Windows Server 2022 and 2025 with IIS: install, update with a way back, remove | works, no signed package yet |
+
+Everything is in Vietnamese and English.
 
 ## Not there yet
-- Sign-in with Windows, roles, and the working pages for devices, incidents, reports and risks
-- Alerts by mail and chat, tickets in ServiceNow, Excel import and export
-- Import of the data of kuma-dash and grc-dashboard
-- Installer for Windows Server with IIS
+- Checks of ports and web pages, a map of the network
+- Alerts by mail and chat, tickets in ServiceNow
+- Nightly copies of the data, a page for auditors
 
 ## Try it
 Built and tested with Rust 1.100. This makes example data, without network, and shows it on port 3274:

@@ -1172,6 +1172,16 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "incident.level" => ("đổi mức sự cố", "changed the level of the incident"),
         "incident.over" => ("nhận thay sự cố", "took the incident over"),
         "incident.solution" => ("ghi cách khắc phục", "wrote down the solution"),
+        "risk.add" => ("thêm rủi ro", "added the risk"),
+        "risk.change" => ("sửa rủi ro", "changed the risk"),
+        "risk.action-add" => ("thêm việc cần làm", "added an action"),
+        "risk.action-change" => ("sửa việc cần làm", "changed an action"),
+        "risk.control-add" => ("thêm biện pháp", "added a control"),
+        "risk.control-change" => ("sửa biện pháp", "changed a control"),
+        "risk.propose" => ("đề xuất đổi mức", "proposed another level"),
+        "risk.accept" => ("đồng ý đổi mức", "accepted another level"),
+        "risk.refuse" => ("không đồng ý đổi mức", "refused another level"),
+        "risk.import" => ("nhập sổ rủi ro", "took in a risk register"),
         other => return other.into(),
     };
     lang.pick(both).into()

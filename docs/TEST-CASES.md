@@ -86,3 +86,30 @@ Written before the code. The name in square brackets is the test that holds the 
 ## TV screens in the working pages
 64. A screen is made with name, language, pages and seconds; its address is shown once. Withdrawn: closed at once.
 65. Only an administrator sees or changes screens.
+
+## Working pages of monitoring and incidents
+70. The availability of a month: only measured minutes count, planned maintenance does not. The time before the first own measurement comes from the older program. [monitor: availability_equals_the_calculation_by_hand; the_time_without_connection_is_the_one_the_old_program_reports]
+71. An incident from the fault to the solution: taken, passed on, noted, closed; who and when stay. [web: an_incident_from_the_fault_to_the_solution]
+72. An incident that a person opens and closes, without a fault. [web: an_incident_that_a_person_opens_and_closes]
+
+## Working pages of the risk register
+73. A risk needs a name, an owner and four scores from 1 to 5. A code in use is refused, an empty one is given. [web: a_risk_with_its_actions_controls_and_a_proposal]
+74. The level of today of a risk that is there moves only by a proposal, and somebody else decides; an administrator may do both. The form, a forged form and a workbook are held to the same. [web: a_risk_with_its_actions_controls_and_a_proposal; a_workbook_is_looked_at_and_then_taken_in]
+75. A decided proposal cannot be decided again. A closed risk takes no proposal. [web: a_risk_with_its_actions_controls_and_a_proposal]
+76. A closed risk leaves the list, the actions and the overview, and is found again under "closed". [web: a_risk_with_its_actions_controls_and_a_proposal]
+77. A workbook: first a look that leaves nothing behind; with one bad row nothing is taken in and the row is named; what the look counts is what is taken in. [web: a_workbook_is_looked_at_and_then_taken_in]
+78. The workbooks of grc-dashboard can be read: its names of sheets, columns and states. [web: a_workbook_is_looked_at_and_then_taken_in]
+79. A file that is no workbook, a cut one and one that unpacks to too much are refused. [web: a_workbook_is_looked_at_and_then_taken_in; sheet]
+
+## Data of the older programs
+80. Taken over once: a second run takes nothing twice; the old file is only read, also while the old program has it open. [incidents: the_incidents_of_kuma_dash_are_taken_over_once; risk: the_register_of_grc_dashboard_is_taken_over_once]
+81. For every kind: there, taken, known, left out with the reason; the sum fits. A look undoes everything. [the same]
+
+## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
+82. What is missing is named and nothing is changed: the module, a port in use, a certificate.
+83. The service runs with its own account; four accounts may open the data, nobody else.
+84. Windows is asked for the sign-in; a made-up user header and a way round IIS give nothing; the program listens on this computer only.
+85. A killed service and a killed web program are started again.
+86. An update keeps roles and devices. A version that does not start: back to the one before with its data.
+87. Removed: the data stays, the firewall rule goes. Installed again: the data is used.
+88. Another site: no request fails, IIS is not restarted, and only the module of Microsoft, when it is new, gives it a fresh process.

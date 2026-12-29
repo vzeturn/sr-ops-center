@@ -96,6 +96,14 @@ pub fn audit(db: &Connection, now: i64, who: &str, action: &str, reference: &str
     Ok(())
 }
 
+/// What the log says about one thing, the newest first: when, who, what was done, and the detail.
+pub fn story(db: &Connection, reference: &str, most: i64) -> Result<Vec<(i64, String, String, String)>> {
+    Ok(db
+        .prepare_cached("SELECT at,who,action,detail FROM base_audit WHERE ref=?1 ORDER BY id DESC LIMIT ?2")?
+        .query_map(params![reference, most], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
 /// Tells the other modules what happened. They read it with a job of their own and need not know who wrote it.
 pub fn event(db: &Connection, now: i64, kind: &str, reference: &str, data: &crate::Value) -> Result<()> {
     db.execute("INSERT INTO base_event(at,kind,ref,data) VALUES(?1,?2,?3,?4)", params![now, kind, reference, data.to_string()])?;

@@ -8,6 +8,8 @@ use crate::{
 };
 use std::{collections::HashMap, ops::Deref};
 
+pub use crate::pages::action_name;
+
 /// One module's share of something, for the person who asks.
 pub type Share<T> = fn(&Visit) -> Result<T>;
 pub type About = fn(&Visit, i64) -> Result<Vec<Line>>;
@@ -296,6 +298,30 @@ pub fn field(name: &str, label: &str, value: &str, hint: &str) -> Html {
 /// Several lines of text to fill in.
 pub fn area(name: &str, label: &str, value: &str) -> Html {
     html!("<label for=\"{}\">{}</label><textarea id=\"{}\" name=\"{}\" class=\"short\">{}</textarea>", name, label, name, name, value)
+}
+
+/// The bytes of a file that the script of the page put into a field (base64).
+pub fn bytes(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut held, mut bits) = (0u32, 0);
+    for c in text.trim_end_matches('=').bytes() {
+        let six = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        held = held << 6 | u32::from(six);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+            held &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
 }
 
 /// The part of an address after "?".
