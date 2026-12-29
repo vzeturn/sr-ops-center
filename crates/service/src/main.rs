@@ -58,9 +58,7 @@ fn main() -> Result<()> {
     // Before anything reads the data: they may be damaged.
     if let ["back", path] = words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         let at = place::folder().join("sr-ops-center.db");
-        let hint = || format!("{} cannot be opened. Stop the service and the application pool, give the file another name and start this again", at.display());
-        let mut file = db::open(&at).map_err(|e| base::anyhow!("{}: {e:#}", hint()))?;
-        let before = copy::back(&mut file, &modules(), Path::new(path), now())?;
+        let before = copy::back_at(&at, &modules(), Path::new(path), now())?;
         println!("The data is that of {path} again.\nWhat was there before: {}\nNow restart the service: Restart-Service SROpsCenter", before.display());
         return Ok(());
     }

@@ -114,7 +114,7 @@ Written before the code. The name in square brackets is the test that holds the 
 97. A second folder on another machine: when it cannot be reached, that is said on the overview, and it gets the copy as soon as it can. [base: the_second_folder_gets_it_as_soon_as_it_can]
 98. Back to a copy while the web program has the data open; what was there is copied first. A damaged or strange file and one of a newer version change nothing. [base: back_to_a_copy_and_back_again]
 110. A clock that was ahead and is put right: the next night has its copy, and the names from the future do not push out new ones. Many copies made by hand on one day push out no night. [base: a_clock_that_was_ahead_stops_no_copy, copies_by_hand_push_out_no_night]
-111. Back to a copy when the data itself is damaged: the damaged files are kept as they are. If they cannot be kept, nothing is changed. [base: back_from_damaged_data; installer]
+111. Back to a copy when the data itself is damaged: the damaged files are kept as they are. If they cannot be kept, nothing is changed. The same when it cannot even be opened. [base: back_from_damaged_data, back_from_data_that_cannot_even_be_opened; installer]
 
 ## Alerts
 99. A fault is told once per way, after the wait; its end is told only to whom its beginning was told; a loss shorter than the wait disturbs nobody. [alert: a_fault_is_told_once_after_the_wait_and_so_is_its_end, a_short_loss_disturbs_nobody]
