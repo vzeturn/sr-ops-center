@@ -147,9 +147,13 @@ fn an_incident_of_minor_devices_only_is_of_the_lowest_level() {
     )
     .unwrap();
     db::set(&db, LOW_KINDS, " MÁY IN ; camera ").unwrap();
-    let low = |db: &Connection, id: i64| db.query_row("SELECT severity,low FROM incidents_case WHERE ref=?1", [format!("fault:{id}")], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).unwrap();
+    let low = |db: &Connection, id: i64| {
+        db.query_row("SELECT severity,low FROM incidents_case WHERE ref=?1", [format!("fault:{id}")], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))
+            .unwrap()
+    };
     let new = |db: &Connection, id: i64, major: bool, assets: &[i64]| {
-        db::event(db, NOW, "fault.began", &format!("fault:{id}"), &json!({"began": NOW, "place": "x", "major": major, "everything": false, "assets": assets})).unwrap()
+        db::event(db, NOW, "fault.began", &format!("fault:{id}"), &json!({"began": NOW, "place": "x", "major": major, "everything": false, "assets": assets}))
+            .unwrap()
     };
     new(&db, 1, false, &[1, 2]);
     new(&db, 2, false, &[3]);

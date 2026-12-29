@@ -1,7 +1,13 @@
-**A release to try, not the complete release 1.** Install it on a server on which nothing depends on it yet.
+**Everything that release 1 is meant to do is in it. It stays a release to try until what stands under "not tried yet" is done.**
 
 ## What it does
-One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, a map of the network, trends, incidents, risk register with Excel, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, a page for auditors, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
+One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, planned maintenance, a map of the network, trends, incidents with four levels, risk register with Excel, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, a page for auditors, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
+
+## New in this version
+- Maintenance planned ahead for many devices, a pause, an own pace for one device, one table for what stands behind what
+- A fourth level of incidents ("low"), incidents handed to a person, lists and export by month
+- Each way to alert has its own levels, wait and buildings
+- Trends by hour, area and device; risks before and after controls and by NIST CSF function
 
 ## What was not tried yet
 - A run of 24 hours with 500 devices

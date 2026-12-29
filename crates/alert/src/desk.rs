@@ -274,7 +274,12 @@ fn ways(v: &Visit) -> Result<Answer> {
         if let (Some(n), true) = (w.wait, w.least != NEVER) {
             less.push(say!(v, "sau {n} phút", "after {n} min"));
         }
-        rows.push(row(&[two(link(&format!("/alert/way/{}", w.id), &w.name), &kind_name(v, &w.kind)), plain(&w.shown), two(plain(&what), &less.join(", ")), two(mark.html(), &why)]));
+        rows.push(row(&[
+            two(link(&format!("/alert/way/{}", w.id), &w.name), &kind_name(v, &w.kind)),
+            plain(&w.shown),
+            two(plain(&what), &less.join(", ")),
+            two(mark.html(), &why),
+        ]));
     }
     let one = all(v)?.iter().any(|w| w.kind == SNOW);
     let add: Html = KINDS.iter().filter(|k| k.id != SNOW || !one).map(|k| link_button(&format!("/alert/new?kind={}", k.id), v.lang.pick(k.name))).collect();
@@ -452,7 +457,12 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
         let ticks: Html = there
             .iter()
             .map(|(id, name)| {
-                html!("<label class=\"check\"><input type=\"checkbox\" name=\"site\" value=\"{}\"{}> {}</label>", id, if on(id) { html!(" checked") } else { Html::new() }, name)
+                html!(
+                    "<label class=\"check\"><input type=\"checkbox\" name=\"site\" value=\"{}\"{}> {}</label>",
+                    id,
+                    if on(id) { html!(" checked") } else { Html::new() },
+                    name
+                )
             })
             .collect();
         about.push(html!(

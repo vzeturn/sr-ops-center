@@ -810,7 +810,9 @@ fn take_it(v: &Visit) -> Result<Done> {
 /// Who has worked on incidents before, the latest first.
 fn people(v: &Visit) -> Result<Vec<String>> {
     Ok(v.db
-        .prepare_cached("SELECT taken_by FROM incidents_case WHERE taken_by IS NOT NULL AND taken_by NOT IN ('','?') GROUP BY taken_by ORDER BY MAX(taken) DESC LIMIT 100")?
+        .prepare_cached(
+            "SELECT taken_by FROM incidents_case WHERE taken_by IS NOT NULL AND taken_by NOT IN ('','?') GROUP BY taken_by ORDER BY MAX(taken) DESC LIMIT 100",
+        )?
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?)
 }

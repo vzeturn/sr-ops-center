@@ -530,7 +530,10 @@ async fn an_incident_is_given_to_somebody_and_is_found_by_month_and_level() {
     let s = site(true, Some("ok")).await;
     let a = s.one("SELECT MIN(id) FROM base_asset");
     let name: String = s.db().query_row("SELECT name FROM base_asset WHERE id=?1", [a], |r| r.get(0)).unwrap();
-    let tell = |n: i64, at: i64| db::event(&s.db(), at, "fault.began", &format!("fault:{n}"), &base::json!({"began": at, "place": format!("Room {n}"), "major": false, "assets": [a]})).unwrap();
+    let tell = |n: i64, at: i64| {
+        db::event(&s.db(), at, "fault.began", &format!("fault:{n}"), &base::json!({"began": at, "place": format!("Room {n}"), "major": false, "assets": [a]}))
+            .unwrap()
+    };
     tell(901, now());
     read_events(&s);
     let id = s.one("SELECT id FROM incidents_case WHERE ref='fault:901'");
@@ -547,7 +550,9 @@ async fn an_incident_is_given_to_somebody_and_is_found_by_month_and_level() {
     assert_eq!(act("operator", "level", "severity=4&why=only+a+printer").await, 200);
     assert_eq!(s.one(&format!("SELECT severity*10+low FROM incidents_case WHERE id={id}")), 31);
     // Two months ago, the same place.
-    s.db().execute("INSERT INTO incidents_case(ref,place,severity,began,ended) VALUES('fault:801','Old room',3,?1,?1+60000)", [now() - 62 * base::DAY]).unwrap();
+    s.db()
+        .execute("INSERT INTO incidents_case(ref,place,severity,began,ended) VALUES('fault:801','Old room',3,?1,?1+60000)", [now() - 62 * base::DAY])
+        .unwrap();
     let month = |at: i64| base::text::local(at).format("%Y-%m").to_string();
     let list = async |q: &str| get(&s, "reader", &format!("/incidents/list?{q}")).await.body;
     let export = async |q: &str| get(&s, "reader", &format!("/incidents/export?{q}")).await.body;

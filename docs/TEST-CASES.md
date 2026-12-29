@@ -185,6 +185,21 @@ Written before the code. The name in square brackets is the test that holds the 
 121. A port takes a connection or refuses it; https on a page without encryption is named. [monitor: a_port_takes_a_connection_or_not, a_page_without_encryption_is_no_https_page; installer: also a certificate that nobody trusts]
 126. All addresses of a name are asked until one answers, and a name that does not answer is looked up again; link-local addresses are never asked. An address this computer cannot use hides no other, and a slow page keeps its time. A name that waits for its turn to be looked up is not taken for one without an address. [monitor: a_name_that_waits_for_its_turn_is_not_a_name_without_an_address, every_address_of_a_name_is_asked_until_one_answers, an_address_this_computer_cannot_use_hides_no_other, a_slow_page_with_several_addresses_has_its_whole_time]
 
+## What the two older dashboards could do and this one learned last
+155. Maintenance is planned ahead for one or many devices, changed and called off. It reaches a device just before it begins and never shortens a maintenance that is on already. [web: maintenance_is_planned_changed_and_called_off; base: a_plan_reaches_its_devices_just_before_it_begins, a_plan_never_shortens_a_maintenance_that_is_on]
+156. A paused device is not asked and opens no fault. The time of a pause or a maintenance is not measured, and a loss from before it does not count on. [web: a_device_can_be_paused_and_have_its_own_pace; monitor: time_in_maintenance_or_pause_is_not_measured, a_loss_before_a_pause_does_not_go_on_after_it]
+157. A device with its own pace and patience is asked and judged by them, the others as before. [monitor: a_device_with_its_own_pace_and_patience]
+158. What stands behind what is entered for a building in one table; a circle or an unknown name changes nothing. [web: the_order_of_a_building_is_entered_in_one_table]
+159. Devices are filtered by building, area and kind; names that do not follow the pattern are listed. [web: the_list_of_devices_is_filtered_and_names_are_checked; base: a_name_is_compared_with_the_pattern]
+160. An incident of nothing but kinds that matter less is of the lowest level. A major one never is, one that a person judged stays, and a device of another kind lifts it. [incidents: an_incident_of_minor_devices_only_is_of_the_lowest_level]
+161. Limits that were entered for three levels go on to hold; the last pair is then for the fourth level too. [incidents: three_limits_of_before_still_hold_for_the_fourth_level]
+162. An incident is handed to a named person, and again to another one; the time at which it was first taken stays. The list and the export show one month and one level. [web: an_incident_is_given_to_somebody_and_is_found_by_month_and_level]
+163. A way to alert has its own wait and hears of every fault, of major ones or only of the loss of everything. [alert: a_way_can_wait_longer_and_hear_only_of_the_worst; web: a_way_to_alert_has_its_own_wait_and_buildings]
+164. A way for some buildings hears of no other. It does hear when everything is lost, when a device is no longer known and when its buildings are gone: rather too much than nothing. [alert: a_way_for_some_buildings_hears_of_no_other]
+165. The page of one device shows its losses and answer times. [web: the_page_of_one_device_shows_its_losses]
+166. The map of risks before controls and of today, risks by NIST CSF function and level, and the search of actions and controls lead to the right risks. [web: a_risk_with_its_actions_controls_and_a_proposal]
+167. The fourth level and the guessed end of kuma-dash are taken over. [incidents: the_incidents_of_kuma_dash_are_taken_over_once]
+
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 86. What is missing is named and nothing is changed: the module, a port in use, a certificate.
 87. A folder that an ordinary user filled, or can replace, is refused for the programs and for the data; so are a link, a folder in use for something else and a whole drive. An empty one is made anew.

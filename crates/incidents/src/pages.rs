@@ -50,7 +50,8 @@ pub fn response(c: &Ctx) -> Result<Vec<Scene>> {
     let known: Vec<&Case> = day.iter().filter(|k| k.ended.is_some() || k.late(c.now)).chain(late.iter().copied().filter(|k| k.began <= from)).collect();
     let good = known.iter().filter(|k| !k.late(c.now)).count();
     let dash = || "–".to_string();
-    let parts: Vec<_> = (1..=3).map(|s| json!([day.iter().filter(|k| k.severity.min(NORMAL) == s).count().to_string(), c.lang.pick(SEVERITY[s as usize - 1])])).collect();
+    let parts: Vec<_> =
+        (1..=3).map(|s| json!([day.iter().filter(|k| k.severity.min(NORMAL) == s).count().to_string(), c.lang.pick(SEVERITY[s as usize - 1])])).collect();
     let figs = json!([
         {"n": count.to_string(), "text": if first <= from { say!(c, "sự cố, hôm\u{a0}trước\u{a0}{before}", "incident{s}, the day before {before}") } else { say!(c, "sự cố", "incident{s}") }},
         {"parts": parts},

@@ -199,9 +199,11 @@ fn weigh(db: &Connection, reference: &str) -> Result<()> {
     let kinds: Vec<String> = if low.is_empty() {
         vec![]
     } else {
-        db.prepare_cached("SELECT DISTINCT a.kind FROM incidents_device d JOIN incidents_case k ON k.id=d.incident JOIN base_asset a ON a.id=d.asset WHERE k.ref=?1")?
-            .query_map([reference], |r| r.get(0))?
-            .collect::<base::rusqlite::Result<_>>()?
+        db.prepare_cached(
+            "SELECT DISTINCT a.kind FROM incidents_device d JOIN incidents_case k ON k.id=d.incident JOIN base_asset a ON a.id=d.asset WHERE k.ref=?1",
+        )?
+        .query_map([reference], |r| r.get(0))?
+        .collect::<base::rusqlite::Result<_>>()?
     };
     let is_low = !kinds.is_empty() && kinds.iter().all(|k| low.contains(&fold(k)));
     db.execute("UPDATE incidents_case SET low=(?2 AND severity=?3) WHERE ref=?1 AND level_by IS NULL", params![reference, is_low, NORMAL])?;

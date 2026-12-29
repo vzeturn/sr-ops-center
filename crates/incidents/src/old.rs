@@ -204,7 +204,8 @@ mod tests {
             ["1|1000000|1060000|an|1600000|SW-1|INC1|1|2", "3|2000000|-|-|2000000|PC-1||1|1", "2|3000000|-|-|-|PC-2|TIC-9|0|0"],
             "an end before the beginning is the beginning"
         );
-        let marks: String = db.query_row("SELECT group_concat(low||guessed,' ') FROM (SELECT low,guessed FROM incidents_case ORDER BY id)", [], |r| r.get(0)).unwrap();
+        let marks: String =
+            db.query_row("SELECT group_concat(low||guessed,' ') FROM (SELECT low,guessed FROM incidents_case ORDER BY id)", [], |r| r.get(0)).unwrap();
         assert_eq!(marks, "00 11 00", "the fourth level and the guessed end come along");
         let text = old::take(&mut db, &modules, &path, &folder, now + 1, true).unwrap();
         assert_eq!((line(&text, "incidents"), count(&db)), (vec![3, 0, 3, 0], 3), "again: nothing twice");
