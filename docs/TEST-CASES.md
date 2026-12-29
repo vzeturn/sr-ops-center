@@ -137,6 +137,12 @@ Written before the code. The name in square brackets is the test that holds the 
 116. A device that has been dead for longer than 15 minutes has no part in a fault of today: every large fault is a new one, is told, and ends by itself. [monitor: a_device_dead_for_days_has_no_part_in_the_fault_of_today]
 117. Two minutes after the last device came back, the few that stay away are a fault of their own, and the large one is over: the TV is not red for days. Also when the service restarts in between. [monitor: what_stays_away_after_a_large_fault_is_a_fault_of_its_own]
 
+## Ports and web pages
+118. The address alone says how a device is asked; an account, a space, a line break, a # or a port that is none is refused, in the form, in a list and from Uptime Kuma. [base: the_address_says_how_a_device_is_asked; web: a_device_through_its_whole_life]
+119. From Uptime Kuma a port comes with its number and a page with its path, without its sign-in and without what follows the question mark. [base: a_copy_of_uptime_kuma_is_read]
+120. A page is there when it answers, also when it sends elsewhere or wants a sign-in; an error from 404 on, an answer that is none and a silent one are not, and the reason is named. [monitor: a_page_is_there_unless_it_reports_an_error, a_page_that_never_answers_is_given_up, a_page_that_talks_without_end_or_without_sense_gives_no_number]
+121. A port takes a connection or refuses it; https on a page without encryption is named. [monitor: a_port_takes_a_connection_or_not, a_page_without_encryption_is_no_https_page; installer: also a certificate that nobody trusts]
+
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 86. What is missing is named and nothing is changed: the module, a port in use, a certificate.
 87. A folder that an ordinary user filled, or can replace, is refused for the programs and for the data; so are a link, a folder in use for something else and a whole drive. An empty one is made anew.

@@ -93,9 +93,9 @@ pub fn fill(c: &mut base::rusqlite::Connection, state: &str, many: usize, t: i64
 /// Two pages and a port among the devices of the server room, one of the pages with an error.
 fn checks(c: &base::rusqlite::Connection) -> base::Result<()> {
     for (i, name, address, why) in [
-        (0, "Trang nội bộ", "https://intranet.example/", ""),
-        (1, "SQL Server", "tcp://sql-1.example:1433", ""),
-        (2, "Trang đặt phòng họp", "https://rooms.example/health", "http 503"),
+        (5, "Trang nội bộ", "https://intranet.example/", ""),
+        (6, "SQL Server", "tcp://sql-1.example:1433", ""),
+        (7, "Trang đặt phòng họp", "https://rooms.example/health", "http 503"),
     ] {
         let id: i64 = c.query_row(
             "SELECT a.id FROM base_asset a JOIN base_zone z ON z.id=a.zone WHERE z.name='Phòng máy' ORDER BY a.id LIMIT 1 OFFSET ?1",

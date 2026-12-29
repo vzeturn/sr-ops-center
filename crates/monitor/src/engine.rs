@@ -249,7 +249,8 @@ async fn resolve(address: &str, known: Option<(IpAddr, i64)>, at: i64) -> Option
     }
     let found = tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((address, 0))).await;
     match found {
-        Ok(Ok(mut all)) => all.next().map(|a| (a.ip(), at)).or(known),
+        // One address is asked. In a local network the older kind is the one that every service listens on.
+        Ok(Ok(all)) => all.min_by_key(|a| a.is_ipv6()).map(|a| (a.ip(), at)).or(known),
         _ => known,
     }
 }

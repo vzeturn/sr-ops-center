@@ -58,6 +58,8 @@ The product must be complete with ping alone. Everything else is optional and ad
 | 3 | Server hardware | Management interface with a read-only account | Power, console, updates |
 | 4 | Virtual hosts | API with a read-only role | Start, stop, snapshots |
 
+The address says how a device is asked: `10.0.0.1` or a name by ping, `tcp://host:port` by a connection, `http(s)://host/page` by the first line of the answer. A page is there when it answers with 200 to 399, 401 or 403; a redirect is not followed. No account is sent and an address with one is refused, nothing of the page is kept, so a certificate that Windows does not trust is no reason to call a page silent.
+
 Rules for a device sign-in: it is typed once, stored encrypted, and never shown, logged or exported. The product never tries standard passwords. After one refused sign-in it stops and asks a person, so no account is locked by repeated tries. A self-signed certificate is confirmed once per device and compared afterwards. Few connections, long intervals. The readers are tested with recorded answers and simulators.
 
 The service does all of this itself. Otherwise every customer would need a second machine only for Uptime Kuma, which is what the move to IIS is meant to avoid. Whoever has a Kuma keeps it: the existing client of kuma-dash becomes a connector.

@@ -90,6 +90,14 @@ fn reason(v: &Visit, why: &str) -> String {
     }
 }
 
+/// The state of a device now. One that is asked but never answered well may have a wrong address; that is not the same as no data.
+fn mark_of(v: &Visit, n: &Now, a: &base::asset::Asset) -> Mark {
+    match n.mark(a) {
+        State::Wait if !n.state[&a.id].why.is_empty() => Mark(Look::Quiet, say!(v, "Chưa trả lời lần nào", "Never answered yet")),
+        state => word(v, state),
+    }
+}
+
 fn device_link(id: i64, name: &str) -> Html {
     link(&format!("/base/device/{id}"), name)
 }
@@ -138,7 +146,7 @@ fn now(v: &Visit) -> Result<Answer> {
             };
             let last = &n.state[&a.id];
             row(&[
-                word(v, n.mark(a)).html(),
+                mark_of(v, &n, a).html(),
                 two(device_link(a.id, &names[&a.id]), &places[&a.zone]),
                 plain(&a.address),
                 plain(&from.map(|t| moment(v, t)).unwrap_or_default()),
@@ -443,7 +451,7 @@ fn for_overview(v: &Visit) -> Result<Vec<Figure>> {
 
 fn marks(v: &Visit) -> Result<HashMap<i64, Mark>> {
     let n = Now::load(&v.c)?;
-    Ok(n.park.assets.iter().map(|a| (a.id, word(v, n.mark(a)))).collect())
+    Ok(n.park.assets.iter().map(|a| (a.id, mark_of(v, &n, a))).collect())
 }
 
 fn about(v: &Visit, device: i64) -> Result<Vec<Line>> {
@@ -456,7 +464,7 @@ fn about(v: &Visit, device: i64) -> Result<Vec<Line>> {
         out.push(Line {
             kind: kind.clone(),
             text: n.state[&device].ms.map_or_else(
-                || [word(v, n.mark(a)).1, reason(v, &n.state[&device].why)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": "),
+                || [mark_of(v, &n, a).1, reason(v, &n.state[&device].why)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(": "),
                 |ms| {
                     let ms = v.lang.num(ms, 0);
                     say!(v, "Phản hồi trong {ms} ms", "Responds in {ms} ms")
@@ -464,7 +472,7 @@ fn about(v: &Visit, device: i64) -> Result<Vec<Line>> {
             ),
             sub: if m.measured > 0 { say!(v, "có kết nối {share} trong 30 ngày", "connected {share} of 30 days") } else { String::new() },
             link: None,
-            mark: Some(word(v, n.mark(a))),
+            mark: Some(mark_of(v, &n, a)),
         });
     }
     let losses: Vec<(i64, i64, Option<i64>)> =
