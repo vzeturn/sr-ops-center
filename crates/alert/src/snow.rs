@@ -48,6 +48,7 @@ fn stuck(why: impl std::fmt::Display, unsure: bool) -> base::Error {
 }
 
 pub const NO_MARK: &str = "ServiceNow does not keep or show the correlation_id of a ticket: the account needs the right to write and to read it";
+pub const NOT_KNOWN: &str = "it is not known whether ServiceNow made this ticket: look there first, then press the button of the incident again";
 const LOOKED_FOR: &str = "it is not known whether ServiceNow made this ticket: it is being looked for";
 
 /// So many tickets are asked for at once.
@@ -209,8 +210,9 @@ impl<'a> Snow<'a> {
         match self.ask(Method::PATCH, &format!("{TABLE}/{}", f.ticket.id), &[SHOW, FIELDS], Some(what)) {
             Ok(v) => Ok(sent(self.found(&v)?)),
             Err(e @ Refused::Status(400 | 403 | 404, _)) => Ok(Sent { note: Some(base::Error::from(e).to_string()), ..sent(f) }),
-            Err(e @ Refused::Status(500.., _)) => Err(stuck(base::Error::from(e), false)),
-            Err(e) => Err(e.into()),
+            Err(e @ Refused::Status(401 | 429, _)) => Err(e.into()),
+            // ServiceNow answered just before, so it is about this ticket.
+            Err(e) => Err(stuck(base::Error::from(e), false)),
         }
     }
 }
@@ -259,8 +261,9 @@ pub fn send(c: &Config, proxy: &str, t: &Text) -> Result<Sent> {
     let words = if t.subject.is_empty() { t.body.clone() } else { format!("{}\n{}", t.subject, t.body) };
     let (f, kind) = match (there, t.kind.as_str()) {
         (None, "began" | "major" | "ticket") if t.known.is_none() => return if t.make { snow.make(c, t, mark) } else { Err(stuck(LOOKED_FOR, true)) },
+        (None, "found") if !t.make => return Err(stuck(LOOKED_FOR, true)),
         (None, _) => return Ok(Sent { note: Some("the ticket is not there any more".into()), ..Sent::default() }),
-        (Some(f), "began" | "ticket") => return Ok(sent(f)),
+        (Some(f), "began" | "ticket" | "found") => return Ok(sent(f)),
         (Some(f), "ended" | "joined") if f.ticket.closed => return Ok(sent(f)),
         (Some(f), _) if f.ticket.closed => return Ok(Sent { note: Some("the ticket is closed: nothing was written into it".into()), ..sent(f) }),
         (Some(f), kind) => (f, kind),

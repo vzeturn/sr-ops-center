@@ -546,8 +546,8 @@ fn work(v: &Visit, k: &Full) -> Result<Html> {
             (
                 say!(
                     v,
-                    "Phiếu đang được tạo. Nếu lâu chưa thấy, xem trang Cảnh báo hoặc bấm lại; không bao giờ có hai phiếu.",
-                    "The ticket is being made. If it takes long, look at the page Alerts or press again; there are never two."
+                    "Phiếu đang được tạo. Nếu lâu chưa thấy, hãy xem trang Cảnh báo trước rồi mới bấm lại.",
+                    "The ticket is being made. If it takes long, look at the page Alerts first and then press again."
                 ),
                 say!(v, "Thử lại", "Try again"),
             )

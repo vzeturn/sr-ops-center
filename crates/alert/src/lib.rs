@@ -225,6 +225,8 @@ fn ask(db: &Connection, e: &Event) -> Result<()> {
     if there {
         return Ok(());
     }
+    // Somebody looked: it may be made again.
+    db.execute("UPDATE alert_ticket SET asked=NULL WHERE ref=?1 AND number='' AND asked<=?2", params![e.reference, e.at - MAY_COME])?;
     let words_of = |key: &str| e.data[key].as_str().unwrap_or("");
     let fault = faults(db, Some(&e.reference))?.pop();
     let (began, stage) = (fault.as_ref().map_or(e.data["began"].as_i64().unwrap_or(e.at), |f| f.began), fault.as_ref().map(Fault::stage));
@@ -485,7 +487,7 @@ fn tidy(db: &Connection, now: i64) -> Result<()> {
     // into a ticket waits as long as the way is off.
     db.execute(
         "UPDATE alert_message SET given_up=?1 WHERE sent IS NULL AND given_up IS NULL AND made<?2
-           AND (CASE WHEN way IN (SELECT id FROM alert_way WHERE active) THEN tries>0 ELSE NOT (mark IS NOT NULL AND kind IN ('ended','joined','note','resolve')) END)",
+           AND (CASE WHEN way IN (SELECT id FROM alert_way WHERE active) THEN tries>0 ELSE NOT (mark IS NOT NULL AND kind IN ('ended','joined','note','resolve','found')) END)",
         [now, now - GIVE_UP],
     )?;
     db.execute("DELETE FROM alert_message WHERE made<?1", [now - KEEP])?;
@@ -621,14 +623,16 @@ fn tickets(db: &mut Connection, now: i64, send: Send) -> Result<()> {
             continue;
         }
         t.known = db.query_row("SELECT id FROM alert_ticket WHERE mark=?1 AND id<>''", [&t.mark], |r| r.get(0)).optional()?;
-        if let (Some(mark), None, "began" | "major" | "ticket") = (&t.mark, &t.known, t.kind.as_str()) {
-            t.make = may_make(db, way, mark, clock())?;
+        match (&t.mark, &t.known, t.kind.as_str()) {
+            (Some(mark), None, "began" | "major" | "ticket") => t.make = may_make(db, way, mark, clock())?,
+            (Some(mark), None, "found") => t.make = must_have_come(db, mark, clock())?,
+            _ => {}
         }
         let sent = config.as_ref().map_err(|e| base::anyhow!("{e:#}")).and_then(|c| send(SNOW, c, &proxy, &t));
         let at = clock();
         let tx = db.unchecked_transaction()?;
         let stuck = sent.as_ref().err().map(|e| e.downcast_ref::<snow::Stuck>().map(|s| s.unsure));
-        if t.make {
+        if t.make && t.kind != "found" {
             // Without an answer the time counts from now on: it may have been asked just before.
             tx.execute("UPDATE alert_ticket SET asked=?2 WHERE mark=?1", params![t.mark, (stuck == Some(Some(true))).then_some(at)])?;
         }
@@ -640,9 +644,16 @@ fn tickets(db: &mut Connection, now: i64, send: Send) -> Result<()> {
                 tx.execute("UPDATE alert_message SET sent=?2,why=?3 WHERE id=?1", params![message, now, note])?;
             }
             Err(e) => {
-                let wait = if stuck == Some(Some(true)) { LOOK_AGAIN } else { pause(tries + 1) };
-                let next = if stuck == Some(None) { now } else { at + wait };
-                tx.execute("UPDATE alert_message SET tries=tries+1,why=?2,next=?3 WHERE id=?1", params![message, format!("{e:#}"), next])?;
+                let unsure = stuck == Some(Some(true));
+                let next = if stuck == Some(None) { now } else { at + if unsure { LOOK_AGAIN } else { pause(tries + 1) } };
+                // Not found, and without a mark that proves nothing: a person has to look.
+                let nobody_knows =
+                    unsure && t.mark.as_deref().map_or(Ok(false), |mark| Ok::<_, base::Error>(must_have_come(&tx, mark, at)? && !kept(&tx, mark)?))?;
+                let why = if nobody_knows { snow::NOT_KNOWN.to_string() } else { format!("{e:#}") };
+                tx.execute(
+                    "UPDATE alert_message SET tries=tries+1,why=?2,next=?3,given_up=?4 WHERE id=?1",
+                    params![message, why, next, nobody_knows.then_some(now)],
+                )?;
             }
         }
         if stuck != Some(None) {
@@ -658,23 +669,29 @@ fn tickets(db: &mut Connection, now: i64, send: Send) -> Result<()> {
     Ok(())
 }
 
-/// Whether the newest ticket came back without its mark: then one whose answer got lost cannot be found.
-fn unmarked(db: &Connection, way: i64) -> Result<bool> {
-    let newest = "SELECT NOT kept FROM alert_ticket WHERE way=?1 AND number<>'' ORDER BY made DESC,mark LIMIT 1";
-    Ok(db.query_row(newest, [way], |r| r.get(0)).optional()?.unwrap_or(false))
+/// Whether the newest ticket came back with its mark, if there is one.
+fn newest_kept(db: &Connection, way: i64) -> Result<Option<bool>> {
+    let newest = "SELECT kept FROM alert_ticket WHERE way=?1 AND number<>'' ORDER BY made DESC,mark LIMIT 1";
+    Ok(db.query_row(newest, [way], |r| r.get(0)).optional()?)
 }
 
 /// Switches a way on or off. Nobody hears later about what happened while it was off, only the end is written into the tickets
 /// that are there.
 fn turn(db: &Connection, now: i64, way: i64, on: bool) -> Result<()> {
     db.execute("UPDATE alert_way SET active=?2,tries=0,next=0,since=CASE WHEN ?2 THEN ?3 ELSE since END WHERE id=?1", params![way, on, now])?;
+    // One that ServiceNow may have made without saying so is still looked for, but not made any more.
     db.execute(
-        "DELETE FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND NOT (mark IS NOT NULL AND kind IN ('ended','joined','note','resolve'))",
+        "UPDATE alert_message SET kind='found' WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND kind IN ('began','major','ticket')
+           AND mark IN (SELECT mark FROM alert_ticket WHERE asked IS NOT NULL AND number='')",
+        [way],
+    )?;
+    db.execute(
+        "DELETE FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND NOT (mark IS NOT NULL AND kind IN ('ended','joined','note','resolve','found'))",
         [way],
     )?;
     db.execute("UPDATE alert_message SET tries=0,next=?2 WHERE way=?1 AND sent IS NULL AND given_up IS NULL", params![way, now])?;
     db.execute(
-        "DELETE FROM alert_told WHERE way=?1 AND NOT EXISTS(SELECT 1 FROM alert_ticket t WHERE t.way=?1 AND t.ref=alert_told.ref AND t.number<>'')",
+        "DELETE FROM alert_told WHERE way=?1 AND NOT EXISTS(SELECT 1 FROM alert_ticket t WHERE t.way=?1 AND t.ref=alert_told.ref AND (t.number<>'' OR t.asked IS NOT NULL))",
         [way],
     )?;
     Ok(())
@@ -692,14 +709,28 @@ fn forget_tickets(db: &Connection, now: i64, way: i64) -> Result<()> {
     Ok(())
 }
 
+/// Whether a ticket that was asked for without an answer must be in ServiceNow by now, if it was made.
+fn must_have_come(db: &Connection, mark: &str, at: i64) -> Result<bool> {
+    let asked: Option<i64> = db.query_row("SELECT asked FROM alert_ticket WHERE mark=?1", [mark], |r| r.get(0)).optional()?.flatten();
+    Ok(asked.is_none_or(|asked| asked <= at - MAY_COME))
+}
+
+/// Whether this ticket carries its mark, or would if it was made.
+fn kept(db: &Connection, mark: &str) -> Result<bool> {
+    Ok(db.query_row("SELECT kept FROM alert_ticket WHERE mark=?1", [mark], |r| r.get(0)).optional()?.unwrap_or(false))
+}
+
 /// Whether the ticket may be made now if it is not found, and writes down that it is asked for: a stop in between tells nobody
-/// how it ended. After such an end it may only be made again when the first one must have come by now and would have been found.
+/// how it ended. After such an end it may only be made again when the first one must have come by now and would have been found:
+/// that is only known when the ticket before it came back with its mark.
 fn may_make(db: &Connection, way: i64, mark: &str, at: i64) -> Result<bool> {
     // The clock may have been ahead.
     db.execute("UPDATE alert_ticket SET asked=?2 WHERE mark=?1 AND asked>?2", params![mark, at])?;
-    // Without marks nothing can be found, so waiting proves nothing.
-    let before = if unmarked(db, way)? { i64::MIN } else { at - MAY_COME };
-    Ok(db.execute("UPDATE alert_ticket SET asked=?2 WHERE mark=?1 AND (asked IS NULL OR asked<=?3)", params![mark, at, before])? > 0)
+    let proven = newest_kept(db, way)? == Some(true);
+    Ok(db.execute(
+        "UPDATE alert_ticket SET asked=?2,kept=?4 WHERE mark=?1 AND (asked IS NULL OR asked<=?3 AND kept)",
+        params![mark, at, at - MAY_COME, proven],
+    )? > 0)
 }
 
 /// Writes down how a ticket is. Others hear of it only when something changed.
@@ -730,9 +761,11 @@ type Read = fn(&Config, &str, &[String]) -> Result<Vec<snow::Ticket>>;
 
 /// Asks how the tickets are that are not closed yet.
 fn look(db: &mut Connection, now: i64, read: Read) -> Result<()> {
-    let way: Option<(i64, Vec<u8>)> =
-        db.query_row("SELECT id,config FROM alert_way WHERE kind=?1 AND active", [SNOW], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
-    let Some((way, config)) = way else { return Ok(()) };
+    let way: Option<(i64, Vec<u8>, i64, i64)> = db
+        .query_row("SELECT id,config,tries,next FROM alert_way WHERE kind=?1 AND active", [SNOW], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .optional()?;
+    // Asking about tickets waits as well while nothing goes through: ServiceNow locks an account that tries again and again.
+    let Some((way, config, tries, _)) = way.filter(|w| !waits_for(w.3, now)) else { return Ok(()) };
     let open_ones: Vec<(String, String)> = db
         .prepare_cached(
             "SELECT id,mark FROM alert_ticket WHERE way=?1 AND ref IS NOT NULL AND number<>'' AND NOT closed AND made>?2 ORDER BY made DESC LIMIT 200",
@@ -757,7 +790,8 @@ fn look(db: &mut Connection, now: i64, read: Read) -> Result<()> {
         }
         Err(e) => Some(format!("{e:#}")),
     };
-    tx.execute("UPDATE alert_way SET unread=?2 WHERE id=?1 AND unread IS NOT ?2", params![way, why])?;
+    let (tries, next) = if why.is_some() { (tries + 1, now + pause(tries + 1)) } else { (0, 0) };
+    tx.execute("UPDATE alert_way SET unread=?2,tries=?3,next=?4 WHERE id=?1", params![way, why, tries, next])?;
     Ok(tx.commit()?)
 }
 
