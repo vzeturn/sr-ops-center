@@ -22,6 +22,7 @@ pub const DESK: Part = Part {
     group: ("Vận hành", "Operations"),
     views: &[
         View { path: "now", menu: Some(("Giám sát", "Monitoring")), need: Role::Reader, build: now },
+        View { path: "map", menu: Some(("Sơ đồ mạng", "Network map")), need: Role::Reader, build: crate::map::map },
         View { path: "fault", menu: None, need: Role::Reader, build: fault },
         View { path: "report", menu: Some(("Báo cáo sẵn sàng", "Availability")), need: Role::Reader, build: report },
         View { path: "export", menu: None, need: Role::Reader, build: export },
@@ -56,16 +57,16 @@ const MONTHS: u32 = 13;
 const DEVICE: (&str, &str) = ("thiết bị", "device");
 
 /// The names of the devices. The pages of a wall never have them, so the park does not carry them.
-fn names(v: &Visit) -> Result<HashMap<i64, String>> {
+pub fn names(v: &Visit) -> Result<HashMap<i64, String>> {
     Ok(v.db.prepare_cached("SELECT id,name FROM base_asset")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<base::rusqlite::Result<_>>()?)
 }
 
-fn places(park: &Park) -> HashMap<i64, String> {
+pub fn places(park: &Park) -> HashMap<i64, String> {
     let sites: HashMap<i64, &str> = park.sites.iter().map(|s| (s.id, s.name.as_str())).collect();
     park.zones.iter().map(|z| (z.id, format!("{}, {}", z.name, sites.get(&z.site).unwrap_or(&"")))).collect()
 }
 
-fn word(v: &Visit, state: State) -> Mark {
+pub fn word(v: &Visit, state: State) -> Mark {
     match state {
         State::Ok => Mark(Look::Good, say!(v, "Phản hồi", "Responds")),
         State::Slow => Mark(Look::Warn, say!(v, "Chậm", "Slow")),
@@ -105,7 +106,7 @@ fn mark_of(v: &Visit, n: &Now, a: &base::asset::Asset) -> Mark {
     }
 }
 
-fn device_link(id: i64, name: &str) -> Html {
+pub fn device_link(id: i64, name: &str) -> Html {
     link(&format!("/base/device/{id}"), name)
 }
 
@@ -113,7 +114,7 @@ fn target(v: &Visit) -> Result<f64> {
     Ok(db::setting_or(v.db, TARGET.0, TARGET.1)?.clamp(50.0, 100.0) / 100.0)
 }
 
-fn devices(v: &Visit, n: i64) -> String {
+pub fn devices(v: &Visit, n: i64) -> String {
     v.lang.count(n, DEVICE)
 }
 

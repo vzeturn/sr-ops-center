@@ -18,6 +18,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Sign-in with the Windows account; roles for reading, working and administering; an emergency key | works |
 | Wall pages for a TV: infrastructure, connections, stability, incidents, risks, today. Every TV has an address of its own that only reads | works |
 | Monitoring by ping, by port and by web page, faults grouped by the device in front, availability by month | works |
+| A map of the network that shows where a loss begins and what it takes with it | works |
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
 | Incidents from faults and by hand, with steps, limits and solutions | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
@@ -30,7 +31,6 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 Everything is in Vietnamese and English.
 
 ## Not there yet
-- A map of the network
 - A page for auditors
 
 ## Try it

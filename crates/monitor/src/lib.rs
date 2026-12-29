@@ -5,6 +5,7 @@ mod desk;
 mod engine;
 mod fault;
 mod figures;
+mod map;
 mod old;
 mod pages;
 mod ping;

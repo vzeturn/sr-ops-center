@@ -525,6 +525,64 @@ async fn an_incident_from_the_fault_to_the_solution() {
     assert!(r.body.contains("'=SUM(1)") && r.body.contains("INC0001"));
 }
 
+/// Five devices in two buildings: core, switch behind it, two printers behind that in another building, and one alone.
+async fn small_network() -> Site {
+    let s = site(true, None).await;
+    s.db()
+        .execute_batch(
+            "INSERT INTO base_site(id,name,pos) VALUES(1,'House One',1),(2,'House Two',2);
+             INSERT INTO base_zone(id,site,name,pos) VALUES(1,1,'Cellar',1),(2,2,'Office',1);
+             INSERT INTO base_asset(id,zone,name,address,behind,created) VALUES
+               (1,1,'core-x','10.0.0.1',NULL,1),(2,1,'switch-x','10.0.0.2',1,1),(3,2,'printer-a','10.0.0.3',2,1),(4,2,'printer-b','10.0.0.4',2,1),(5,1,'alone-x','10.0.0.5',NULL,1);",
+        )
+        .unwrap();
+    let at = now();
+    for (id, up) in [(1, 1), (2, 0), (3, 0), (4, 1), (5, 1)] {
+        s.db().execute("INSERT INTO monitor_state(asset,address,up,last_at) SELECT id,address,?2,?3 FROM base_asset WHERE id=?1", [id, up, at]).unwrap();
+    }
+    s
+}
+
+#[tokio::test]
+async fn the_map_shows_every_device_once_and_where_a_loss_begins() {
+    let s = small_network().await;
+    let page = get(&s, "reader", "/monitor/map").await.body.replace('\u{a0}', " ");
+    for id in 1..=5 {
+        assert_eq!(page.matches(&format!("href=\"/base/device/{id}\"")).count(), 1, "{id}");
+    }
+    let place = |text: &str| page.find(text).unwrap_or_else(|| panic!("{text}: {page}"));
+    assert!(place("core-x") < place("switch-x") && place("switch-x") < place("printer-a") && place("printer-b") < place("alone-x"));
+    assert_eq!(page.matches("Đứng sau thiết bị mất").count(), 1);
+    assert!(page.contains("5 thiết bị, 2 mất kết nối. Lỗi bắt đầu ở 1 thiết bị"), "{page}");
+    assert!(!page.contains("<details><summary>"), "a branch with a fault is open");
+}
+
+#[tokio::test]
+async fn the_map_of_one_building_keeps_what_stands_in_front() {
+    let s = small_network().await;
+    let page = get(&s, "reader", "/monitor/map?site=2").await.body;
+    assert!(["core-x", "switch-x", "printer-a", "printer-b"].iter().all(|n| page.contains(n)) && !page.contains("alone-x"));
+    let page = get(&s, "reader", "/monitor/map?site=99").await.body;
+    assert!(page.contains("alone-x"), "a building that is not there means all");
+}
+
+#[tokio::test]
+async fn a_strange_map_does_no_harm() {
+    let s = small_network().await;
+    s.db()
+        .execute_batch(
+            "UPDATE base_asset SET behind=4 WHERE id=5; UPDATE base_asset SET behind=5 WHERE id=4;
+             WITH RECURSIVE n(i) AS (SELECT 10 UNION ALL SELECT i+1 FROM n WHERE i<3009)
+             INSERT INTO base_asset(id,zone,name,address,behind,created) SELECT i,1,'row-'||i,'10.1.'||(i/250)||'.'||(i%250),CASE i WHEN 10 THEN 1 ELSE i-1 END,1 FROM n;",
+        )
+        .unwrap();
+    let begin = std::time::Instant::now();
+    let r = get(&s, "reader", "/monitor/map").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body.matches("href=\"/base/device/").count(), 3005);
+    assert!(begin.elapsed().as_secs() < 5, "{:?}", begin.elapsed());
+}
+
 #[tokio::test]
 async fn an_incident_that_a_person_opens_and_closes() {
     let s = site(true, Some("ok")).await;

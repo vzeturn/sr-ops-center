@@ -92,6 +92,12 @@ Written before the code. The name in square brackets is the test that holds the 
 71. An incident from the fault to the solution: taken, passed on, noted, closed; who and when stay. [web: an_incident_from_the_fault_to_the_solution]
 72. An incident that a person opens and closes, without a fault. [web: an_incident_that_a_person_opens_and_closes]
 
+## Map of the network
+136. Every device is on the page exactly once: in the tree below the one in front of it, or with its area when nothing stands in front of or behind it. [web: the_map_shows_every_device_once_and_where_a_loss_begins]
+137. A lost device behind a lost one says so and does not count as the beginning; the branch with the fault is open. [web: the_map_shows_every_device_once_and_where_a_loss_begins]
+138. One building shows its devices and those in front of them, also from another building. [web: the_map_of_one_building_keeps_what_stands_in_front]
+139. A row of 3,000 devices, each behind the other, and a circle in the data: the page comes and nothing is missing. [web: a_strange_map_does_no_harm]
+
 ## Working pages of the risk register
 73. A risk needs a name, an owner and four scores from 1 to 5. A code in use is refused, an empty one is given. [web: a_risk_with_its_actions_controls_and_a_proposal]
 74. The level of today of a risk that is there moves only by a proposal, and somebody else decides; an administrator may do both. The form, a forged form and a workbook are held to the same. A new risk gets its first level from whoever adds it, so somebody who closes a risk and adds it again with a lower level is not stopped; both stand in the log and in the list of closed risks. [web: a_risk_with_its_actions_controls_and_a_proposal; a_workbook_is_looked_at_and_then_taken_in]
