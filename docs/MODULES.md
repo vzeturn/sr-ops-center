@@ -37,7 +37,7 @@ A wall page never carries the name, the address or an account of a device, the t
 - HTML is made with `html!`: everything put in is escaped. No style and no script in a page.
 
 ## Data of an older program
-An entry of `old` says by which tables it knows the file, and takes over its own part into its own tables. `sr-ops-service old FILE` copies the file, takes over inside one transaction, prints for every kind how many were there, taken, known already and left out with the reason, and undoes it all; with `go` it stays. The old file is only read. A second run takes nothing twice.
+An entry of `old` says by which tables it knows the file, and takes over its own part into its own tables. `sr-ops-service old FILE` copies the file, takes over inside one transaction, prints for every kind how many were there, taken, known already and left out with the reason, and undoes it all; with `go` it stays. The old file is only read. A second run takes nothing twice: `base::old::note` writes down what every old thing became here and what the old data said about it, `base::old::seen` asks for it. A number alone never decides, because both programs may have given it to different things.
 
 ## Modules and each other
 A module does not read the tables of another one. It writes an event with `db::event(db, now, kind, reference, data)` in the transaction of what happened. Another module reads events with `job::events` in a job of its own; each event reaches it exactly once.
