@@ -32,6 +32,14 @@ function Ask($path, $more = @{}) {
 $signed = @{ UseDefaultCredentials = $true }
 function Send($path, $body) { Ask $path ($signed + @{ Method = 'Post'; Body = $body; ContentType = 'application/x-www-form-urlencoded'; Headers = @{ Origin = $u; 'x-desk' = '1' } }) }
 function Other { (Get-CimInstance Win32_Process -Filter "Name='w3wp.exe'" | Where-Object CommandLine -like '*"other"*').ProcessId -join ',' }
+function Rights($path) { (Get-Acl $path).Access | ForEach-Object { "$($_.IdentityReference)=$($_.FileSystemRights -replace ', Synchronize')" } }
+# As if an ordinary user of this server had made the folder: it belongs to them and they may do everything in it.
+function Give($path) {
+    New-Item -ItemType Directory -Force $path | Out-Null
+    icacls.exe $path /grant 'stranger:(OI)(CI)F' | Out-Null
+    icacls.exe $path /setowner stranger | Out-Null
+    if ((Get-Acl $path).Owner -notlike '*\stranger') { throw "$path does not belong to the other user" }
+}
 function Listening($port) { [bool](Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) }
 
 # The site that must not notice anything
@@ -66,9 +74,31 @@ Install -HostName ops.example -Thumbprint 00
 Check 'a certificate that is not there: refused' ($code -eq 1 -and $out -like '*certificate*') $code
 Install -Check
 Check 'only looking: names the steps' ($code -eq 0 -and $out -like '*Only looked*') $code
+net.exe user stranger "Aa1!$([guid]::NewGuid())" /add | Out-Null
+Give $data
+Set-Content "$data\sr-ops-center.db" 'planted'
+Install
+Check 'a data folder that a user filled before: refused, the user is named' ($code -eq 1 -and $out -like '*not of this product*' -and $out -like '*stranger*' -and $out -like '*Nothing was changed*') $code
+Remove-Item $data -Recurse -Force
+Give C:\planted
+Install -Folder 'C:\planted\SR Ops'
+Check 'programs in a folder that a user can exchange: refused' ($code -eq 1 -and $out -like '*can replace what is in C:\planted*') $code
+New-Item -ItemType Junction -Path $data -Target C:\planted | Out-Null
+Install
+Check 'a link in the place of the data: refused' ($code -eq 1 -and $out -like '*is a link*') $code
+[IO.Directory]::Delete($data)
+New-Item -ItemType Directory C:\shared | Out-Null
+Set-Content C:\shared\letter.txt 'of somebody'
+$rights = Rights C:\shared
+Install -Data C:\shared
+Check 'a folder in use for something else: refused, its rights stay' ($code -eq 1 -and ((Rights C:\shared) -join '; ') -eq ($rights -join '; ')) $code
+Install -Data 'C:\'
+Check 'a whole drive: refused' ($code -eq 1 -and $out -like '*not a whole drive*') $code
 Check 'nothing was changed so far' (-not (Test-Path $data) -and -not (Test-Path $bin) -and -not (Get-Website 'SR Ops Center') -and -not (Get-Service SROpsCenter -ErrorAction SilentlyContinue)) ''
 
 '== Install'
+# An empty folder that a user made before is taken away and made anew.
+Give $data
 $clock = [Diagnostics.Stopwatch]::StartNew()
 Install
 Check 'installed, the setup code is shown' ($code -eq 0 -and $out -match '(?m)^\s+([A-Z0-9]{4}(-[A-Z0-9]{4})+)\s*$') "$code, $([int]$clock.Elapsed.TotalSeconds) s"
@@ -80,8 +110,10 @@ if ($code -ne 0) { Get-ChildItem "$env:TEMP\sr-ops-log" -ErrorAction SilentlyCon
 $setup = if ($out -match '(?m)^\s+([A-Z0-9]{4}(-[A-Z0-9]{4})+)\s*$') { $Matches[1] } else { '' }
 $s = Get-CimInstance Win32_Service -Filter "Name='SROpsCenter'"
 Check 'the service runs with its own account' ($s.State -eq 'Running' -and $s.StartName -eq 'NT SERVICE\SROpsCenter') "$($s.State) $($s.StartName)"
-$acl = (Get-Acl $data).Access | ForEach-Object { "$($_.IdentityReference)=$($_.FileSystemRights -replace ', Synchronize')" }
-Check 'four accounts may open the data, nobody else' ($acl.Count -eq 4 -and -not ($acl -match 'Users|Everyone|Authenticated')) ($acl -join '; ')
+$acl = Rights $data
+Check 'four accounts may open the data, nobody else' ($acl.Count -eq 4 -and -not ($acl -match 'Users|Everyone|Authenticated|stranger') -and (Get-Acl $data).Owner -like '*Administrators') "$((Get-Acl $data).Owner): $($acl -join '; ')"
+$acl = Rights (Split-Path $bin)
+Check 'only administrators change the programs' (@($acl -match 'FullControl|Modify|Write').Count -eq 2) ($acl -join '; ')
 
 '== Sign-in'
 $a = Ask '/'
@@ -133,6 +165,7 @@ Check 'a killed web program is started again by IIS' ($a.Code -eq 200) $a.Code
 '== Update'
 $next = "$Package-next"
 Copy-Item $Package $next -Recurse
+Copy-Item $Package "$Package-kept" -Recurse
 Set-Content "$next\version.txt" '99.1.0'
 $keep = $Package
 $Package = $next
@@ -146,6 +179,48 @@ Install
 Check 'a version that does not start: back to the one before' ($code -eq 1 -and $out -like '*Version 99.1.0 runs again*') $code
 $a = Ask '/base/devices' ($signed)
 Check 'and it works with its data' ($a.Code -eq 200 -and $a.Body -like '*192.0.2.1*' -and (Get-Content "$env:ProgramFiles\SR Ops Center\version.txt") -eq '99.1.0') $a.Code
+
+# A service that spoils the data and then crashes again and again, with a file that only this version has.
+Copy-Item "$keep-kept\*" $next -Recurse -Force
+Set-Content "$next\version.txt" '99.3.0'
+Set-Content "$next\bin\only-new.txt" 'x'
+Remove-Item "$next\bin\sr-ops-service.exe"
+Add-Type -OutputType ConsoleApplication -OutputAssembly "$next\bin\sr-ops-service.exe" -ReferencedAssemblies System.ServiceProcess -TypeDefinition @'
+using System; using System.Diagnostics; using System.IO; using System.ServiceProcess; using System.Threading;
+class Crash : ServiceBase {
+    protected override void OnStart(string[] args) { new Thread(Spoil).Start(); }
+    static void Spoil() {
+        string data = File.ReadAllLines(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data-folder.txt"))[0].Trim();
+        File.AppendAllText(Path.Combine(data, "log\\crash.txt"), "x");
+        using (var f = new FileStream(Path.Combine(data, "sr-ops-center.db"), FileMode.Open, FileAccess.Write, FileShare.ReadWrite)) { f.Write(new byte[8192], 0, 8192); }
+        Thread.Sleep(1500);
+        Process.GetCurrentProcess().Kill();
+    }
+    static void Main() { ServiceBase.Run(new Crash()); }
+}
+'@
+Install
+$crashed = if (Test-Path "$data\log\crash.txt") { (Get-Item "$data\log\crash.txt").Length } else { 0 }
+Check 'a version whose service crashes after changing the data: back to the one before' ($code -eq 1 -and $crashed -gt 0 -and $out -like '*Version 99.1.0 runs again*') "$code, crashed $crashed times"
+$a = Ask '/base/devices' ($signed)
+Check 'with the data of before' ($a.Code -eq 200 -and $a.Body -like '*192.0.2.1*') $a.Code
+Check 'and without the files of the other version' (-not (Test-Path "$bin\only-new.txt")) ''
+$mode = Get-CimInstance Win32_Service -Filter "Name='SROpsCenter'"
+Check 'the service starts by itself again' ($mode.StartMode -eq 'Auto' -and $mode.State -eq 'Running') "$($mode.StartMode) $($mode.State)"
+
+# As if the server had gone down in the middle of the last step.
+Stop-Service SROpsCenter
+Stop-WebAppPool 'SR Ops Center'
+Start-Sleep 5
+Set-Content "$(Split-Path $bin)\before\not-finished.txt" (Get-ChildItem $data -Directory -Filter 'before-99.3.0-*' | Select-Object -Last 1).FullName -Encoding UTF8
+Remove-Item $bin -Recurse -Force
+Set-Content "$data\sr-ops-center.db" 'half'
+$Package = "$keep-kept"
+Set-Content "$Package\version.txt" '99.4.0'
+Install
+Check 'an interrupted update goes on' ($code -eq 0 -and $out -like '*Update 99.1.0 to 99.4.0*' -and $out -like '*Updated to 99.4.0*') $code
+$a = Ask '/base/devices' ($signed)
+Check 'and has the data' ($a.Code -eq 200 -and $a.Body -like '*192.0.2.1*') $a.Code
 $Package = $keep
 
 '== Remove'
@@ -156,6 +231,11 @@ Check 'no firewall rule is left' (-not (Get-NetFirewallRule -Name SROpsCenter -E
 Install
 $a = Ask '/base/devices' ($signed)
 Check 'installed again: the data of before is used' ($code -eq 0 -and $a.Body -like '*192.0.2.1*') "$code $($a.Code)"
+& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\SR Ops Center\uninstall.ps1" | Out-Null
+Install -Folder 'C:\SR Ops' -Data 'C:\SR Ops data'
+$acl = Rights 'C:\SR Ops'
+Check 'another place: only administrators change the programs' ($code -eq 0 -and @($acl -match 'FullControl|Modify|Write').Count -eq 2 -and -not ($acl -match 'Authenticated')) "$code $($acl -join '; ')"
+Check 'and it answers' ((Ask '/').Code -eq 401) ''
 
 '== The other site'
 Set-Content C:\other\stop.txt 'yes'
