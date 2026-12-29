@@ -16,11 +16,11 @@ use std::{
     collections::{HashMap, HashSet},
     net::IpAddr,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{Semaphore, mpsc, watch},
     task::block_in_place,
 };
 
@@ -251,13 +251,30 @@ async fn resolve(address: &str, known: Option<Found>, at: i64) -> Option<Found> 
     {
         return known;
     }
-    // Looking up holds a thread until the system gives up, also when nobody waits any more. Some hundred names without an answer
-    // must not take the threads that ping needs.
-    static LOOKUPS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64);
+    static TURNS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(64)));
     let name = address.to_string();
+    look_up(known, at, TURNS.clone(), async move { Ok(tokio::net::lookup_host((name, 0)).await?.map(|a| a.ip()).collect()) }).await
+}
+
+/// Looking up holds a thread until the system gives up, also when nobody waits any more. Some hundred names without an answer
+/// must not take the threads that ping needs, so a lookup keeps its turn until its end. Waiting for a turn says nothing about
+/// the name: without a known address the time runs only from the turn on, and with one that address is used meanwhile.
+async fn look_up(
+    known: Option<Found>,
+    at: i64,
+    turns: Arc<Semaphore>,
+    lookup: impl Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'static,
+) -> Option<Found> {
+    let turn = match &known {
+        None => turns.acquire_owned().await.ok()?,
+        Some(_) => match turns.try_acquire_owned() {
+            Ok(turn) => turn,
+            Err(_) => return known,
+        },
+    };
     let found = tokio::spawn(async move {
-        let _one = LOOKUPS.acquire().await;
-        tokio::net::lookup_host((name.as_str(), 0)).await.map(|all| all.map(|a| a.ip()).collect::<Vec<_>>())
+        let _turn = turn;
+        lookup.await
     });
     match tokio::time::timeout(Duration::from_secs(3), found).await {
         Ok(Ok(Ok(mut all))) => {
@@ -278,6 +295,25 @@ async fn resolve(address: &str, known: Option<Found>, at: i64) -> Option<Found> 
 mod tests {
     use super::*;
     use base::{DAY, HOUR, asset};
+
+    #[tokio::test]
+    async fn a_name_that_waits_for_its_turn_is_not_a_name_without_an_address() {
+        let turns = Arc::new(Semaphore::new(1));
+        let ip: IpAddr = [10, 0, 0, 1].into();
+        let hangs = async {
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+            Ok(Vec::new())
+        };
+        let dead = tokio::spawn(look_up(None, 7, turns.clone(), hangs));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let healthy = tokio::spawn(look_up(None, 7, turns.clone(), async move { Ok(vec![ip]) }));
+        let old: IpAddr = [10, 0, 0, 2].into();
+        let known = tokio::time::timeout(Duration::from_millis(500), look_up(Some((vec![old], 1)), 7, turns.clone(), async move { Ok(vec![ip]) }));
+        assert_eq!(known.await.expect("the known address is used at once"), Some((vec![old], 1)));
+        assert_eq!(dead.await.unwrap(), None);
+        assert_eq!(turns.available_permits(), 0, "the lookup still holds its thread and its turn");
+        assert_eq!(healthy.await.unwrap(), Some((vec![ip], 7)));
+    }
 
     fn world(zones: &[(&str, &str, usize)]) -> (Connection, Vec<Vec<i64>>) {
         let db = db::for_test(&[crate::MODULE]);
