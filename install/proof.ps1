@@ -72,6 +72,10 @@ Check 'nothing was changed so far' (-not (Test-Path $data) -and -not (Test-Path 
 $clock = [Diagnostics.Stopwatch]::StartNew()
 Install
 Check 'installed, the setup code is shown' ($code -eq 0 -and $out -match '(?m)^\s+([A-Z0-9]{4}(-[A-Z0-9]{4})+)\s*$') "$code, $([int]$clock.Elapsed.TotalSeconds) s"
+# The module of Microsoft goes into the list all sites share, and IIS then gives every site a new process. Everything after that may not.
+$after = Other
+if (-not $had) { "      the module of Microsoft was new: process of the other site $other -> $after" }
+else { Check 'the process of the other site is the same' ($after -eq $other) "$other -> $after" }
 if ($code -ne 0) { Get-ChildItem "$env:TEMP\sr-ops-log" -ErrorAction SilentlyContinue | ForEach-Object { "-- $($_.Name)"; Get-Content $_.FullName -Tail 40 }; exit 1 }
 $setup = if ($out -match '(?m)^\s+([A-Z0-9]{4}(-[A-Z0-9]{4})+)\s*$') { $Matches[1] } else { '' }
 $s = Get-CimInstance Win32_Service -Filter "Name='SROpsCenter'"
@@ -110,10 +114,10 @@ foreach ($d in 'name=here&address=127.0.0.1&site=A&zone=Rack', 'name=gone&addres
 $tv = ((& "$bin\sr-ops-service.exe" screen add TV en | Out-String) -replace '(?s).*(/tv/\S+).*', '$1').Trim()
 $a = Ask $tv
 Check 'the page of a TV opens without sign-in' ($a.Code -eq 200) $a.Code
-Check 'a wrong TV address does not ask for a sign-in' ((Ask '/tv/aaaa-aaaa-aaaa').Code -in 200, 404 -and (Ask '/tv/aaaa-aaaa-aaaa/data').Code -eq 404) (Ask '/tv/aaaa-aaaa-aaaa/data').Code
+Check 'a wrong TV address does not ask for a sign-in' ((Ask '/tv/aaaa-aaaa-aaaa').Code -in 200, 404 -and (Ask '/tv/aaaa-aaaa-aaaa/data').Code -eq 410) (Ask '/tv/aaaa-aaaa-aaaa/data').Code
 $seen = ''
-foreach ($i in 1..60) { $seen = (Ask "$tv/data").Body; if ($seen -match 'Rack' -and $seen -match '1/2|"?lost|No connection|not respond|without') { break }; Start-Sleep 3 }
-Check 'the service pings: one device answers, one does not' ($seen -match 'Rack') $seen.Substring(0, [math]::Min(600, $seen.Length))
+foreach ($i in 1..60) { $seen = (Ask "$tv/data").Body; if ($seen -match '"all":2\b' -and $seen -match '"up":1\b') { break }; Start-Sleep 3 }
+Check 'the service pings: one device answers, one does not' ($seen -match '"all":2\b' -and $seen -match '"up":1\b') ([regex]::Match($seen, '"up":\d+').Value + " after $($i * 3) s")
 $a = Ask '/' ($signed)
 Set-Content first-page.html $a.Body
 
@@ -157,7 +161,8 @@ Check 'installed again: the data of before is used' ($code -eq 0 -and $a.Body -l
 Set-Content C:\other\stop.txt 'yes'
 $w = Receive-Job $watch -Wait
 Check 'no request to the other site failed' ($w -like '0 of *') $w
-Check 'its process and IIS were never restarted' ((Other) -eq $other -and (Get-CimInstance Win32_Service -Filter "Name='W3SVC'").ProcessId -eq $iis) "$other -> $(Other)"
+Check 'IIS was never restarted' ((Get-CimInstance Win32_Service -Filter "Name='W3SVC'").ProcessId -eq $iis) $iis
+Check 'update, removal and a second installation leave the process of the other site alone' ((Other) -eq $after) "$after -> $(Other)"
 '== Logs of the programs'
 Get-ChildItem "$data\log" | ForEach-Object { "-- $($_.Name)"; Get-Content $_.FullName -Tail 30 }
 "$($script:bad) checks failed"

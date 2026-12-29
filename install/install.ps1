@@ -125,8 +125,9 @@ else {
     $todo.Add("Windows service ""$Site"", account NT SERVICE\$Service (no password, no administrator)")
     if (-not $NoFirewall) { $todo.Add("Firewall: let port $Port$(if ($HostName) { ' and 443' }) in on domain and private networks") }
 }
-Say 'This will be done. Other sites are not touched and IIS is not restarted:'
+Say 'This will be done. No other site is changed and IIS is not restarted:'
 $todo | ForEach-Object { Say "  - $_" }
+if (-not $haveModule) { Say 'The module is new here. When it goes in, IIS starts a fresh worker process for every site: no request is lost, but programs that keep sign-ins only in memory ask their users to sign in again. Best done outside working hours.' }
 if ($Check) { Say 'Only looked. Nothing was changed.'; exit 0 }
 
 # ---------------------------------------------------------------- change
