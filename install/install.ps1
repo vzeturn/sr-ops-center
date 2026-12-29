@@ -216,9 +216,9 @@ try {
     if ($freshData) { $undo.Push({ Remove-Item $Data -Recurse -Force }) }
 
     # The service has an account that exists only for it.
-    Run sc.exe create $Service binPath= "\"$Folder\bin\sr-ops-service.exe\" service" start= delayed-auto obj= "NT SERVICE\$Service" DisplayName= $Site | Out-Null
+    New-Service -Name $Service -DisplayName $Site -StartupType Automatic -BinaryPathName ('"{0}\bin\sr-ops-service.exe" service' -f $Folder) -Description 'Watches devices, opens incidents and runs the timed work of SR Ops Center.' | Out-Null
     $undo.Push({ Stop-Service $Service -ErrorAction SilentlyContinue; Run sc.exe delete $Service | Out-Null })
-    Run sc.exe description $Service 'Watches devices, opens incidents and runs the timed work of SR Ops Center.' | Out-Null
+    Run sc.exe config $Service start= delayed-auto obj= "NT SERVICE\$Service" | Out-Null
     Run sc.exe failure $Service reset= 86400 actions= restart/5000/restart/30000/restart/60000 | Out-Null
     Run sc.exe failureflag $Service 1 | Out-Null
 

@@ -72,6 +72,7 @@ Check 'nothing was changed so far' (-not (Test-Path $data) -and -not (Test-Path 
 $clock = [Diagnostics.Stopwatch]::StartNew()
 Install
 Check 'installed, the setup code is shown' ($code -eq 0 -and $out -match '(?m)^\s+([A-Z0-9]{4}(-[A-Z0-9]{4})+)\s*$') "$code, $([int]$clock.Elapsed.TotalSeconds) s"
+if ($code -ne 0) { Get-ChildItem "$env:TEMP\sr-ops-log" -ErrorAction SilentlyContinue | ForEach-Object { "-- $($_.Name)"; Get-Content $_.FullName -Tail 40 }; exit 1 }
 $setup = if ($out -match '(?m)^\s+([A-Z0-9]{4}(-[A-Z0-9]{4})+)\s*$') { $Matches[1] } else { '' }
 $s = Get-CimInstance Win32_Service -Filter "Name='SROpsCenter'"
 Check 'the service runs with its own account' ($s.State -eq 'Running' -and $s.StartName -eq 'NT SERVICE\SROpsCenter') "$($s.State) $($s.StartName)"
