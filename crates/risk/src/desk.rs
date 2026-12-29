@@ -471,21 +471,37 @@ fn scale(v: &Visit, key: &str, now: i64) -> Html {
     )
 }
 
+/// Whether nothing happened to the risk since somebody proposed another level for it.
+const STANDS: &str = "(i.status<>'closed' AND i.rl IS p.was_rl AND i.ri IS p.was_ri)";
+
 fn proposals(v: &Visit, r: &Register, risk: i64) -> Result<Html> {
-    type Row = (i64, i64, i64, String, i64, String);
-    let all: Vec<Row> =
-        v.db.prepare_cached("SELECT id,rl,ri,reason,at,by FROM risk_proposal WHERE risk=?1 AND decided IS NULL ORDER BY id")?
-            .query_map([risk], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
-            .collect::<base::rusqlite::Result<_>>()?;
+    type Row = (i64, i64, i64, String, i64, String, bool);
+    let all: Vec<Row> = v
+        .db
+        .prepare_cached(&format!(
+            "SELECT p.id,p.rl,p.ri,p.reason,p.at,p.by,{STANDS} FROM risk_proposal p JOIN risk_item i ON i.id=p.risk WHERE p.risk=?1 AND p.decided IS NULL ORDER BY p.id"
+        ))?
+        .query_map([risk], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
+        .collect::<base::rusqlite::Result<_>>()?;
     Ok(all
         .into_iter()
-        .map(|(id, l, i, reason, at, by)| {
+        .map(|(id, l, i, reason, at, by, stands)| {
             let own = by == v.who.name && !v.may(Role::Admin);
             let buttons = if own {
                 html!("<p class=\"sub\">{}</p>", say!(v, "Người khác sẽ quyết định đề xuất của bạn.", "Somebody else decides on your proposal."))
             } else if v.may(Role::Operator) {
                 let one = |yes: &str, name: String, main| form("risk/decide", html!("{}{}{}", hidden("id", id), hidden("yes", yes), button(&name, main)));
-                html!("<div class=\"row\">{}{}</div>", one("1", say!(v, "Đồng ý", "Accept"), true), one("0", say!(v, "Không đồng ý", "Refuse"), false))
+                let refuse = one("0", say!(v, "Không đồng ý", "Refuse"), false);
+                if stands {
+                    html!("<div class=\"row\">{}{}</div>", one("1", say!(v, "Đồng ý", "Accept"), true), refuse)
+                } else {
+                    let why = say!(
+                        v,
+                        "Sau khi có đề xuất này, rủi ro đã đóng hoặc mức đã đổi, nên chỉ còn có thể từ chối.",
+                        "The risk was closed or its level was changed after this proposal, so it can only be refused."
+                    );
+                    html!("<p class=\"sub\">{}</p><div class=\"row\">{}</div>", why, refuse)
+                }
             } else {
                 Html::new()
             };
@@ -620,19 +636,33 @@ fn propose(v: &Visit) -> Result<Done> {
     if score(&x, "rl", "ri") == (l, i) {
         return Err(refuse("Mức này giống mức hiện nay.", "This is the level of today."));
     }
-    v.db.execute("INSERT INTO risk_proposal(risk,rl,ri,reason,at,by) VALUES(?1,?2,?3,?4,?5,?6)", params![id, l, i, reason, v.now, v.who.name])?;
+    let (was_l, was_i) = score(&x, "rl", "ri");
+    v.db.execute(
+        "INSERT INTO risk_proposal(risk,rl,ri,reason,at,by,was_rl,was_ri) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![id, l, i, reason, v.now, v.who.name, was_l, was_i],
+    )?;
     db::audit(v.db, v.now, &v.who.name, "risk.propose", &format!("risk:{id}"), &format!("{} {l} × {i}: {reason}", x["code"]))?;
     Ok(Done::Go(format!("/risk/item/{id}")))
 }
 
 fn decide(v: &Visit) -> Result<Done> {
     let (id, yes) = (v.number("id")?, v.sent.get("yes") == "1");
-    let found: Option<(i64, i64, i64, String)> =
-        v.db.query_row("SELECT risk,rl,ri,by FROM risk_proposal WHERE id=?1 AND decided IS NULL", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-            .optional()?;
-    let (risk, l, i, who) = found.ok_or_else(|| refuse("Đề xuất này đã được quyết định.", "This proposal is decided already."))?;
+    let found: Option<(i64, i64, i64, String, bool)> =
+        v.db.query_row(
+            &format!("SELECT p.risk,p.rl,p.ri,p.by,{STANDS} FROM risk_proposal p JOIN risk_item i ON i.id=p.risk WHERE p.id=?1 AND p.decided IS NULL"),
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()?;
+    let (risk, l, i, who, stands) = found.ok_or_else(|| refuse("Đề xuất này đã được quyết định.", "This proposal is decided already."))?;
     if who == v.who.name && !v.may(Role::Admin) {
         return Err(refuse("Người khác phải quyết định đề xuất của bạn.", "Somebody else has to decide on your proposal."));
+    }
+    if yes && !stands {
+        return Err(refuse(
+            "Sau khi có đề xuất này, rủi ro đã đóng hoặc mức đã đổi. Hãy từ chối và lập đề xuất mới nếu vẫn cần.",
+            "The risk was closed or its level was changed after this proposal. Refuse it, and make a new one if it is still needed.",
+        ));
     }
     v.db.execute("UPDATE risk_proposal SET decided=?2,accepted=?3,decided_by=?4 WHERE id=?1", params![id, v.now, yes, v.who.name])?;
     if yes {

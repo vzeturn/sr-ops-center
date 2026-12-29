@@ -52,6 +52,9 @@ fn main() -> Result<()> {
         });
         return work(stop);
     }
+    if words.first().is_some_and(|w| w == "old") && !place::folder().join("sr-ops-center.db").is_file() {
+        bail!("there is no data of SR Ops Center in {} yet. Install it first", place::folder().display());
+    }
     let mut file = data(&place::folder())?;
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["screen", "add", name, ref more @ ..] => {
