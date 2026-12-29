@@ -58,6 +58,8 @@ The product must be complete with ping alone. Everything else is optional and ad
 | 3 | Server hardware | Management interface with a read-only account | Power, console, updates |
 | 4 | Virtual hosts | API with a read-only role | Start, stop, snapshots |
 
+The address says how a device is asked: `10.0.0.1` or a name by ping, `tcp://host:port` by a connection, `http(s)://host/page` by the first line of the answer. A page is there when it answers with 200 to 399, 401 or 403; a redirect is not followed. No account is sent, and an address with one or with a part behind a question mark is refused, because everybody who may read sees it. Nothing of the page is kept, so a certificate that Windows does not trust is no reason to call a page silent. HTTPS needs TLS 1.2 or newer with a key exchange and a cipher of today (ECDHE with GCM or ChaCha20); an older device or server is watched by its port. All addresses of a name are tried. Whoever may edit devices can thus see from the server which ports answer inside the network, also on the server itself; link-local addresses, where a cloud gives its machines their keys, are never asked.
+
 Rules for a device sign-in: it is typed once, stored encrypted, and never shown, logged or exported. The product never tries standard passwords. After one refused sign-in it stops and asks a person, so no account is locked by repeated tries. A self-signed certificate is confirmed once per device and compared afterwards. Few connections, long intervals. The readers are tested with recorded answers and simulators.
 
 The service does all of this itself. Otherwise every customer would need a second machine only for Uptime Kuma, which is what the move to IIS is meant to avoid. Whoever has a Kuma keeps it: the existing client of kuma-dash becomes a connector.
@@ -98,6 +100,12 @@ Every module is a crate that hands the base one description: name, menu entry, p
 - **Tables:** a module writes only its own tables, whose names start with its own name, and points to assets by their id.
 - **Proof:** the tests contain a third, tiny module. If adding it needs a change in the base, the test fails.
 
+## Tickets in ServiceNow
+- One way to alert is ServiceNow, by its Table API (`incident`), with an account or OAuth client credentials. Its messages wait in the same list as the others and go out by a job of their own, so a ticket waits while ServiceNow is away and no mail waits for ServiceNow. Each ticket waits on its own; only a server that does not answer or a refused sign-in stops them all.
+- One incident is one ticket. It is made with a mark in `correlation_id` and looked for by that mark before anything is made, so a lost answer makes no second one. After an answer that did not come it is only looked for during three minutes, because ServiceNow may still be making it; after that it is made again only if the ticket before it came back with its mark, otherwise a person has to look and press the button. Once its id is known, the ticket is found by that. The mark never changes, also when faults are joined. A note may stand twice in a ticket when the answer to it was lost.
+- The module of incidents and this one know each other only by events: `incident.ticket`, `incident.note`, `incident.resolve` go there, `ticket.seen` with number, state and assignee comes back.
+- The account needs to read, create and change `incident`, with `correlation_id` writable and readable; if ServiceNow drops it, the page Alerts says so. A test only reads, so it cannot see that. After a refused sign-in the pauses grow to 15 minutes.
+
 ## Sign-in and rights
 - Windows sign-in through IIS. A role (administrator, operator, reader) is given to existing Windows groups, local groups of the server or single accounts, so no new group is needed; every page and call is checked at the server.
 - One local emergency administrator for the day the domain is down. The last administrator cannot be removed.
@@ -111,7 +119,7 @@ Every module is a crate that hands the base one description: name, menu entry, p
 | Folders | Program folder: read only. Data folder: only this account and administrators |
 | Incoming | 443 with the host name, or 3274. If the port is taken, the installer names the program and offers another |
 | Between IIS and the program | 127.0.0.1 only, with a pairing secret that is new at every start |
-| Outgoing | Only the watched devices, and the mail server, Teams, Telegram or webhook that an administrator entered. Nothing else calls the internet. A message names the area, the number of devices and the time; names of devices only if that was chosen |
+| Outgoing | Only the watched devices, and the mail server, Teams, Telegram, webhook or ServiceNow that an administrator entered. Nothing else calls the internet. A message names the area, the number of devices and the time; names of devices only if that was chosen |
 | Passwords and tokens for alerts | Sealed by Windows for this server (DPAPI, key of the machine) in the data folder, which only the accounts of the product and administrators open. Never shown again, not in the log and not in an error. A copy of the data on another server cannot read them |
 | Watched systems | Read only in the first releases |
 | Logs | Files in the data folder for operation (`log`), what the service manager and IIS report in the Windows Event Log; the audit log in the product for who did what |

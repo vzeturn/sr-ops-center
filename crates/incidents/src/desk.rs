@@ -1,6 +1,6 @@
 //! The working pages: the list, one incident with its story, and what a person does about it.
 
-use crate::{HIGH, LIMITS, NORMAL, URGENT, limits, parse_limits, take, tell};
+use crate::{BY_HAND, HIGH, LIMITS, NORMAL, URGENT, limits, parse_limits, take, tell};
 use base::{
     DAY, HOUR, Result, db,
     desk::*,
@@ -24,6 +24,7 @@ pub const DESK: Part = Part {
     acts: &[
         Act { path: "take", need: Role::Operator, run: take_it },
         Act { path: "tell", need: Role::Operator, run: tell_it },
+        Act { path: "ticket", need: Role::Operator, run: ticket },
         Act { path: "note", need: Role::Operator, run: note },
         Act { path: "level", need: Role::Operator, run: level },
         Act { path: "open", need: Role::Operator, run: open },
@@ -64,6 +65,13 @@ struct Full {
     ended_by: Option<String>,
     opened_by: Option<String>,
     ticket: String,
+    /// Its page, state and assignee, when it came from the program that keeps the tickets.
+    ticket_link: String,
+    ticket_state: String,
+    ticket_who: String,
+    ticket_asked: bool,
+    /// Nothing can be written into it any more.
+    ticket_closed: bool,
     solution: String,
     devices: i64,
     due: i64,
@@ -76,6 +84,10 @@ impl Full {
     }
     fn link(&self) -> String {
         format!("/incidents/case/{}", self.id)
+    }
+    /// What it is called in events.
+    fn key(&self) -> String {
+        self.reference.clone().unwrap_or_else(|| format!("{BY_HAND}{}", self.id))
     }
     fn late(&self, now: i64) -> bool {
         self.ended.unwrap_or(now) > self.due
@@ -124,7 +136,7 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Ful
     let all =
         v.db.prepare_cached(&format!(
             "SELECT id,ref,place,title,severity,began,taken,taken_by,told,told_by,ended,ended_by,opened_by,ticket,solution,
-               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id)
+               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id),ticket_link,ticket_state,ticket_who,ticket_asked IS NOT NULL,ticket_closed
              FROM incidents_case k WHERE joined IS NULL AND {which}"
         ))?
         .query_map(values, |r| {
@@ -145,6 +157,11 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Ful
                 ticket: r.get(13)?,
                 solution: r.get(14)?,
                 devices: r.get(15)?,
+                ticket_link: r.get(16)?,
+                ticket_state: r.get(17)?,
+                ticket_who: r.get(18)?,
+                ticket_asked: r.get(19)?,
+                ticket_closed: r.get(20)?,
                 due: began + end_in[n],
                 take_by: began + take_in[n],
             })
@@ -367,7 +384,9 @@ fn case(v: &Visit) -> Result<Answer> {
     };
     fact(say!(v, "Người nhận", "Taken by"), taken);
     if !k.ticket.is_empty() {
-        fact(say!(v, "Phiếu của tuyến trên", "Ticket of the next level"), plain(&k.ticket));
+        fact(say!(v, "Phiếu của tuyến trên", "Ticket of the next level"), ticket_html(v, &k));
+    } else if k.ticket_asked && tickets(v)? {
+        fact(say!(v, "Phiếu của tuyến trên", "Ticket of the next level"), plain(&say!(v, "Đang được tạo", "Being made")));
     }
 
     let mut left = card(&say!(v, "Diễn biến", "Story"), html!("<ul class=\"log\">{}</ul>", story(v, &k)?));
@@ -380,9 +399,10 @@ fn case(v: &Visit) -> Result<Answer> {
             form(
                 "incidents/note",
                 html!(
-                    "{}{}{}",
+                    "{}{}{}{}",
                     hidden("id", k.id),
                     area("text", &say!(v, "Đã thấy hoặc đã làm gì", "What was seen or done"), ""),
+                    if linked(v, &k)? { too(true, say!(v, "Ghi cả vào phiếu", "Write it into the ticket too")) } else { Html::new() },
                     button(&say!(v, "Ghi", "Write"), false)
                 ),
             ),
@@ -391,7 +411,7 @@ fn case(v: &Visit) -> Result<Answer> {
     let mut right = card(&say!(v, "Thông tin", "Facts"), html!("<dl>{}</dl>", facts));
     right.push(devices_card(v, &k)?);
     if v.may(Role::Operator) {
-        right.push(work(v, &k));
+        right.push(work(v, &k)?);
     }
     let mut buttons = Html::new();
     if v.may(Role::Operator) && k.ended.is_none() && k.who() != v.who.name {
@@ -408,6 +428,38 @@ fn case(v: &Visit) -> Result<Answer> {
         right: buttons,
         body: html!("<div class=\"grid g3\"><div>{}</div><div>{}</div></div>", left, right),
     }))
+}
+
+/// The ticket with its state, and a link to it when it is known where it is.
+fn ticket_html(v: &Visit, k: &Full) -> Html {
+    let number =
+        if k.ticket_link.starts_with("https://") { html!("<a href=\"{}\" rel=\"noreferrer\">{}</a>", k.ticket_link, k.ticket) } else { plain(&k.ticket) };
+    let who = &k.ticket_who;
+    let who = if who.is_empty() && !k.ticket_link.is_empty() { say!(v, "chưa ai nhận", "nobody assigned") } else { who.clone() };
+    two(number, &[k.ticket_state.as_str(), &who].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(", "))
+}
+
+/// Whether another module makes tickets now.
+fn tickets(v: &Visit) -> Result<bool> {
+    Ok(db::setting(v.db, "ticket.on")?.as_deref() == Some("1") && db::module_on(v.db, "alert")?)
+}
+
+/// Whether something can be written into the ticket.
+fn linked(v: &Visit, k: &Full) -> Result<bool> {
+    Ok(!k.ticket_link.is_empty() && !k.ticket_closed && tickets(v)?)
+}
+
+fn too(on: bool, text: String) -> Html {
+    let on = if on { html!(" checked") } else { Html::new() };
+    html!("<label class=\"tick\"><input type=\"checkbox\" name=\"too\" value=\"1\"{}>{}</label>", on, text)
+}
+
+/// Tells the ticket what a person wrote, if the person wants that.
+fn into_ticket(v: &Visit, k: &Full, kind: &str, text: &str) -> Result<()> {
+    if v.sent.get("too") == "1" && linked(v, k)? {
+        db::event(v.db, v.now, kind, &k.key(), &base::json!({"text": text, "who": v.who.name}))?;
+    }
+    Ok(())
 }
 
 fn devices_card(v: &Visit, k: &Full) -> Result<Html> {
@@ -429,9 +481,30 @@ fn devices_card(v: &Visit, k: &Full) -> Result<Html> {
 }
 
 /// What can still be done, in the order in which it is usually done.
-fn work(v: &Visit, k: &Full) -> Html {
+fn work(v: &Visit, k: &Full) -> Result<Html> {
     let id = || hidden("id", k.id);
     let mut out = Html::new();
+    if k.ticket.is_empty() && k.ended.is_none() && tickets(v)? {
+        let (text, name) = if k.ticket_asked {
+            (
+                say!(
+                    v,
+                    "Phiếu đang được tạo. Nếu lâu chưa thấy, hãy xem trang Cảnh báo trước rồi mới bấm lại.",
+                    "The ticket is being made. If it takes long, look at the page Alerts first and then press again."
+                ),
+                say!(v, "Thử lại", "Try again"),
+            )
+        } else {
+            (
+                say!(v, "Phiếu mang tên, nơi, giờ và mức của sự cố này.", "The ticket has the name, place, time and level of this incident."),
+                say!(v, "Tạo phiếu", "Make a ticket"),
+            )
+        };
+        out.push(card(
+            &say!(v, "Phiếu ServiceNow", "ServiceNow ticket"),
+            html!("<p class=\"hint\">{}</p>{}", text, form("incidents/ticket", html!("{}{}", id(), button(&name, false)))),
+        ));
+    }
     if k.told.is_none() || k.ticket.is_empty() {
         let name = if k.told.is_none() { say!(v, "Đã báo tuyến trên", "Escalated") } else { say!(v, "Lưu số phiếu", "Save the ticket") };
         out.push(card(
@@ -469,6 +542,19 @@ fn work(v: &Visit, k: &Full) -> Html {
         ));
     }
     let fixed = area("solution", &say!(v, "Cách khắc phục", "Solution"), &k.solution);
+    // While the devices are still silent, a solution is only what somebody thinks.
+    let fixed = if linked(v, k)? {
+        html!(
+            "{}{}",
+            fixed,
+            too(
+                k.ended.is_some() || k.reference.is_none(),
+                say!(v, "Chuyển phiếu sang đã khắc phục với nội dung này", "Set the ticket to resolved with this text")
+            )
+        )
+    } else {
+        fixed
+    };
     if k.ended.is_none() && k.reference.is_none() {
         out.push(card(
             &say!(v, "Kết thúc", "Close"),
@@ -488,7 +574,7 @@ fn work(v: &Visit, k: &Full) -> Html {
             html!("{}{}", hint, form("incidents/solution", html!("{}{}{}", id(), fixed, button(&say!(v, "Lưu", "Save"), false)))),
         ));
     }
-    out
+    Ok(out)
 }
 
 fn new(v: &Visit) -> Result<Answer> {
@@ -589,9 +675,28 @@ fn tell_it(v: &Visit) -> Result<Done> {
     back(&k)
 }
 
+/// Asks for a ticket. Whoever makes it answers with its number.
+fn ticket(v: &Visit) -> Result<Done> {
+    let k = wanted(v)?;
+    still_open(&k)?;
+    if !tickets(v)? {
+        return Err(refuse("Chưa nối với ServiceNow.", "ServiceNow is not connected."));
+    }
+    if k.ticket.is_empty() {
+        tell(v.db, v.now, &v.who.name, k.id)?;
+        v.db.execute("UPDATE incidents_case SET ticket_asked=?2 WHERE id=?1", params![k.id, v.now])?;
+        let what = base::json!({"what": k.what(v), "place": k.place, "severity": k.severity, "began": k.began});
+        db::event(v.db, v.now, "incident.ticket", &k.key(), &what)?;
+        log(v, &k, "incident.ticket", "")?;
+    }
+    back(&k)
+}
+
 fn note(v: &Visit) -> Result<Done> {
     let k = wanted(v)?;
-    write(v, &k, "note", words(v, "text", true)?, "incident.note")?;
+    let text = words(v, "text", true)?;
+    write(v, &k, "note", text, "incident.note")?;
+    into_ticket(v, &k, "incident.note", text)?;
     back(&k)
 }
 
@@ -650,6 +755,7 @@ fn close(v: &Visit) -> Result<Done> {
         params![k.id, v.now, v.who.name, words(v, "solution", true)?],
     )?;
     log(v, &k, "incident.close", "")?;
+    into_ticket(v, &k, "incident.resolve", v.sent.get("solution"))?;
     back(&k)
 }
 
@@ -657,6 +763,7 @@ fn solution(v: &Visit) -> Result<Done> {
     let k = wanted(v)?;
     v.db.execute("UPDATE incidents_case SET solution=?2 WHERE id=?1", params![k.id, words(v, "solution", true)?])?;
     log(v, &k, "incident.solution", "")?;
+    into_ticket(v, &k, "incident.resolve", v.sent.get("solution"))?;
     back(&k)
 }
 

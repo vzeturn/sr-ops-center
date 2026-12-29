@@ -1,17 +1,20 @@
 **A release to try, not the complete release 1.** Install it on a server on which nothing depends on it yet.
 
 ## What it does
-One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, incidents, risk register with Excel, alerts by mail, Teams, Telegram and webhook, a copy of the data every night, pages for a TV on the wall, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
+One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, incidents, risk register with Excel, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
 
 ## What is not in it yet
-- Checks of **ports and web pages**; only ping
-- Tickets in **ServiceNow**
+- A **map of the network**
+- A page for auditors
 
 ## Before you install
 - Windows Server 2022 or 2025, 64 bit, with IIS. No internet needed on the server.
 - **Install outside working hours when the server has no ASP.NET Core Module yet.** The module of Microsoft goes into the list all sites share, and IIS then gives every site a fresh worker process once. No request is lost, but programs that keep sign-ins only in memory ask their users to sign in again. Later updates do not do this.
 
 Steps with pictures: [Tiếng Việt](https://github.com/vzeturn/sr-ops-center/blob/v@VERSION@/docs/INSTALL.vi.md) · [English](https://github.com/vzeturn/sr-ops-center/blob/v@VERSION@/docs/INSTALL.md)
+
+## Back to the version before
+If the new version does not start, `install.ps1` brings back the old one with its data. Later, programs of an older version do not open the data of a newer one. Then: run `uninstall.ps1`; in `C:\ProgramData\SR Ops Center` move the files `sr-ops-center.db*` away and copy those from the folder `before-@VERSION@-...` there; install the old version. What was written since the update is not in it.
 
 ## Files
 | File | What it is |

@@ -293,6 +293,23 @@ Start-Service SROpsCenter
 $a = Ask '/base/devices' ($signed)
 Check 'back to a copy when the data is damaged, and the damaged file is kept' ($done -eq 0 -and $a.Code -eq 200 -and $a.Body -like '*192.0.2.77*' -and $text -like '*damaged.db*') "$done $($a.Code) $text"
 
+'== Ports and web pages'
+$cert = New-SelfSignedCertificate -DnsName 'proof.example' -CertStoreLocation Cert:\LocalMachine\My
+New-WebBinding -Name other -Protocol https -Port 8444
+(Get-WebBinding -Name other -Protocol https).AddSslCertificate($cert.Thumbprint, 'My')
+$looks = [ordered]@{ 'page' = 'http://localhost:8081/'; 'page-tls' = 'https://localhost:8444/'; 'page-none' = 'http://localhost:8081/not-there'; 'port' = 'tcp://localhost:8081'; 'port-none' = 'tcp://localhost:8099' }
+foreach ($n in $looks.Keys) { $a = Send '/base/device-save' "name=look-$n&address=$([uri]::EscapeDataString($looks[$n]))&site=A&zone=Rack" }
+Start-Sleep 25
+$list = (Ask '/base/devices' ($signed)).Body
+$answers = '(Responds in|Ph\u1ea3n h\u1ed3i trong) \d'
+foreach ($n in $looks.Keys) {
+    $id = [regex]::Match($list, "/base/device/(\d+)`"[^>]*>look-$n<").Groups[1].Value
+    $body = [Net.WebUtility]::HtmlDecode((Ask "/base/device/$id" ($signed)).Body)
+    $want = @{ 'page-none' = '(error|l\u1ed7i) 404'; 'port-none' = '(takes no connection|kh\u00f4ng nh\u1eadn k\u1ebft n\u1ed1i)' }[$n]
+    if (-not $want) { $want = $answers }
+    Check "$($looks[$n])" ($id -and $body -match $want) "device $id"
+}
+
 '== Remove'
 $text = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:ProgramFiles\SR Ops Center\uninstall.ps1" 2>&1 | Out-String
 Write-Host $text

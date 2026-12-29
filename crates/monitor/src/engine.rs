@@ -1,9 +1,14 @@
 //! Asks every device in turn, day and night, and writes down what it hears.
 
-use crate::{EVERY, fault, ping::Pinger, track::Track};
+use crate::{
+    EVERY,
+    check::{Checker, Heard},
+    fault,
+    track::Track,
+};
 use base::{
     MINUTE, Result, SECOND,
-    asset::Park,
+    asset::{Park, Way, way},
     db, now,
     rusqlite::{Connection, params},
 };
@@ -11,11 +16,11 @@ use std::{
     collections::{HashMap, HashSet},
     net::IpAddr,
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::{
-    sync::{mpsc, watch},
+    sync::{Semaphore, mpsc, watch},
     task::block_in_place,
 };
 
@@ -29,15 +34,19 @@ const GAP: i64 = MINUTE;
 struct Device {
     track: Track,
     address: String,
-    /// Last known address of a name, and when it was looked up.
-    ip: Option<(IpAddr, i64)>,
+    ip: Option<Found>,
     next: i64,
     asked: bool,
+    /// Why the last look brought no answer.
+    why: String,
     dirty: bool,
 }
 
-/// A device to ask: its number, its address as entered, and the last known address of a name.
-type Ask = (i64, String, Option<(IpAddr, i64)>);
+/// The last known addresses of a name, and when it was looked up.
+type Found = (Vec<IpAddr>, i64);
+
+/// A device to ask: its number, its address as entered, and what is known of the name.
+type Ask = (i64, String, Option<Found>);
 
 pub struct Keeper {
     pub park: Park,
@@ -90,7 +99,7 @@ impl Keeper {
                 .unwrap_or_default();
             // Spread over the round, so that not all are asked in the same moment.
             let next = now + self.every * (i as i64 % 50) / 50;
-            self.devices.insert(a.id, Device { track, address: a.address.clone(), ip: None, next, asked: false, dirty: true });
+            self.devices.insert(a.id, Device { track, address: a.address.clone(), ip: None, next, asked: false, why: String::new(), dirty: true });
             self.recheck = true;
         }
         for (id, usual) in db
@@ -112,14 +121,15 @@ impl Keeper {
             .filter(|(_, d)| !d.asked && (d.next <= now || d.next > now + self.every))
             .map(|(id, d)| {
                 d.asked = true;
-                (*id, d.address.clone(), d.ip)
+                (*id, d.address.clone(), d.ip.clone())
             })
             .collect()
     }
 
-    pub fn answer(&mut self, id: i64, address: &str, at: i64, ms: Option<f64>) {
+    pub fn answer(&mut self, id: i64, address: &str, at: i64, heard: Heard) {
         let Some(d) = self.devices.get_mut(&id).filter(|d| d.address == address) else { return };
-        self.recheck |= d.track.answer(at, ms);
+        self.recheck |= d.track.answer(at, heard.as_ref().ok().copied());
+        d.why = heard.err().unwrap_or_default();
         d.asked = false;
         d.dirty = true;
         d.next = at + if d.track.in_doubt() { DOUBT.min(self.every) } else { self.every };
@@ -145,8 +155,8 @@ impl Keeper {
             }
             if d.dirty {
                 let t = &d.track;
-                tx.prepare_cached("INSERT INTO monitor_state(asset,address,up,since,last_at,last_ms,first_up,slow_since) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT DO UPDATE SET usual_ms=CASE WHEN address=excluded.address THEN usual_ms END, address=excluded.address, up=excluded.up, since=excluded.since, last_at=excluded.last_at, last_ms=excluded.last_ms, first_up=excluded.first_up, slow_since=excluded.slow_since")?
-                    .execute(params![id, d.address, t.up, t.up.map(|_| t.since), (t.last_at > 0).then_some(t.last_at), t.last_ms, t.first_up, t.slow_since])?;
+                tx.prepare_cached("INSERT INTO monitor_state(asset,address,up,since,last_at,last_ms,first_up,slow_since,why) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT DO UPDATE SET usual_ms=CASE WHEN address=excluded.address THEN usual_ms END, address=excluded.address, up=excluded.up, since=excluded.since, last_at=excluded.last_at, last_ms=excluded.last_ms, first_up=excluded.first_up, slow_since=excluded.slow_since, why=excluded.why")?
+                    .execute(params![id, d.address, t.up, t.up.map(|_| t.since), (t.last_at > 0).then_some(t.last_at), t.last_ms, t.first_up, t.slow_since, d.why])?;
             }
         }
         // A maintenance may begin or end without any answer changing.
@@ -179,7 +189,7 @@ impl Keeper {
 
 pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
     let mut db = db::open(&path)?;
-    let pinger = Arc::new(Pinger::new()?);
+    let checker = Arc::new(Checker::new()?);
     let mut keeper = Keeper::start(&db, now())?;
     let (tell, mut told) = mpsc::unbounded_channel();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
@@ -192,7 +202,7 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
             _ = tick.tick() => {
                 let at = now();
                 if at + SECOND < last {
-                    eprintln!("ping: the clock was set back by {} seconds", (last - at) / SECOND);
+                    eprintln!("monitor: the clock was set back by {} seconds", (last - at) / SECOND);
                     keeper = block_in_place(|| Keeper::start(&db, at))?;
                 }
                 last = at;
@@ -201,22 +211,26 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
                     read_at = at;
                 }
                 for (id, address, known) in keeper.due(at) {
-                    let (pinger, tell) = (pinger.clone(), tell.clone());
+                    let (checker, tell) = (checker.clone(), tell.clone());
                     tokio::spawn(async move {
-                        let ip = resolve(&address, known, at).await;
-                        let ms = match ip { Some((ip, _)) => pinger.ask(ip).await, None => Ok(None) };
-                        let _ = tell.send((id, address, ip, now(), ms));
+                        let way = way(&address).unwrap_or(Way::Ping(&address));
+                        let (Way::Ping(host) | Way::Port { host, .. } | Way::Web { host, .. }) = way;
+                        let ip = resolve(host, known, at).await;
+                        let heard = checker.ask(way, ip.as_ref().map_or(&[], |(all, _)| all)).await;
+                        // A name that does not answer may have moved.
+                        let ip = ip.map(|(all, looked)| (all, if matches!(heard, Ok(Err(_))) { 0 } else { looked }));
+                        let _ = tell.send((id, address, ip, now(), heard));
                     });
                 }
                 block_in_place(|| keeper.store(&mut db, at))?;
             }
-            Some((id, address, ip, at, ms)) = told.recv() => {
-                match ms {
-                    Ok(ms) => keeper.answer(id, &address, at, ms),
+            Some((id, address, ip, at, heard)) = told.recv() => {
+                match heard {
+                    Ok(heard) => keeper.answer(id, &address, at, heard),
                     // Not the device but this computer could not ask. It says nothing about the device.
                     Err(e) => {
                         let text = e.to_string();
-                        if text != own_fault { eprintln!("ping: {text}"); own_fault = text; }
+                        if text != own_fault { eprintln!("monitor: this computer cannot ask: {text}"); own_fault = text; }
                         if let Some(d) = keeper.devices.get_mut(&id) { d.asked = false; d.next = at + DOUBT; }
                     }
                 }
@@ -228,18 +242,54 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
 }
 
 /// A name is looked up every five minutes; while that fails the last known address is used.
-async fn resolve(address: &str, known: Option<(IpAddr, i64)>, at: i64) -> Option<(IpAddr, i64)> {
+async fn resolve(address: &str, known: Option<Found>, at: i64) -> Option<Found> {
     if let Ok(ip) = address.parse() {
-        return Some((ip, at));
+        return Some((vec![ip], at));
     }
-    if let Some((_, looked)) = known
+    if let Some((_, looked)) = &known
         && (0..5 * MINUTE).contains(&(at - looked))
     {
         return known;
     }
-    let found = tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((address, 0))).await;
-    match found {
-        Ok(Ok(mut all)) => all.next().map(|a| (a.ip(), at)).or(known),
+    // Names with a known address have turns of their own: one that moved is not kept waiting by names that nobody knows.
+    static NEW: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(48)));
+    static KNOWN: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(16)));
+    let turns = if known.is_some() { &*KNOWN } else { &*NEW };
+    let name = address.to_string();
+    look_up(known, at, turns.clone(), async move { Ok(tokio::net::lookup_host((name, 0)).await?.map(|a| a.ip()).collect()) }).await
+}
+
+/// Looking up holds a thread until the system gives up, also when nobody waits any more. Some hundred names without an answer
+/// must not take the threads that ping needs, so a lookup keeps its turn until its end. Waiting for a turn says nothing about
+/// the name: without a known address the time runs only from the turn on, and with one that address is used meanwhile.
+async fn look_up(
+    known: Option<Found>,
+    at: i64,
+    turns: Arc<Semaphore>,
+    lookup: impl Future<Output = std::io::Result<Vec<IpAddr>>> + Send + 'static,
+) -> Option<Found> {
+    let turn = match &known {
+        None => turns.acquire_owned().await.ok()?,
+        Some(_) => match turns.try_acquire_owned() {
+            Ok(turn) => turn,
+            Err(_) => return known,
+        },
+    };
+    let found = tokio::spawn(async move {
+        let _turn = turn;
+        lookup.await
+    });
+    match tokio::time::timeout(Duration::from_secs(3), found).await {
+        Ok(Ok(Ok(mut all))) => {
+            // In a local network the older kind is the one that every service listens on.
+            all.sort_by_key(IpAddr::is_ipv6);
+            all.dedup();
+            // Of many, the first ones and one of the newer kind.
+            if all.len() > 4 {
+                all.drain(3..all.len() - 1);
+            }
+            if all.is_empty() { known } else { Some((all, at)) }
+        }
         _ => known,
     }
 }
@@ -248,6 +298,25 @@ async fn resolve(address: &str, known: Option<(IpAddr, i64)>, at: i64) -> Option
 mod tests {
     use super::*;
     use base::{DAY, HOUR, asset};
+
+    #[tokio::test]
+    async fn a_name_that_waits_for_its_turn_is_not_a_name_without_an_address() {
+        let turns = Arc::new(Semaphore::new(1));
+        let ip: IpAddr = [10, 0, 0, 1].into();
+        let hangs = async {
+            tokio::time::sleep(Duration::from_millis(3500)).await;
+            Ok(Vec::new())
+        };
+        let dead = tokio::spawn(look_up(None, 7, turns.clone(), hangs));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let healthy = tokio::spawn(look_up(None, 7, turns.clone(), async move { Ok(vec![ip]) }));
+        let old: IpAddr = [10, 0, 0, 2].into();
+        let known = tokio::time::timeout(Duration::from_millis(500), look_up(Some((vec![old], 1)), 7, turns.clone(), async move { Ok(vec![ip]) }));
+        assert_eq!(known.await.expect("the known address is used at once"), Some((vec![old], 1)));
+        assert_eq!(dead.await.unwrap(), None);
+        assert_eq!(turns.available_permits(), 0, "the lookup still holds its thread and its turn");
+        assert_eq!(healthy.await.unwrap(), Some((vec![ip], 7)));
+    }
 
     fn world(zones: &[(&str, &str, usize)]) -> (Connection, Vec<Vec<i64>>) {
         let db = db::for_test(&[crate::MODULE]);
@@ -273,7 +342,7 @@ mod tests {
         while at < until {
             k.reread(db, at).unwrap();
             for a in k.park.assets.clone() {
-                k.answer(a.id, &a.address, at, (!silent(a.id, at)).then_some(1.0));
+                k.answer(a.id, &a.address, at, if silent(a.id, at) { Err("silent".into()) } else { Ok(1.0) });
             }
             k.store(db, at).unwrap();
             at += 10_000;
@@ -633,10 +702,10 @@ mod tests {
         let mut k = Keeper::start(&db, T).unwrap();
         assert_eq!(k.due(T + 10_000).len(), 1);
         assert!(k.due(T + 10_000).is_empty(), "not twice at the same time");
-        k.answer(ids[0][0], "10.0.0.1", T, Some(1.0));
+        k.answer(ids[0][0], "10.0.0.1", T, Ok(1.0));
         assert!(k.due(T + 9_999).is_empty());
         assert_eq!(k.due(T + 10_000).len(), 1);
-        k.answer(ids[0][0], "10.0.0.1", T + 10_000, None);
+        k.answer(ids[0][0], "10.0.0.1", T + 10_000, Err("silent".into()));
         assert_eq!(k.due(T + 12_000).len(), 1);
     }
 }

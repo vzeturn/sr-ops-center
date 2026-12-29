@@ -511,7 +511,16 @@ fn device_edit(v: &Visit) -> Result<Answer> {
         "{}{}{}{}<div class=\"grid g2\"><div>{}</div><div>{}</div></div>{}{}<label class=\"tick\"><input type=\"checkbox\" name=\"critical\" value=\"1\"{}>{}</label>{}{}<div class=\"row\">{}{}</div>",
         d.as_ref().map(|d| html!("{}{}", hidden("id", d.id), hidden("version", d.version))),
         field("name", &say!(v, "Tên", "Name"), &of(|d| &d.name), &say!(v, "Tên mà mọi người trong phòng IT đang gọi.", "The name everybody in IT uses.")),
-        field("address", &say!(v, "Địa chỉ", "Address"), &of(|d| &d.address), &say!(v, "IP hoặc tên máy.", "IP or host name.")),
+        field(
+            "address",
+            &say!(v, "Địa chỉ", "Address"),
+            &of(|d| &d.address),
+            &say!(
+                v,
+                "IP hoặc tên máy để ping. Cổng: tcp://máy:cổng. Trang web: https://máy/trang.",
+                "IP or host name for ping. Port: tcp://host:port. Web page: https://host/page."
+            )
+        ),
         Html::new(),
         listed("site", say!(v, "Tòa nhà", "Building"), of(|d| &d.site), all.iter().map(|x| x.site.as_str()).collect(), String::new()),
         listed("zone", say!(v, "Khu vực", "Area"), of(|d| &d.zone), all.iter().map(|x| x.zone.as_str()).collect(), String::new()),
@@ -759,13 +768,14 @@ fn outcome(v: &Visit, o: &Outcome) -> Html {
         card(&title, html!("<p>{}{}</p>", all.iter().take(30).cloned().collect::<Vec<_>>().join(", "), rest))
     };
     html!(
-        "<section class=\"card\"><div class=\"now\">{}{}{}{}</div></section>{}{}{}{}",
+        "<section class=\"card\"><div class=\"now\">{}{}{}{}</div></section>{}{}{}{}{}",
         figure(o.added.len(), say!(v, "thiết bị mới", "new")),
         figure(o.changed.len(), say!(v, "thay đổi", "changed")),
         figure(o.same, say!(v, "giữ nguyên", "the same")),
         figure(o.left.len(), say!(v, "không nhập được", "not taken in")),
         notes(say!(v, "Không nhập được", "Not taken in"), &o.left),
         notes(say!(v, "Nhập được, nhưng chưa nối được với thiết bị phía trước", "Taken in, but not linked to the device in front"), &o.partly),
+        notes(say!(v, "Nhập được, nhưng hỏi đơn giản hơn trước", "Taken in, but asked in a simpler way than before"), &o.simpler),
         names(say!(v, "Thiết bị mới", "New devices"), &o.added),
         names(say!(v, "Thay đổi", "Changed"), &o.changed)
     )

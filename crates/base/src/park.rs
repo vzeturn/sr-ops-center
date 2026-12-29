@@ -29,6 +29,8 @@ pub struct List {
     pub rows: Vec<Row>,
     /// What cannot be taken over: line, name and the reason in both languages.
     pub left: Vec<Note>,
+    /// Taken over, but asked in a simpler way than before.
+    pub simpler: Vec<Note>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +53,8 @@ pub struct Outcome {
     pub left: Vec<Note>,
     /// Taken in, but something of it could not be entered.
     pub partly: Vec<Note>,
+    /// Asked in a simpler way than in the program the list comes from.
+    pub simpler: Vec<Note>,
 }
 
 /// Where a device goes when nobody said it.
@@ -196,29 +200,46 @@ fn kuma(text: &str) -> Result<List> {
             list.left.push(note(line, name, "Đang tạm dừng trong Uptime Kuma.", "Paused in Uptime Kuma."));
             continue;
         }
+        // Taken over as it is, it would be well when it is bad.
+        if m["upsideDown"].as_bool() == Some(true) || m["upsideDown"].as_i64() == Some(1) {
+            list.left.push(note(line, name, "Kiểu đảo ngược (có trả lời là lỗi) chưa có ở đây.", "Upside down (an answer is a fault) is not known here."));
+            continue;
+        }
         let address = match kind {
-            "ping" | "port" => m["hostname"].as_str().unwrap_or("").to_string(),
-            "http" | "keyword" | "json-query" => host_of(m["url"].as_str().unwrap_or("")),
+            "ping" => m["hostname"].as_str().unwrap_or("").trim().to_string(),
+            "port" => {
+                let host = m["hostname"].as_str().unwrap_or("").trim();
+                let host = if host.contains(':') { format!("[{host}]") } else { host.into() };
+                let port = m["port"].as_i64().map(|p| p.to_string());
+                format!("tcp://{host}:{}", port.as_deref().or(m["port"].as_str()).unwrap_or(""))
+            }
+            "http" | "keyword" | "json-query" => page_of(m["url"].as_str().unwrap_or("").trim()),
             other => {
                 list.left.push(note(line, name, format!("Kiểu \"{other}\" chưa đọc được."), format!("Type \"{other}\" is not known here.")));
                 continue;
             }
         };
+        let codes = m["accepted_statuscodes"].as_array().is_some_and(|all| all.iter().any(|c| !c.as_str().is_some_and(|c| c.starts_with(['2', '3']))));
+        if matches!(kind, "keyword" | "json-query") || kind == "http" && codes {
+            list.simpler.push(note(
+                line,
+                name,
+                "Chỉ xem trang có trả lời hay không; điều kiện về nội dung hoặc mã trả lời không được nhập.",
+                "Only whether the page answers is looked at; the condition on its content or on the code of the answer is not taken over.",
+            ));
+        }
         let zone = m["parent"].as_i64().and_then(|p| groups.get(&p)).map(|g| g.to_string());
         list.rows.push(Row { line, name: name.into(), address, zone, ..Row::default() });
     }
     Ok(list)
 }
 
-/// "srv" from "https://name:word@srv:8443/path". An IPv6 address comes without its brackets.
-fn host_of(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |x| x.1);
-    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = host.rsplit_once('@').map_or(host, |x| x.1);
-    match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or("").into(),
-        None => host.split(':').next().unwrap_or("").into(),
-    }
+/// The page without the sign-in in front of its host and without what follows the question mark: both may hold a secret.
+fn page_of(url: &str) -> String {
+    let Some((scheme, rest)) = url.split_once("://") else { return url.into() };
+    let rest = rest.split(['?', '#']).next().unwrap_or("");
+    let (place, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+    format!("{scheme}://{}{path}", place.rsplit_once('@').map_or(place, |x| x.1))
 }
 
 struct Known {
@@ -271,7 +292,8 @@ pub fn take(db: &Connection, now: i64, who: &str, list: List) -> Result<Outcome>
     let mut taken: Vec<(Row, i64, bool, bool)> = Vec::new();
     // A device that was there stands for one row only.
     let mut used: HashSet<i64> = HashSet::new();
-    for r in list.rows {
+    for mut r in list.rows {
+        (r.name, r.address) = (r.name.trim().into(), r.address.trim().into());
         if let Err(e) = asset::check(&r.name, &r.address) {
             let why = e.downcast::<crate::desk::Refused>()?;
             out.left.push(note(r.line, &r.name, why.text(crate::Lang::Vi), why.text(crate::Lang::En)));
@@ -363,6 +385,7 @@ pub fn take(db: &Connection, now: i64, who: &str, list: List) -> Result<Outcome>
         }
     }
     out.left.sort_by_key(|n| n.line);
+    out.simpler = list.simpler.into_iter().filter(|n| !out.left.iter().any(|l| l.line == n.line)).collect();
     if !out.added.is_empty() || !out.changed.is_empty() {
         db::audit(db, now, who, "device.import", "", &format!("+{} ~{} ={} -{}", out.added.len(), out.changed.len(), out.same, out.left.len()))?;
     }
@@ -510,9 +533,15 @@ mod tests {
             {"id":3,"name":"Web","type":"http","url":"https://user:word@intra.local:8443/x?y","active":1},
             {"id":4,"name":"SQL","type":"port","hostname":"10.0.0.3","port":1433},
             {"id":5,"name":"Cũ","type":"ping","hostname":"10.0.0.4","active":false},
-            {"id":6,"name":"Push","type":"push"}]}"#,
+            {"id":6,"name":"Push","type":"push"},
+            {"id":7,"name":"Turned","type":"http","url":"http://a.local","upsideDown":true},
+            {"id":8,"name":"Word","type":"keyword","url":" https://b.local/ ","upsideDown":false,"accepted_statuscodes":["200-299"]},
+            {"id":9,"name":"Codes","type":"http","url":"https://c.local/","accepted_statuscodes":["200-299","404"]},
+            {"id":10,"name":"Slash","type":"http","url":"https://admin:12/x@d.local/"},
+            {"id":11,"name":"Usual","type":"http","url":"https://e.local/","accepted_statuscodes":["200-299"]}]}"#,
         );
-        assert_eq!((o.added.len(), o.left.len()), (3, 2));
+        assert_eq!((o.added.len(), o.left.iter().map(|n| n.line).collect::<Vec<_>>()), (6, vec![5, 6, 7, 10]));
+        assert_eq!(o.simpler.iter().map(|n| n.line).collect::<Vec<_>>(), [8, 9]);
         let all: Vec<(String, String)> = db
             .prepare("SELECT a.address,z.name FROM base_asset a JOIN base_zone z ON z.id=a.zone ORDER BY a.id")
             .unwrap()
@@ -521,7 +550,9 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(all[0], ("10.0.0.1".into(), "Kho".into()));
-        assert_eq!(all[1], ("intra.local".into(), NOWHERE.1.into()), "no sign-in is taken over");
+        assert_eq!(all[1], ("https://intra.local:8443/x".into(), NOWHERE.1.into()), "no sign-in is taken over");
+        assert_eq!(all[2].0, "tcp://10.0.0.3:1433");
+        assert_eq!(all[3].0, "https://b.local/", "without the spaces");
     }
 
     #[test]

@@ -2,9 +2,9 @@ use super::*;
 use base::{HOUR, Value, json, rusqlite::types::FromSql};
 use std::sync::Mutex;
 
-const T: i64 = 1_800_000_000_000;
+pub const T: i64 = 1_800_000_000_000;
 
-fn data() -> Connection {
+pub fn data() -> Connection {
     db::for_test(&[MODULE])
 }
 
@@ -15,7 +15,7 @@ fn devices(db: &Connection, n: i64) {
     }
 }
 
-fn way(db: &Connection, name: &str, only_major: bool, names: bool) -> i64 {
+pub fn way(db: &Connection, name: &str, only_major: bool, names: bool) -> i64 {
     let c = secret::seal(&json!({"url": name}).to_string()).unwrap();
     db.execute(
         "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since) VALUES('webhook',?1,'en','',?2,?3,?4,?5)",
@@ -25,20 +25,24 @@ fn way(db: &Connection, name: &str, only_major: bool, names: bool) -> i64 {
     db.last_insert_rowid()
 }
 
-fn tell(db: &Connection, at: i64, kind: &str, n: i64, data: Value) {
+pub fn tell(db: &Connection, at: i64, kind: &str, n: i64, data: Value) {
     db::event(db, at, kind, &format!("fault:{n}"), &data).unwrap();
 }
 
-fn began(db: &Connection, at: i64, n: i64, major: bool, assets: &[i64]) {
+pub fn began(db: &Connection, at: i64, n: i64, major: bool, assets: &[i64]) {
     tell(db, at, "fault.began", n, json!({"began": at, "place": format!("Room {n}"), "major": major, "everything": false, "assets": assets}));
 }
 
-fn one<R: FromSql>(db: &Connection, sql: &str) -> R {
+fn say(db: &Connection, at: i64, way: i64, kind: &str, subject: &str, body: &str) -> Result<()> {
+    queue(db, way, &Text { kind: kind.into(), subject: subject.into(), body: body.into(), at, level: 3, ..Text::default() })
+}
+
+pub fn one<R: FromSql>(db: &Connection, sql: &str) -> R {
     db.query_row(sql, [], |r| r.get(0)).unwrap()
 }
 
 /// "way kind subject" of every message, in order.
-fn said(db: &Connection) -> Vec<String> {
+pub fn said(db: &Connection) -> Vec<String> {
     db.prepare("SELECT way||' '||kind||' '||subject FROM alert_message ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
 }
 
@@ -140,7 +144,7 @@ fn a_clock_that_was_ahead_holds_up_nothing() {
     let w = way(&db, "clock", false, false);
     // All of this was written down 60 days ahead.
     db.execute("UPDATE alert_way SET since=?1", [T + 60 * DAY]).unwrap();
-    queue(&db, T + 60 * DAY, w, "began", "ahead", "x").unwrap();
+    say(&db, T + 60 * DAY, w, "began", "ahead", "x").unwrap();
     began(&db, T + 60 * DAY, 1, false, &[1]);
     deliver(&mut db, T, pretend).unwrap();
     assert_eq!(out(), ["clock: ahead"]);
@@ -155,7 +159,7 @@ fn what_cannot_be_written_down_is_not_sent() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut db = data();
     let w = way(&db, "full", false, false);
-    queue(&db, T, w, "began", "a", "x").unwrap();
+    say(&db, T, w, "began", "a", "x").unwrap();
     // The disk is full from now on.
     db.execute_batch("CREATE TRIGGER full BEFORE UPDATE ON alert_message BEGIN SELECT RAISE(FAIL,'database or disk is full'); END").unwrap();
     for s in 0..5 {
@@ -176,7 +180,7 @@ fn a_message_that_only_some_got_is_not_sent_again() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut db = data();
     let w = way(&db, "part", false, false);
-    queue(&db, T, w, "began", "a", "x").unwrap();
+    say(&db, T, w, "began", "a", "x").unwrap();
     deliver(&mut db, T, pretend).unwrap();
     deliver(&mut db, T + HOUR, pretend).unwrap();
     assert_eq!(out(), ["part: a"]);
@@ -214,7 +218,7 @@ fn pretend(_: &str, c: &Config, _: &str, t: &Text) -> Result<Sent> {
     }
     OUT.lock().unwrap().push(format!("{}: {}", c["url"], t.subject));
     let note = c["url"].starts_with("part").then(|| "not taken: a@example".into());
-    Ok(Sent { note, left: if c["url"] == "part-later" { vec!["b@example".into()] } else { vec![] } })
+    Ok(Sent { note, left: if c["url"] == "part-later" { vec!["b@example".into()] } else { vec![] }, ticket: None })
 }
 
 fn out() -> Vec<String> {
@@ -226,14 +230,14 @@ fn an_address_that_was_put_off_gets_it_later_and_holds_up_nobody() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let mut db = data();
     let w = way(&db, "part-later", false, false);
-    queue(&db, T, w, "began", "first", "not yet").unwrap();
+    say(&db, T, w, "began", "first", "not yet").unwrap();
     deliver(&mut db, T, pretend).unwrap();
     assert_eq!(out(), ["part-later: first"]);
     let waits = |db: &Connection| one::<i64>(db, "SELECT COUNT(*) FROM alert_message WHERE sent IS NULL AND only='b@example'");
     assert_eq!(waits(&db), 1);
     // It is refused again; the next message goes to the others all the same.
     let at = T + 11 * SECOND;
-    queue(&db, at, w, "ended", "second", "x").unwrap();
+    say(&db, at, w, "ended", "second", "x").unwrap();
     deliver(&mut db, at, pretend).unwrap();
     assert_eq!(out(), ["part-later: second"]);
     assert_eq!((waits(&db), one::<i64>(&db, "SELECT MAX(tries) FROM alert_message WHERE only IS NOT NULL")), (2, 2));
@@ -250,8 +254,8 @@ fn a_way_that_fails_is_tried_again_and_holds_up_no_other() {
     let mut db = data();
     let (dead, good) = (way(&db, "dead", false, false), way(&db, "good", false, false));
     for w in [dead, good] {
-        queue(&db, T, w, "began", "first", "x").unwrap();
-        queue(&db, T, w, "ended", "second", "x").unwrap();
+        say(&db, T, w, "began", "first", "x").unwrap();
+        say(&db, T, w, "ended", "second", "x").unwrap();
     }
     deliver(&mut db, T, pretend).unwrap();
     assert_eq!(out(), ["good: first", "good: second"], "in order");
@@ -280,17 +284,17 @@ fn many_messages_go_out_as_one_and_an_old_one_is_given_up() {
     let mut db = data();
     let w = way(&db, "many", false, false);
     for n in 0..40 {
-        queue(&db, T, w, "began", &format!("fault {n}"), "x").unwrap();
+        say(&db, T, w, "began", &format!("fault {n}"), "x").unwrap();
     }
     deliver(&mut db, T, pretend).unwrap();
     assert_eq!(out(), ["many: 40 alerts"]);
     assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM alert_message WHERE sent IS NULL"), 0);
     // A jump of the clock gives nothing up that was never tried.
-    queue(&db, T, w, "began", "yesterday", "x").unwrap();
+    say(&db, T, w, "began", "yesterday", "x").unwrap();
     deliver(&mut db, T + DAY + 1, pretend).unwrap();
     assert_eq!(out(), ["many: yesterday"]);
     db.execute("UPDATE alert_way SET config=?1", [secret::seal("{\"url\":\"dead\"}").unwrap()]).unwrap();
-    queue(&db, T, w, "began", "lost", "x").unwrap();
+    say(&db, T, w, "began", "lost", "x").unwrap();
     deliver(&mut db, T, pretend).unwrap();
     deliver(&mut db, T + DAY + 1, pretend).unwrap();
     assert!(out().is_empty());
@@ -305,7 +309,7 @@ fn what_another_server_sealed_is_named_and_not_sent() {
     let mut db = data();
     let w = way(&db, "x", false, false);
     db.execute("UPDATE alert_way SET config=x'00'", []).unwrap();
-    queue(&db, T, w, "began", "a", "x").unwrap();
+    say(&db, T, w, "began", "a", "x").unwrap();
     deliver(&mut db, T, pretend).unwrap();
     assert!(out().is_empty() && one::<String>(&db, "SELECT why FROM alert_message").contains("type it in again"));
 }
