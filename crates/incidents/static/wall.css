@@ -1,0 +1,2 @@
+/* incidents */
+.hours{display:flex;align-items:flex-end;gap:.8rem;flex:1;border-bottom:.3rem solid var(--none);margin-top:3rem}.hours i{flex:1;border-radius:.6rem .6rem 0 0;background:var(--info);min-height:.6rem;text-align:center;font-style:normal;font-weight:700;font-size:4.4rem;color:#10171d;padding-top:1rem}.hours i.z{background:var(--line);padding:0}

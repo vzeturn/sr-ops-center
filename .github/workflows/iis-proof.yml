@@ -1,0 +1,122 @@
+# Which way behind IIS holds for a program that is not .NET? Real IIS on throw-away machines; the result stands in docs/ARCHITECTURE.md.
+name: iis-proof
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  proof:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    defaults:
+      run: { shell: powershell }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: cargo build --release --locked --manifest-path proof/iis/Cargo.toml
+      - name: IIS with another site
+        run: |
+          Install-WindowsFeature Web-Server, Web-Windows-Auth | Format-Table -Auto
+          Import-Module WebAdministration
+          mkdir C:\other | Out-Null; Set-Content C:\other\index.html 'other site'
+          New-WebAppPool other | Out-Null
+          New-Website -Name other -Port 8081 -PhysicalPath C:\other -ApplicationPool other | Out-Null
+          (Invoke-WebRequest -UseBasicParsing http://localhost:8081/).StatusCode
+          'Modules of the ASP.NET Core Module before:'
+          Get-ChildItem "$env:ProgramFiles\IIS" -Recurse -Filter aspnetcore*.dll -ErrorAction SilentlyContinue | % { "$($_.FullName) $($_.VersionInfo.FileVersion)" }
+          Get-WebGlobalModule | Format-Table -Auto name, image
+      - name: Install the module while the other site is used
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module WebAdministration
+          $config = "$env:windir\System32\inetsrv\config\applicationHost.config"
+          Copy-Item $config before.config
+          function Pids { (Get-CimInstance Win32_Process -Filter "name='w3wp.exe'").ProcessId -join ','; (Get-CimInstance Win32_Service -Filter "Name='W3SVC'").ProcessId }
+          Invoke-WebRequest -UseBasicParsing http://localhost:8081/ | Out-Null
+          "PIDs before: $(Pids)"
+          Invoke-WebRequest -UseBasicParsing https://aka.ms/dotnet/10.0/dotnet-hosting-win.exe -OutFile hosting.exe
+          Get-AuthenticodeSignature hosting.exe | Format-List Status, @{n='Signer';e={$_.SignerCertificate.Subject}}
+          "Size: $((Get-Item hosting.exe).Length)  Version: $((Get-Item hosting.exe).VersionInfo.ProductVersion)"
+          $ping = Start-Job { $bad = 0; $all = 0; $end = (Get-Date).AddSeconds(90); while ((Get-Date) -lt $end) { $all++; try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://localhost:8081/ | Out-Null } catch { $bad++ }; Start-Sleep -Milliseconds 100 }; "$bad of $all requests to the other site failed" }
+          Start-Sleep 5
+          # Only the module: no .NET runtime, no change of a shared configuration.
+          $p = Start-Process .\hosting.exe -ArgumentList '/install /quiet /norestart OPT_NO_RUNTIME=1 OPT_NO_SHAREDFX=1 OPT_NO_X86=1 OPT_NO_SHARED_CONFIG_CHECK=1 /log hosting.log' -Wait -PassThru
+          "Exit code of the installer: $($p.ExitCode)"
+          Receive-Job $ping -Wait
+          "PIDs after: $(Pids)"
+          'Changes of applicationHost.config:'
+          Compare-Object (Get-Content before.config) (Get-Content $config) | % { "$($_.SideIndicator) $($_.InputObject.Trim())" }
+          Get-ChildItem "$env:ProgramFiles\IIS" -Recurse -Filter aspnetcore*.dll | % { "$($_.FullName) $($_.VersionInfo.FileVersion)" }
+      - name: The program as a site of its own
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Import-Module WebAdministration
+          mkdir C:\ops\bin, C:\ops\site, C:\ops\log | Out-Null
+          Copy-Item proof\iis\target\release\iis-proof.exe C:\ops\bin
+          Set-Content C:\ops\site\web.config @'
+          <configuration><system.webServer>
+            <handlers><add name="ops" path="*" verb="*" modules="AspNetCoreModuleV2" resourceType="Unspecified" /></handlers>
+            <aspNetCore processPath="C:\ops\bin\iis-proof.exe" hostingModel="outofprocess" forwardWindowsAuthToken="true" shutdownTimeLimit="10" stdoutLogEnabled="false">
+              <environmentVariables><environmentVariable name="PROOF_LOG" value="C:\ops\log\proof.log" /></environmentVariables>
+            </aspNetCore>
+          </system.webServer></configuration>
+          '@
+          New-WebAppPool ops | Out-Null
+          Set-ItemProperty IIS:\AppPools\ops managedRuntimeVersion ''
+          New-Website -Name ops -Port 3274 -PhysicalPath C:\ops\site -ApplicationPool ops | Out-Null
+          icacls C:\ops /grant 'IIS AppPool\ops:(OI)(CI)RX' | Out-Null
+          icacls C:\ops\log /grant 'IIS AppPool\ops:(OI)(CI)M' | Out-Null
+          $at = 'system.webServer/security/authentication'
+          Set-WebConfigurationProperty -PSPath IIS:\ -Location ops -Filter "$at/anonymousAuthentication" -Name enabled -Value $false
+          Set-WebConfigurationProperty -PSPath IIS:\ -Location ops -Filter "$at/windowsAuthentication" -Name enabled -Value $true
+          Start-Sleep 2
+      - name: Checks
+        run: |
+          $u = 'http://localhost:3274'; $script:bad = 0
+          function Check($name, $ok, $seen) { if ($ok) { "ok    $name  [$seen]" } else { $script:bad++; "FAIL  $name  [$seen]" } }
+          function Status($url, $more = @{}) { try { $r = Invoke-WebRequest -UseBasicParsing $url @more; "$($r.StatusCode) $($r.Content)" } catch { if ($_.Exception.Response) { "$([int]$_.Exception.Response.StatusCode)" } else { $_.Exception.Message } } }
+          $me = "$env:USERDOMAIN\$env:USERNAME"; $signed = @{ UseDefaultCredentials = $true }
+          $s = Status "$u/who" $signed; Check 'Windows user and groups arrive' ($s -like "200 user=$me groups=*") $s
+          $s = Status "$u/who"; Check 'without sign-in: refused by IIS' ($s -eq '401') $s
+          $s = Status "$u/who" ($signed + @{ Headers = @{ 'MS-ASPNETCORE-WINAUTHTOKEN' = '1a4' } }); Check 'forged user header has no effect' ($s -like "200 user=$me groups=*") $s
+          $app = Get-Process iis-proof; $port = (Get-NetTCPConnection -OwningProcess $app.Id -State Listen).LocalPort
+          $s = Status "http://127.0.0.1:$port/who"; Check 'around IIS: refused' ($s -eq '400') $s
+          $s = Status "http://127.0.0.1:$port/who" @{ Headers = @{ 'MS-ASPNETCORE-WINAUTHTOKEN' = '1a4'; 'MS-ASPNETCORE-TOKEN' = 'x' } }; Check 'around IIS with forged headers: refused' ($s -eq '400') $s
+
+          $r = [Net.WebRequest]::Create("$u/ticks"); $r.UseDefaultCredentials = $true
+          $clock = [Diagnostics.Stopwatch]::StartNew(); $reader = New-Object IO.StreamReader($r.GetResponse().GetResponseStream()); $times = @()
+          while ($times.Count -lt 5) { if ($reader.ReadLine() -like 'data:*') { $times += [math]::Round($clock.Elapsed.TotalSeconds, 1) } }
+          $r.Abort(); Check 'events arrive one by one, not in a block' (($times[4] - $times[0]) -gt 3 -and $times[0] -lt 2) ($times -join ' ')
+
+          $app.Refresh(); $h0 = $app.HandleCount; $clock.Restart()
+          1..2000 | % { Status "$u/who" $signed | Out-Null }
+          $took = $clock.ElapsedMilliseconds / 2000; $app.Refresh()
+          Check 'user tokens are closed after 2000 requests' (($app.HandleCount - $h0) -lt 100) "handles $h0 -> $($app.HandleCount); $took ms per request; memory $([math]::Round($app.WorkingSet64 / 1MB, 1)) MB"
+
+          $s = Status "$u/size" ($signed + @{ Method = 'Post'; Body = (New-Object byte[] 20000000) }); Check 'body of 20 MB' ($s -eq '200 20000000') $s
+          $s = Status "$u/size" ($signed + @{ Method = 'Post'; Body = (New-Object byte[] 31000000) }); "note  body of 31 MB with the default limit of IIS: $s"
+
+          Import-Module WebAdministration
+          $old = $app.Id
+          $load = Start-Job { $bad = 0; $all = 0; $why = @{}; $end = (Get-Date).AddSeconds(15); while ((Get-Date) -lt $end) { $all++; try { Invoke-WebRequest -UseBasicParsing -UseDefaultCredentials -TimeoutSec 20 http://localhost:3274/who | Out-Null } catch { $bad++; $why["$($_.Exception.Message)"] = 1 } }; "$bad of $all failed $($why.Keys -join '; ')" }
+          $slow = Start-Job { Start-Sleep 5; try { (Invoke-WebRequest -UseBasicParsing -UseDefaultCredentials http://localhost:3274/slow).Content } catch { $_.Exception.Message } }
+          Start-Sleep 7; Restart-WebAppPool ops
+          $s = Receive-Job $load -Wait; Check 'recycling under load loses no request' ($s -like '0 of*') $s
+          $s = Receive-Job $slow -Wait; Check 'a request that is running is finished' ($s -eq 'slow done') $s
+          Start-Sleep 12; $now = (Get-Process iis-proof).Id; Check 'the old process has gone' ($now -ne $old -and @($now).Count -eq 1) "$old -> $now"
+          $lines = Get-Content C:\ops\log\proof.log; Check 'it was asked to stop and stopped cleanly' (($lines -match "^$old asked to stop") -and ($lines -match "^$old stopped cleanly")) ($lines -join '; ')
+
+          $worker = Get-CimInstance Win32_Process -Filter "name='w3wp.exe'" | ? CommandLine -like '*"ops"*'; Stop-Process -Id $worker.ProcessId -Force; Start-Sleep 3
+          Check 'a killed worker leaves no program behind' (-not (Get-Process -Id $now -ErrorAction SilentlyContinue)) $now
+          $s = Status "$u/who" $signed; Check 'the next request starts it again' ($s -like '200 user=*') $s
+          $s = Status 'http://localhost:8081/'; Check 'the other site is still there' ($s -like '200 other site*') $s
+          exit $script:bad
+      - name: Take everything away again
+        run: |
+          Import-Module WebAdministration
+          Remove-Website ops; Remove-WebAppPool ops
+          (Invoke-WebRequest -UseBasicParsing http://localhost:8081/).StatusCode

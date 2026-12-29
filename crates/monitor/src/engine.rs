@@ -1,0 +1,431 @@
+//! Asks every device in turn, day and night, and writes down what it hears.
+
+use crate::{EVERY, fault, ping::Pinger, track::Track};
+use base::{
+    MINUTE, Result, SECOND,
+    asset::Park,
+    db, now,
+    rusqlite::{Connection, params},
+};
+use std::{
+    collections::{HashMap, HashSet},
+    net::IpAddr,
+    path::PathBuf,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::{
+    sync::{mpsc, watch},
+    task::block_in_place,
+};
+
+/// While an answer is missing the device is asked again after this time.
+const DOUBT: i64 = 2 * SECOND;
+/// Devices, areas and settings are read again so often.
+const REREAD: i64 = 3 * SECOND;
+/// After such a silence of the program itself the time counts as not measured.
+const GAP: i64 = MINUTE;
+
+struct Device {
+    track: Track,
+    address: String,
+    /// Last known address of a name, and when it was looked up.
+    ip: Option<(IpAddr, i64)>,
+    next: i64,
+    asked: bool,
+    dirty: bool,
+}
+
+/// A device to ask: its number, its address as entered, and the last known address of a name.
+type Ask = (i64, String, Option<(IpAddr, i64)>);
+
+pub struct Keeper {
+    pub park: Park,
+    devices: HashMap<i64, Device>,
+    every: i64,
+    run: i64,
+    alive: i64,
+    recheck: bool,
+}
+
+impl Keeper {
+    pub fn start(db: &Connection, now: i64) -> Result<Keeper> {
+        let mut k = Keeper { park: Park::default(), devices: HashMap::new(), every: 0, run: 0, alive: 0, recheck: true };
+        k.reread(db, now)?;
+        Ok(k)
+    }
+
+    /// Takes in new, changed and removed devices.
+    pub fn reread(&mut self, db: &Connection, now: i64) -> Result<()> {
+        self.every = db::setting_or(db, EVERY.0, EVERY.1)?.clamp(5, 300) * SECOND;
+        self.park = Park::load(db)?;
+        let ids: HashSet<i64> = self.park.assets.iter().map(|a| a.id).collect();
+        let before = self.devices.len();
+        self.devices.retain(|id, _| ids.contains(id));
+        self.recheck |= self.devices.len() != before;
+        for (i, a) in self.park.assets.iter().enumerate() {
+            if self.devices.get(&a.id).is_some_and(|d| d.address == a.address) {
+                continue;
+            }
+            // Another address is another device to ask: what was known about the old one does not hold.
+            let track = db
+                .prepare_cached("SELECT up,since,first_up,usual_ms,slow_since FROM monitor_state WHERE asset=?1 AND address=?2")?
+                .query_row(params![a.id, a.address], |r| {
+                    Ok(Track::restored(r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0), r.get(2)?, r.get(3)?, r.get(4)?))
+                })
+                .unwrap_or_default();
+            // Spread over the round, so that not all are asked in the same moment.
+            let next = now + self.every * (i as i64 % 50) / 50;
+            self.devices.insert(a.id, Device { track, address: a.address.clone(), ip: None, next, asked: false, dirty: true });
+            self.recheck = true;
+        }
+        for (id, usual) in db
+            .prepare_cached("SELECT asset,usual_ms FROM monitor_state")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?
+        {
+            if let Some(d) = self.devices.get_mut(&id) {
+                d.track.usual = usual;
+            }
+        }
+        Ok(())
+    }
+
+    /// Which devices are to be asked now.
+    fn due(&mut self, now: i64) -> Vec<Ask> {
+        self.devices
+            .iter_mut()
+            .filter(|(_, d)| !d.asked && (d.next <= now || d.next > now + self.every))
+            .map(|(id, d)| {
+                d.asked = true;
+                (*id, d.address.clone(), d.ip)
+            })
+            .collect()
+    }
+
+    pub fn answer(&mut self, id: i64, address: &str, at: i64, ms: Option<f64>) {
+        let Some(d) = self.devices.get_mut(&id).filter(|d| d.address == address) else { return };
+        self.recheck |= d.track.answer(at, ms);
+        d.asked = false;
+        d.dirty = true;
+        d.next = at + if d.track.in_doubt() { DOUBT.min(self.every) } else { self.every };
+    }
+
+    /// Writes everything that changed, in one piece.
+    pub fn store(&mut self, db: &mut Connection, now: i64) -> Result<()> {
+        let tx = db.transaction_with_behavior(base::rusqlite::TransactionBehavior::Immediate)?;
+        if self.run == 0 || now - self.alive > GAP || now < self.alive {
+            // After the clock was set back, what is written down must not reach into the future.
+            tx.execute("UPDATE monitor_run SET began=MIN(began,?1), ended=?1 WHERE ended>?1", [now])?;
+            tx.execute("INSERT INTO monitor_run(began,ended) VALUES(?1,?1)", [now])?;
+            self.run = tx.last_insert_rowid();
+            self.recheck = true;
+        } else {
+            tx.execute("UPDATE monitor_run SET ended=?2 WHERE id=?1", [self.run, now])?;
+        }
+        for (id, d) in &mut self.devices {
+            if let Some(m) = d.track.minute_over(now) {
+                tx.prepare_cached("INSERT INTO monitor_minute VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT DO UPDATE SET sent=sent+excluded.sent, lost=lost+excluded.lost, avg_ms=COALESCE((avg_ms+excluded.avg_ms)/2,avg_ms,excluded.avg_ms), max_ms=MAX(COALESCE(max_ms,0),COALESCE(excluded.max_ms,0))")?
+                    .execute(params![m.start, id, m.sent, m.lost, m.avg(), m.avg().map(|_| m.max)])?;
+                d.dirty = true;
+            }
+            if d.dirty {
+                let t = &d.track;
+                tx.prepare_cached("INSERT INTO monitor_state(asset,address,up,since,last_at,last_ms,first_up,slow_since) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT DO UPDATE SET usual_ms=CASE WHEN address=excluded.address THEN usual_ms END, address=excluded.address, up=excluded.up, since=excluded.since, last_at=excluded.last_at, last_ms=excluded.last_ms, first_up=excluded.first_up, slow_since=excluded.slow_since")?
+                    .execute(params![id, d.address, t.up, t.up.map(|_| t.since), (t.last_at > 0).then_some(t.last_at), t.last_ms, t.first_up, t.slow_since])?;
+            }
+        }
+        // A maintenance may begin or end without any answer changing.
+        let maint = self.park.assets.iter().filter_map(|a| a.maint).any(|(a, b)| [a, b].iter().any(|t| (self.alive..=now).contains(t)));
+        if self.recheck || maint {
+            self.faults(&tx, now)?;
+        }
+        tx.commit()?;
+        self.devices.values_mut().for_each(|d| d.dirty = false);
+        (self.recheck, self.alive) = (false, now);
+        Ok(())
+    }
+
+    fn faults(&self, db: &Connection, now: i64) -> Result<()> {
+        let (mut silent, mut answered) = (HashMap::new(), HashSet::new());
+        for a in &self.park.assets {
+            let Some(d) = self.devices.get(&a.id) else { continue };
+            if a.in_maintenance(now) || d.track.up.is_none() {
+                continue;
+            }
+            answered.insert(a.id);
+            if d.track.up == Some(false) {
+                let from = a.maint.filter(|m| m.1 <= now).map_or(d.track.since, |m| m.1.max(d.track.since));
+                silent.insert(a.id, from);
+            }
+        }
+        fault::record(db, now, &self.park, &silent, &answered, |id| self.devices.get(&id).filter(|d| d.track.up == Some(true)).map(|d| d.track.since))
+    }
+}
+
+pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
+    let mut db = db::open(&path)?;
+    let pinger = Arc::new(Pinger::new()?);
+    let mut keeper = Keeper::start(&db, now())?;
+    let (tell, mut told) = mpsc::unbounded_channel();
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut read_at = now();
+    let mut last = read_at;
+    let mut own_fault = String::new();
+    while !*stop.borrow() {
+        tokio::select! {
+            _ = tick.tick() => {
+                let at = now();
+                if at + SECOND < last {
+                    eprintln!("ping: the clock was set back by {} seconds", (last - at) / SECOND);
+                    keeper = block_in_place(|| Keeper::start(&db, at))?;
+                }
+                last = at;
+                if at - read_at >= REREAD || at < read_at {
+                    block_in_place(|| keeper.reread(&db, at))?;
+                    read_at = at;
+                }
+                for (id, address, known) in keeper.due(at) {
+                    let (pinger, tell) = (pinger.clone(), tell.clone());
+                    tokio::spawn(async move {
+                        let ip = resolve(&address, known, at).await;
+                        let ms = match ip { Some((ip, _)) => pinger.ask(ip).await, None => Ok(None) };
+                        let _ = tell.send((id, address, ip, now(), ms));
+                    });
+                }
+                block_in_place(|| keeper.store(&mut db, at))?;
+            }
+            Some((id, address, ip, at, ms)) = told.recv() => {
+                match ms {
+                    Ok(ms) => keeper.answer(id, &address, at, ms),
+                    // Not the device but this computer could not ask. It says nothing about the device.
+                    Err(e) => {
+                        let text = e.to_string();
+                        if text != own_fault { eprintln!("ping: {text}"); own_fault = text; }
+                        if let Some(d) = keeper.devices.get_mut(&id) { d.asked = false; d.next = at + DOUBT; }
+                    }
+                }
+                if let Some(d) = keeper.devices.get_mut(&id).filter(|d| d.address == address) { d.ip = ip; }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A name is looked up every five minutes; while that fails the last known address is used.
+async fn resolve(address: &str, known: Option<(IpAddr, i64)>, at: i64) -> Option<(IpAddr, i64)> {
+    if let Ok(ip) = address.parse() {
+        return Some((ip, at));
+    }
+    if let Some((_, looked)) = known
+        && (0..5 * MINUTE).contains(&(at - looked))
+    {
+        return known;
+    }
+    let found = tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((address, 0))).await;
+    match found {
+        Ok(Ok(mut all)) => all.next().map(|a| (a.ip(), at)).or(known),
+        _ => known,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base::{HOUR, asset};
+
+    fn world(zones: &[(&str, &str, usize)]) -> (Connection, Vec<Vec<i64>>) {
+        let db = db::for_test(&[crate::MODULE]);
+        let mut n = 0;
+        let ids = zones
+            .iter()
+            .map(|(s, z, count)| {
+                let zone = asset::zone(&db, asset::site(&db, s).unwrap(), z).unwrap();
+                (0..*count)
+                    .map(|_| {
+                        n += 1;
+                        asset::add(&db, 0, zone, &format!("d{n}"), &format!("10.0.0.{n}")).unwrap()
+                    })
+                    .collect()
+            })
+            .collect();
+        (db, ids)
+    }
+
+    /// Feeds one answer of every device per 10 seconds, from `from` to `until`.
+    fn feed(k: &mut Keeper, db: &mut Connection, from: i64, until: i64, silent: impl Fn(i64, i64) -> bool) {
+        let mut at = from;
+        while at < until {
+            k.reread(db, at).unwrap();
+            for a in k.park.assets.clone() {
+                k.answer(a.id, &a.address, at, (!silent(a.id, at)).then_some(1.0));
+            }
+            k.store(db, at).unwrap();
+            at += 10_000;
+        }
+    }
+
+    fn faults(db: &Connection) -> Vec<(i64, i64, Option<i64>, bool, String, i64)> {
+        db.prepare("SELECT id,began,ended,major,place,devices FROM monitor_fault ORDER BY id")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    const T: i64 = 1_800_000_000_000;
+
+    #[test]
+    fn a_whole_area_without_an_order_is_one_fault() {
+        let (mut db, ids) = world(&[("A", "x", 4), ("A", "y", 3), ("B", "z", 3)]);
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        let gone = ids[0].clone();
+        feed(&mut k, &mut db, T + 60_000, T + 180_000, |id, _| gone.contains(&id));
+        assert_eq!(faults(&db), [(1, T + 60_000, None, true, "x, A".into(), 4)]);
+        feed(&mut k, &mut db, T + 180_000, T + 240_000, |_, _| false);
+        assert_eq!(faults(&db)[0].2, Some(T + 180_000));
+        let events: Vec<String> =
+            db.prepare("SELECT kind FROM base_event ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(events, ["fault.began", "fault.ended"]);
+    }
+
+    #[test]
+    fn one_device_is_a_small_fault_and_a_critical_one_a_large_one() {
+        let (mut db, ids) = world(&[("A", "x", 4)]);
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        let one = ids[0][0];
+        feed(&mut k, &mut db, T + 60_000, T + 120_000, |id, _| id == one);
+        assert!(!faults(&db)[0].3);
+        feed(&mut k, &mut db, T + 120_000, T + 180_000, |_, _| false);
+        db.execute("UPDATE base_asset SET critical=1 WHERE id=?1", [one]).unwrap();
+        feed(&mut k, &mut db, T + 180_000, T + 240_000, |id, _| id == one);
+        assert!(faults(&db)[1].3);
+    }
+
+    #[test]
+    fn a_device_and_those_behind_it_are_one_fault() {
+        let (mut db, ids) = world(&[("A", "x", 3), ("B", "y", 5)]);
+        // The second area hangs on the first device of the first; one of its devices stays in reach.
+        for id in &ids[1] {
+            asset::set_behind(&db, *id, Some(ids[0][0])).unwrap();
+        }
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        let gone = [ids[0][0], ids[1][0], ids[1][1], ids[1][2]];
+        feed(&mut k, &mut db, T + 60_000, T + 120_000, |id, _| gone.contains(&id));
+        let f = faults(&db);
+        assert_eq!((f.len(), f[0].3, f[0].5, f[0].4.as_str()), (1, true, 4, "A, B"));
+        let front: i64 = db.query_row("SELECT front FROM monitor_fault", [], |r| r.get(0)).unwrap();
+        assert_eq!(front, ids[0][0]);
+    }
+
+    #[test]
+    fn later_devices_join_and_two_faults_become_one() {
+        let (mut db, ids) = world(&[("A", "x", 3), ("A", "y", 3), ("B", "z", 2)]);
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        let (a, b) = (ids[0].clone(), ids[1].clone());
+        feed(&mut k, &mut db, T + 60_000, T + 120_000, |id, _| a[..2].contains(&id));
+        assert_eq!(faults(&db).len(), 2, "two devices that have nothing to do with each other");
+        // The rest of both areas follows: the whole building is away.
+        feed(&mut k, &mut db, T + 120_000, T + 180_000, |id, _| a.contains(&id) || b.contains(&id));
+        let f = faults(&db);
+        assert_eq!((f.len(), f[0].1, f[0].3, f[0].4.as_str(), f[0].5), (1, T + 60_000, true, "A", 6));
+        // Half of it comes back: still the same fault, until the last one is back.
+        feed(&mut k, &mut db, T + 180_000, T + 240_000, |id, _| b.contains(&id));
+        assert_eq!((faults(&db).len(), faults(&db)[0].2), (1, None));
+        feed(&mut k, &mut db, T + 240_000, T + 300_000, |_, _| false);
+        assert_eq!(faults(&db)[0].2, Some(T + 240_000));
+        let open: i64 = db.query_row("SELECT COUNT(*) FROM monitor_loss WHERE ended IS NULL", [], |r| r.get(0)).unwrap();
+        assert_eq!(open, 0);
+    }
+
+    #[test]
+    fn a_restart_during_a_fault_keeps_the_fault() {
+        let (mut db, ids) = world(&[("A", "x", 3), ("B", "z", 2)]);
+        let gone = ids[0].clone();
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        feed(&mut k, &mut db, T + 60_000, T + 120_000, |id, _| gone.contains(&id));
+        drop(k);
+        let mut k = Keeper::start(&db, T + HOUR).unwrap();
+        feed(&mut k, &mut db, T + HOUR, T + HOUR + 60_000, |id, _| gone.contains(&id));
+        assert_eq!(faults(&db), [(1, T + 60_000, None, true, "x, A".into(), 3)]);
+        let runs: i64 = db.query_row("SELECT COUNT(*) FROM monitor_run", [], |r| r.get(0)).unwrap();
+        assert_eq!(runs, 2);
+    }
+
+    #[test]
+    fn a_clock_that_is_set_back_hides_no_loss() {
+        let (mut db, ids) = world(&[("A", "x", 3), ("B", "z", 3)]);
+        let gone = ids[0].clone();
+        let mut k = Keeper::start(&db, T + HOUR).unwrap();
+        feed(&mut k, &mut db, T + HOUR, T + HOUR + 60_000, |_, _| false);
+        assert_eq!(k.due(T).len(), 6, "nobody waits an hour for the next question");
+        let mut k = Keeper::start(&db, T).unwrap();
+        assert_eq!(k.due(T + k.every).len(), 6);
+        feed(&mut k, &mut db, T, T + 60_000, |id, _| gone.contains(&id));
+        assert_eq!(faults(&db), [(1, T, None, true, "x, A".into(), 3)]);
+        let late: i64 = db.query_row("SELECT COUNT(*) FROM monitor_run WHERE began>?1 OR ended>?1", [T + 60_000], |r| r.get(0)).unwrap();
+        assert_eq!(late, 0);
+    }
+
+    #[test]
+    fn maintenance_opens_no_fault_and_its_end_does() {
+        let (mut db, ids) = world(&[("A", "x", 3), ("B", "z", 3)]);
+        let one = ids[0][0];
+        db.execute("UPDATE base_asset SET maint_from=?2, maint_until=?3 WHERE id=?1", params![one, T, T + 120_000]).unwrap();
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 30_000, |_, _| false);
+        feed(&mut k, &mut db, T + 30_000, T + 120_000, |id, _| id == one);
+        assert!(faults(&db).is_empty());
+        feed(&mut k, &mut db, T + 120_000, T + 150_000, |id, _| id == one);
+        assert_eq!((faults(&db).len(), faults(&db)[0].1), (1, T + 120_000));
+        // Maintenance that begins during a loss ends the loss.
+        db.execute("UPDATE base_asset SET maint_from=?2, maint_until=NULL WHERE id=?1", params![one, T + 160_000]).unwrap();
+        feed(&mut k, &mut db, T + 150_000, T + 200_000, |id, _| id == one);
+        assert_eq!(faults(&db)[0].2, Some(T + 160_000));
+    }
+
+    #[test]
+    fn a_removed_or_changed_device_leaves_nothing_open() {
+        for change in ["UPDATE base_asset SET removed=1 WHERE id=?1", "UPDATE base_asset SET address='10.9.9.9' WHERE id=?1"] {
+            let (mut db, ids) = world(&[("A", "x", 3)]);
+            let one = ids[0][0];
+            let mut k = Keeper::start(&db, T).unwrap();
+            feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+            feed(&mut k, &mut db, T + 60_000, T + 120_000, |id, _| id == one);
+            assert_eq!(faults(&db)[0].2, None);
+            db.execute(change, [one]).unwrap();
+            feed(&mut k, &mut db, T + 120_000, T + 150_000, |id, _| id == one);
+            assert_eq!(faults(&db)[0].2, Some(T + 120_000), "{change}");
+        }
+    }
+
+    #[test]
+    fn everything_silent_is_one_fault() {
+        let (mut db, _) = world(&[("A", "x", 3), ("B", "z", 2), ("C", "z", 1)]);
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        feed(&mut k, &mut db, T + 60_000, T + 120_000, |_, _| true);
+        let f = faults(&db);
+        assert_eq!((f.len(), f[0].3, f[0].5, f[0].4.as_str()), (1, true, 6, "A, B (+1)"));
+    }
+
+    #[test]
+    fn a_silent_device_is_asked_again_soon() {
+        let (db, ids) = world(&[("A", "x", 1)]);
+        let mut k = Keeper::start(&db, T).unwrap();
+        assert_eq!(k.due(T + 10_000).len(), 1);
+        assert!(k.due(T + 10_000).is_empty(), "not twice at the same time");
+        k.answer(ids[0][0], "10.0.0.1", T, Some(1.0));
+        assert!(k.due(T + 9_999).is_empty());
+        assert_eq!(k.due(T + 10_000).len(), 1);
+        k.answer(ids[0][0], "10.0.0.1", T + 10_000, None);
+        assert_eq!(k.due(T + 12_000).len(), 1);
+    }
+}

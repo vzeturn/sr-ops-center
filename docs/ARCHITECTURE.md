@@ -1,0 +1,125 @@
+# Architecture note
+
+This is the design; [README](../README.md) says what of it exists today. "Measured" was measured, everything marked "estimate" is one. Contract of a module: [MODULES.md](MODULES.md).
+
+## In one picture
+
+```
+Browser --443 or 3274--> IIS (certificate, Windows sign-in)
+                           |  ASP.NET Core Module, 127.0.0.1 only
+                           v
+                         sr-ops-web.exe  ----+
+                                             +--> data folder (SQLite, encrypted connector secrets)
+                         sr-ops-service.exe -+
+                           |  Windows service: checks, schedules, alerts
+                           v
+                         watched devices, mail, connectors
+```
+
+Two programs from one Rust workspace. The web program may stop at any moment, because IIS recycles and idles its pools; nothing that must run at night lives in it.
+
+## Which way behind IIS
+
+| | ASP.NET Core Module v2 | HttpPlatformHandler 1.2 | Windows service behind ARR |
+|---|---|---|---|
+| Package | Microsoft, kept up to date with .NET (tested: 10.0.16) | Microsoft, last version of 2015 | Microsoft, ARR 3.0 with URL Rewrite 2.1 |
+| Change for the whole server | One module is registered | One module is registered | The proxy must be switched on for the whole server; Microsoft's staff blog stops IIS for the installation |
+| Windows user | Real token, so groups arrive | Real token | Only the name, as text |
+| Live updates in the page | Work (proof) | Reported broken by an 8 KB buffer | Not found in the documentation |
+| Start and stop | IIS starts it, asks it to stop, starts it again | IIS starts it | Independent of IIS |
+
+**Chosen: the ASP.NET Core Module.** The module needs no .NET runtime when it starts a program of another language; the installer is called with the runtime switched off.
+
+**What speaks against it:** Microsoft documents the module for ASP.NET Core programs. That it starts any program which listens on the given port is seen in its source and in our proof, not promised. **Way back:** the web program is an ordinary HTTP server. It can run as a Windows service with ARR in front, at the price of the groups: roles would then be given to single accounts.
+
+### Proof on a real IIS
+Windows Server 2022, workgroup, December 2026, program in `proof/iis`. No check failed.
+
+| Question | Result |
+|---|---|
+| Installing the module while another site is used | 0 of 830 requests failed, IIS not restarted, no restart of Windows wanted |
+| Removing the module while another site is used | 0 of 414 requests failed; one rollback file of the Windows installer waits for the next restart to be deleted |
+| Windows sign-in | User and 9 groups arrive; without sign-in 401 |
+| Forged user header, call around IIS | No effect; refused with 400 |
+| Recycling under load | 0 of 2128 requests failed, a running request was finished, the old program stopped cleanly |
+| Web program killed | Nothing left behind, the next request starts it again |
+| 2000 requests with sign-in | 4.6 ms each, 6.2 MB memory, handles 128 to 134 |
+| Large upload | 20 MB passes, 31 MB is refused by the default limit of IIS |
+
+**Not tested:** Windows Server 2016, 2019 and 2025; a domain with Kerberos and nested groups; a gMSA; the installer itself. The first three belong to the acceptance of release 1. The licence for shipping the module inside our installer must be read before it is packed.
+
+## Monitoring: own checks, Uptime Kuma as a connector
+The product must be complete with ping alone. Everything else is optional and added per device, always with an account that can only read.
+
+| Level | Devices | How it is read | Never |
+|---|---|---|---|
+| 1 | All | Ping; TCP, HTTP, DNS and certificate where a device answers | |
+| 2 | Printers | Status page or SNMP, read only | Settings, address books, stored jobs |
+| 3 | Server hardware | Management interface with a read-only account | Power, console, updates |
+| 4 | Virtual hosts | API with a read-only role | Start, stop, snapshots |
+
+Rules for a device sign-in: it is typed once, stored encrypted, and never shown, logged or exported. The product never tries standard passwords. After one refused sign-in it stops and asks a person, so no account is locked by repeated tries. A self-signed certificate is confirmed once per device and compared afterwards. Few connections, long intervals. The readers are tested with recorded answers and simulators.
+
+The service does all of this itself. Otherwise every customer would need a second machine only for Uptime Kuma, which is what the move to IIS is meant to avoid. Whoever has a Kuma keeps it: the existing client of kuma-dash becomes a connector.
+
+## Database: SQLite, one file on the server
+
+| | SQLite (chosen) | Existing SQL Server |
+|---|---|---|
+| Installation | Nothing to install or to ask for | Database, login and firewall from the administrator first |
+| If SQL Server is down | The dashboard still runs and reports it | The dashboard is down together with what it should report |
+| Import of both old products | Both are SQLite today | Conversion needed |
+| Backup | The service writes a consistent copy each night, normal Windows backup takes it | Backup of the company |
+| Several web servers | Not possible | Possible |
+| Audit | Rights on a folder, our audit log | Tools known to auditors |
+
+The second line decides. One storage layer in the code, no second database "for later". **Limit:** one server per installation; the need for two web servers at once would reopen this decision.
+
+## Running cost for 500 devices
+Assumption: 500 devices with 3 checks each, every minute, so 1500 results a minute.
+
+| | Value | Basis |
+|---|---|---|
+| Raw results | 36 MB a day, about 500 MB for 14 days | Measured, SQLite 3.51 on a desktop computer |
+| Hourly figures for 13 months | 364 MB | Measured |
+| Disk in all, with a week of nightly copies | about 7 GB | Estimate: under 1 GB times 8 |
+| Overview from the state table | under 1 ms | Measured, query only |
+| Availability of one month, all 1500 checks | 0.8 s | Measured; the report will need a daily table or a cache |
+| Processor for storing | 4 s for a whole day in one piece | Measured; written minute by minute it is more |
+| Memory of both programs | under 200 MB | Estimate; the empty proof program needs 6.2 MB |
+| Processor in all | under 5 percent of one core | Estimate, to be measured in release 1 with 500 simulated devices |
+| Licences and cloud | 0 | Runs on the present Windows Server |
+
+## Modules
+Every module is a crate that hands the base one description: name, menu entry, pages, rights, tables with migrations, jobs, overview tiles, search, report parts and links to assets. The base has a list of these descriptions and knows no module by name. All are compiled in; no foreign code is loaded at run time.
+
+- **Switched off:** no menu entry, no pages, no jobs. The data stays.
+- **Fault in a module:** a page answers with an error in its own frame, a job is stopped and tried again later with growing pauses, and the overview says which module is not well. A crash of a whole program is caught by IIS or by the service control manager.
+- **Tables:** a module writes only its own tables, whose names start with its own name, and points to assets by their id.
+- **Proof:** the tests contain a third, tiny module. If adding it needs a change in the base, the test fails.
+
+## Sign-in and rights
+- Windows sign-in through IIS. A role (administrator, operator, reader) is given to existing Windows groups, local groups of the server or single accounts, so no new group is needed; every page and call is checked at the server.
+- One local emergency administrator for the day the domain is down. The last administrator cannot be removed.
+- During setup nothing is locked. The strict rules begin with "Hoàn tất cài đặt".
+
+## For the security team
+
+| Subject | Planned |
+|---|---|
+| Accounts | One service account for both programs, gMSA possible, not an administrator |
+| Folders | Program folder: read only. Data folder: only this account and administrators |
+| Incoming | 443 with the host name, or 3274. If the port is taken, the installer names the program and offers another |
+| Between IIS and the program | 127.0.0.1 only, with a pairing secret that is new at every start |
+| Outgoing | Only the watched devices, the mail server and connectors that were switched on. No call to the internet |
+| Secrets of connectors | Encrypted in the data folder with the key protected by Windows |
+| Watched systems | Read only in the first releases |
+| Logs | Windows Event Log for operation; the audit log in the product for who did what |
+
+The page "for auditors" in the product is written from this table and from the real installation, not by hand.
+
+## Wall pages
+The address of a TV belongs to one screen, reads only, works only from the internal network and can be withdrawn; an open page then closes at once. It carries counts and the names of buildings, never addresses, accounts or the names of devices.
+
+## Installer
+`sr-ops-center-<version>-x64.msi`, works without internet. It first checks Windows version, IIS and its Windows sign-in, the module, the port and free disk space, and names what is missing before it changes anything. An update makes a copy of the data first and goes back to it if the new version does not start. Removing the product removes its own site, pool and service; the module stays if another site uses it.

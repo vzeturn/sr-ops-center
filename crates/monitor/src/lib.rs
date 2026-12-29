@@ -1,0 +1,57 @@
+//! Monitoring with ping alone: which device answers, how fast, and which silent devices are one fault.
+
+mod engine;
+mod fault;
+mod figures;
+mod pages;
+mod ping;
+mod track;
+
+use base::{
+    HOUR, MINUTE, Module,
+    job::{Job, Work},
+    wall::{Page, Part},
+};
+
+pub const MODULE: Module = Module {
+    id: "monitor",
+    name: ("Giám sát", "Monitoring"),
+    migrations: &[TABLES],
+    wall: Some(Part {
+        pages: &[
+            Page { id: "infra", name: pages::INFRA, usual: true, build: pages::infra },
+            Page { id: "links", name: pages::LINKS, usual: true, build: pages::links },
+            Page { id: "stable", name: pages::STABLE, usual: true, build: pages::stable },
+        ],
+        script: include_str!("../static/wall.js"),
+        style: include_str!("../static/wall.css"),
+        today: Some(pages::today),
+        alarm: Some(pages::alarm),
+        steps: None,
+        seen: Some(pages::seen),
+    }),
+    jobs: &[
+        Job { name: "monitor.ping", every: 0, work: Work::Always(|path, stop| Box::pin(engine::run(path, stop))) },
+        Job { name: "monitor.usual", every: 10 * MINUTE, work: Work::Short(figures::learn_usual) },
+        Job { name: "monitor.tidy", every: HOUR, work: Work::Short(figures::tidy) },
+    ],
+};
+
+/// Settings of this module, with the value when nothing was entered.
+pub const EVERY: (&str, i64) = ("monitor.every_seconds", 10);
+pub const TARGET: (&str, f64) = ("monitor.target_percent", 99.5);
+
+const TABLES: &str = "
+CREATE TABLE monitor_state(
+  asset INTEGER PRIMARY KEY, address TEXT NOT NULL, up INTEGER, since INTEGER, last_at INTEGER, last_ms REAL,
+  first_up INTEGER, usual_ms REAL, slow_since INTEGER) STRICT;
+CREATE TABLE monitor_minute(minute INTEGER NOT NULL, asset INTEGER NOT NULL, sent INTEGER NOT NULL, lost INTEGER NOT NULL, avg_ms REAL, max_ms REAL, PRIMARY KEY(minute, asset)) STRICT, WITHOUT ROWID;
+CREATE TABLE monitor_hour(hour INTEGER NOT NULL, asset INTEGER NOT NULL, sent INTEGER NOT NULL, lost INTEGER NOT NULL, avg_ms REAL, max_ms REAL, PRIMARY KEY(hour, asset)) STRICT, WITHOUT ROWID;
+CREATE TABLE monitor_fault(id INTEGER PRIMARY KEY, began INTEGER NOT NULL, ended INTEGER, front INTEGER, major INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL, devices INTEGER NOT NULL) STRICT;
+CREATE INDEX monitor_fault_began ON monitor_fault(began);
+CREATE TABLE monitor_fault_zone(fault INTEGER NOT NULL REFERENCES monitor_fault(id) ON DELETE CASCADE, zone INTEGER NOT NULL, PRIMARY KEY(fault, zone)) STRICT, WITHOUT ROWID;
+CREATE TABLE monitor_loss(id INTEGER PRIMARY KEY, asset INTEGER NOT NULL, fault INTEGER NOT NULL REFERENCES monitor_fault(id), began INTEGER NOT NULL, ended INTEGER) STRICT;
+CREATE INDEX monitor_loss_open ON monitor_loss(asset) WHERE ended IS NULL;
+CREATE INDEX monitor_loss_began ON monitor_loss(began);
+CREATE TABLE monitor_run(id INTEGER PRIMARY KEY, began INTEGER NOT NULL, ended INTEGER NOT NULL) STRICT;
+";

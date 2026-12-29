@@ -1,0 +1,49 @@
+//! The base every module stands on. It holds a list of descriptions and knows no module by name.
+
+pub mod asset;
+pub mod db;
+pub mod job;
+pub mod net;
+pub mod screen;
+pub mod text;
+pub mod wall;
+pub mod web;
+
+pub use anyhow::{Result, anyhow, bail};
+pub use rusqlite;
+pub use serde_json::{self, Value, json};
+pub use text::Lang;
+
+use rusqlite::Connection;
+
+/// Name of the product; the working name stands in this one place.
+pub const PRODUCT: &str = "SR Ops Center";
+
+/// What a module hands to the base. A field that a module does not need stays `None` or empty.
+pub struct Module {
+    /// Short name; the tables of the module start with it.
+    pub id: &'static str,
+    /// Vietnamese and English.
+    pub name: (&'static str, &'static str),
+    /// One SQL text per step. A step that was released is never changed.
+    pub migrations: &'static [&'static str],
+    pub wall: Option<wall::Part>,
+    pub jobs: &'static [job::Job],
+}
+
+/// What a page or a job is called with: one moment and one state of the data for everything it asks.
+pub struct Ctx<'a> {
+    pub db: &'a Connection,
+    pub now: i64,
+    pub lang: Lang,
+}
+
+/// Milliseconds since 1970.
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
+}
+
+pub const SECOND: i64 = 1000;
+pub const MINUTE: i64 = 60 * SECOND;
+pub const HOUR: i64 = 60 * MINUTE;
+pub const DAY: i64 = 24 * HOUR;
