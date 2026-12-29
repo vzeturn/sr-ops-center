@@ -137,9 +137,9 @@ Written before the code. The name in square brackets is the test that holds the 
 ## Faults one after the other
 116. A device that has been dead for longer than 15 minutes has no part in a fault of today: every large fault is a new one, is told, and ends by itself. [monitor: a_device_dead_for_days_has_no_part_in_the_fault_of_today]
 117. Two minutes after the last device came back, the few that stay away are a fault of their own, and the large one is over: the TV is not red for days. Also when the service restarts in between. [monitor: what_stays_away_after_a_large_fault_is_a_fault_of_its_own]
-122. A device that comes and goes inside a large fault belongs to it: nothing ends and begins again. The large fault goes on while more than half of it is away; a single later loss in that area is no large fault. [monitor: a_device_that_comes_and_goes_does_not_end_and_begin_a_large_fault]
-123. An important device that stays away does not keep the fault of the whole network open; it is a large fault of its own. [monitor: a_large_fault_with_less_than_half_of_it_left_is_over_also_with_an_important_device]
-124. When two faults become one, no device stays behind in the one that is gone. [monitor: a_fault_that_goes_into_another_one_leaves_no_part_behind]
+122. A device that comes and goes inside a large fault belongs to it: nothing ends and begins again. The large fault goes on while more than half of it is away; a single later loss in that area is no large fault, but several that leave nothing standing are one. [monitor: several_that_leave_nothing_standing_are_a_large_fault_and_one_is_not, a_device_that_comes_and_goes_does_not_end_and_begin_a_large_fault]
+123. An important device that stays away does not keep the fault of the whole network open; it is a large fault of its own, once and not again when the one behind it is back. [monitor: an_important_device_stays_one_fault_when_the_one_behind_it_is_back, a_large_fault_with_less_than_half_of_it_left_is_over_also_with_an_important_device]
+124. When two faults become one, no device stays behind in the one that is gone, and its number is never given to another fault, so every fault has its incident. [monitor: a_fault_that_goes_into_another_one_leaves_no_part_behind]
 
 ## Ports and web pages
 118. The address alone says how a device is asked; an account, a space, a line break, a ?, a # or a port that is none is refused, in the form, in a list and from Uptime Kuma. [base: the_address_says_how_a_device_is_asked; web: a_device_through_its_whole_life]

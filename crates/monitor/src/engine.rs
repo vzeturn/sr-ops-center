@@ -547,6 +547,43 @@ mod tests {
         assert_eq!(left, [(far, 2.max(faults(&db).last().unwrap().0))]);
         feed(&mut k, &mut db, T + 12 * MINUTE, T + 13 * MINUTE, |_, _| false);
         assert!(faults(&db).iter().all(|f| f.2.is_some()));
+        // The number of the one that is gone is not given to another fault, also after an update from the first version.
+        let numbers = |db: &Connection| -> Vec<String> {
+            db.prepare("SELECT ref FROM base_event WHERE kind='fault.began'").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+        };
+        for again in 0..2 {
+            db.execute("DELETE FROM base_setting WHERE key='monitor.last_fault' AND ?1=0", [again]).unwrap();
+            db.execute_batch("DELETE FROM monitor_loss; DELETE FROM monitor_fault;").unwrap();
+            let at = T + (20 + again * 10) * MINUTE;
+            feed(&mut k, &mut db, at, at + MINUTE, |id, _| id == a);
+            feed(&mut k, &mut db, at + MINUTE, at + 2 * MINUTE, |_, _| false);
+        }
+        let all = numbers(&db);
+        assert_eq!(all.iter().collect::<HashSet<_>>().len(), all.len(), "{all:?}");
+    }
+
+    #[test]
+    fn several_that_leave_nothing_standing_are_a_large_fault_and_one_is_not() {
+        let (mut db, ids) = world(&[("A", "x", 10), ("B", "z", 3)]);
+        let (first, rest) = (ids[0][..6].to_vec(), ids[0][6..].to_vec());
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + MINUTE, |_, _| false);
+        feed(&mut k, &mut db, T + MINUTE, T + 30 * MINUTE, |id, _| first.contains(&id));
+        feed(&mut k, &mut db, T + 30 * MINUTE, T + 35 * MINUTE, |id, _| first.contains(&id) || rest.contains(&id));
+        assert_eq!(faults(&db).iter().filter(|f| f.3).map(|f| (f.1, f.5)).collect::<Vec<_>>(), [(T + 30 * MINUTE, 4)]);
+    }
+
+    #[test]
+    fn an_important_device_stays_one_fault_when_the_one_behind_it_is_back() {
+        let (mut db, ids) = world(&[("A", "x", 4), ("B", "z", 3)]);
+        let (switch, behind) = (ids[0][0], ids[0][1]);
+        db.execute("UPDATE base_asset SET critical=1 WHERE id=?1", [switch]).unwrap();
+        db.execute("UPDATE base_asset SET behind=?1 WHERE id=?2", [switch, behind]).unwrap();
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + MINUTE, |_, _| false);
+        feed(&mut k, &mut db, T + MINUTE, T + 5 * MINUTE, |id, _| id == switch || id == behind);
+        feed(&mut k, &mut db, T + 5 * MINUTE, T + 20 * MINUTE, |id, _| id == switch);
+        assert_eq!((faults(&db).len(), faults(&db)[0].2, told(&db, "fault.ended")), (1, None, 0));
     }
 
     #[test]
