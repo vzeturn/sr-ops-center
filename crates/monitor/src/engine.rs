@@ -251,9 +251,12 @@ async fn resolve(address: &str, known: Option<Found>, at: i64) -> Option<Found> 
     {
         return known;
     }
-    static TURNS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(64)));
+    // Names with a known address have turns of their own: one that moved is not kept waiting by names that nobody knows.
+    static NEW: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(48)));
+    static KNOWN: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(16)));
+    let turns = if known.is_some() { &*KNOWN } else { &*NEW };
     let name = address.to_string();
-    look_up(known, at, TURNS.clone(), async move { Ok(tokio::net::lookup_host((name, 0)).await?.map(|a| a.ip()).collect()) }).await
+    look_up(known, at, turns.clone(), async move { Ok(tokio::net::lookup_host((name, 0)).await?.map(|a| a.ip()).collect()) }).await
 }
 
 /// Looking up holds a thread until the system gives up, also when nobody waits any more. Some hundred names without an answer

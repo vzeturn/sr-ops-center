@@ -55,12 +55,7 @@ pub const KINDS: [Kind; 5] = [
             Field { key: "from", name: ("Người gửi", "From"), need: true, ..FIELD },
             Field { key: "host", name: ("Máy chủ thư (SMTP)", "Mail server (SMTP)"), need: true, ..FIELD },
             Field {
-                key: "port",
-                usual: "587",
-                name: ("Cổng", "Port"),
-                hint: ("Thường là 587, 465 hoặc 25.", "Usually 587, 465 or 25."),
-                need: true,
-                ..FIELD
+                key: "port", usual: "587", name: ("Cổng", "Port"), hint: ("Thường là 587, 465 hoặc 25.", "Usually 587, 465 or 25."), need: true, ..FIELD
             },
             Field {
                 key: "tls",

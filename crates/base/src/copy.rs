@@ -154,22 +154,42 @@ pub fn back_at(file: &Path, modules: &[crate::Module], from: &Path, now: i64) ->
         why.downcast_ref::<rusqlite::Error>().and_then(rusqlite::Error::sqlite_error_code).is_some_and(|c| matches!(c, DatabaseCorrupt | NotADatabase));
     anyhow::ensure!(damaged, "{} cannot be opened: {why:#}", file.display());
     let before = before(file.parent().ok_or_else(|| anyhow::anyhow!("no folder"))?, now);
-    fs::create_dir_all(&before)?;
-    let parts = ["-wal", "-shm", ""].map(|end| (PathBuf::from(format!("{}{end}", file.display())), before.join(format!("damaged.db{end}"))));
-    let bring_back = || parts.iter().filter(|(_, there)| there.is_file()).try_for_each(|(here, there)| fs::rename(there, here));
-    // The data itself goes last: as long as it is there, nothing new was begun.
+    let beside = |end: &str| PathBuf::from(format!("{}{end}", file.display()));
+    // The new data is made beside the damaged one. Until it is complete nothing is moved.
+    let fresh = [beside(".new-wal"), beside(".new-shm"), beside(".new")];
+    let clear = || fresh.iter().filter(|f| f.is_file()).try_for_each(fs::remove_file);
+    clear()?;
+    let made = db::open(&fresh[2]).and_then(|mut db| {
+        put(&mut db, modules, &source(modules, from)?, from, now)?;
+        // One file, without a journal beside it.
+        db.pragma_update_and_check(None, "journal_mode", "DELETE", |_| Ok(()))?;
+        Ok(())
+    });
+    if let Err(e) = made {
+        let _ = clear();
+        return Err(e);
+    }
+    // A folder that is there belongs to an earlier way back.
+    let folder = fs::create_dir_all(before.parent().unwrap_or(&before)).and_then(|()| fs::create_dir(&before));
+    if let Err(e) = folder {
+        let _ = clear();
+        anyhow::bail!("{} cannot be made, start this again: {e}", before.display());
+    }
+    let parts = ["-wal", "-shm", ""].map(|end| (beside(end), before.join(format!("damaged.db{end}"))));
+    let bring_back = |why: String| {
+        let _ = clear();
+        match parts.iter().filter(|(_, there)| there.is_file()).try_for_each(|(here, there)| fs::rename(there, here)) {
+            Ok(()) => anyhow::anyhow!("{why}"),
+            Err(e) => anyhow::anyhow!("{why}. The damaged files are in {} and could not be put back: {e}", before.display()),
+        }
+    };
     for (here, there) in parts.iter().filter(|(here, _)| here.is_file()) {
         if let Err(e) = fs::rename(here, there) {
-            bring_back()?;
-            anyhow::bail!("{} is in use. Stop the service and the application pool and start this again: {e}", here.display());
+            return Err(bring_back(format!("{} is in use. Stop the service and the application pool and start this again: {e}", here.display())));
         }
     }
-    if let Err(e) = db::open(file).and_then(|mut db| put(&mut db, modules, &source(modules, from)?, from, now)) {
-        for (here, _) in &parts {
-            let _ = fs::remove_file(here);
-        }
-        bring_back()?;
-        return Err(e);
+    if let Err(e) = fs::rename(&fresh[2], file) {
+        return Err(bring_back(format!("the new data cannot be put in its place: {e}")));
     }
     Ok(before.join("damaged.db"))
 }
@@ -354,8 +374,22 @@ mod tests {
             fs::write(f.0.join("strange.db"), "no database").unwrap();
             assert!(back_at(&path, &[], &f.0.join("strange.db"), now).is_err());
             assert_eq!(fs::read(&path).unwrap(), bytes);
+            // A journal of the damaged data gets nowhere near the new data. SQLite itself puts it away while it tries to open the file.
+            let wal = f.0.join("sr-ops-center.db-wal");
+            fs::write(&wal, "journal").unwrap();
+            fs::write(f.0.join("sr-ops-center.db.new"), "left over from a try that was cut off").unwrap();
             let kept = back_at(&path, &[], &copy, now + 5000).unwrap();
-            assert_eq!(fs::read(kept).unwrap(), bytes, "the damaged file is kept as it was");
+            assert_eq!(fs::read(&kept).unwrap(), bytes, "the damaged file is kept as it was");
+            if n < 2 {
+                assert!(!wal.exists());
+                assert!(!f.0.join("sr-ops-center.db.new").exists());
+                // The same name again: what was kept is not written over.
+                fs::write(&path, &bytes).unwrap();
+                assert!(back_at(&path, &[], &copy, now + 5000).is_err());
+                assert_eq!((fs::read(&path).unwrap() == bytes, fs::read(&kept).unwrap() == bytes), (true, true), "nothing was moved");
+                assert!(!f.0.join("sr-ops-center.db.new").exists());
+                back_at(&path, &[], &copy, now + 9000).unwrap();
+            }
             let db = db::open(&path).unwrap();
             assert_eq!(db.query_row("SELECT COUNT(*) FROM base_site", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
         }

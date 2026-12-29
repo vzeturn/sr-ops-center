@@ -399,7 +399,7 @@ fn case(v: &Visit) -> Result<Answer> {
                     "{}{}{}{}",
                     hidden("id", k.id),
                     area("text", &say!(v, "Đã thấy hoặc đã làm gì", "What was seen or done"), ""),
-                    if linked(v, &k)? { too("too", say!(v, "Ghi cả vào phiếu", "Write it into the ticket too")) } else { Html::new() },
+                    if linked(v, &k)? { too(true, say!(v, "Ghi cả vào phiếu", "Write it into the ticket too")) } else { Html::new() },
                     button(&say!(v, "Ghi", "Write"), false)
                 ),
             ),
@@ -446,8 +446,9 @@ fn linked(v: &Visit, k: &Full) -> Result<bool> {
     Ok(!k.ticket_link.is_empty() && tickets(v)?)
 }
 
-fn too(name: &str, text: String) -> Html {
-    html!("<label class=\"tick\"><input type=\"checkbox\" name=\"{}\" value=\"1\" checked>{}</label>", name, text)
+fn too(on: bool, text: String) -> Html {
+    let on = if on { html!(" checked") } else { Html::new() };
+    html!("<label class=\"tick\"><input type=\"checkbox\" name=\"too\" value=\"1\"{}>{}</label>", on, text)
 }
 
 /// Tells the ticket what a person wrote, if the person wants that.
@@ -538,8 +539,16 @@ fn work(v: &Visit, k: &Full) -> Result<Html> {
         ));
     }
     let fixed = area("solution", &say!(v, "Cách khắc phục", "Solution"), &k.solution);
+    // While the devices are still silent, a solution is only what somebody thinks.
     let fixed = if linked(v, k)? {
-        html!("{}{}", fixed, too("too", say!(v, "Chuyển phiếu sang đã khắc phục với nội dung này", "Set the ticket to resolved with this text")))
+        html!(
+            "{}{}",
+            fixed,
+            too(
+                k.ended.is_some() || k.reference.is_none(),
+                say!(v, "Chuyển phiếu sang đã khắc phục với nội dung này", "Set the ticket to resolved with this text")
+            )
+        )
     } else {
         fixed
     };

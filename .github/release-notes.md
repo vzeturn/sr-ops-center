@@ -1,11 +1,11 @@
 **A release to try, not the complete release 1.** Install it on a server on which nothing depends on it yet.
 
 ## What it does
-One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, incidents, risk register with Excel, alerts by mail, Teams, Telegram and webhook, a copy of the data every night, pages for a TV on the wall, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
+One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, incidents, risk register with Excel, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
 
 ## What is not in it yet
 - A **map of the network**
-- Tickets in **ServiceNow**
+- A page for auditors
 
 ## Before you install
 - Windows Server 2022 or 2025, 64 bit, with IIS. No internet needed on the server.

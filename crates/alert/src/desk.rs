@@ -213,7 +213,8 @@ fn ways(v: &Visit) -> Result<Answer> {
         };
         rows.push(row(&[two(link(&format!("/alert/way/{}", w.id), &w.name), &kind_name(v, &w.kind)), plain(&w.shown), plain(&what), two(mark.html(), &why)]));
     }
-    let add: Html = KINDS.iter().map(|k| link_button(&format!("/alert/new?kind={}", k.id), v.lang.pick(k.name))).collect();
+    let one = all(v)?.iter().any(|w| w.kind == SNOW);
+    let add: Html = KINDS.iter().filter(|k| k.id != SNOW || !one).map(|k| link_button(&format!("/alert/new?kind={}", k.id), v.lang.pick(k.name))).collect();
     type Sent = (String, i64, String, String, Option<i64>, Option<i64>, i64, Option<String>);
     let sent: Vec<Sent> = v
         .db

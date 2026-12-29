@@ -100,6 +100,12 @@ Every module is a crate that hands the base one description: name, menu entry, p
 - **Tables:** a module writes only its own tables, whose names start with its own name, and points to assets by their id.
 - **Proof:** the tests contain a third, tiny module. If adding it needs a change in the base, the test fails.
 
+## Tickets in ServiceNow
+- One way to alert is ServiceNow, by its Table API (`incident`), with an account or OAuth client credentials. It uses the same queue as the others, so a ticket waits while ServiceNow is away.
+- One incident is one ticket. It is made with a mark in `correlation_id` and looked for by that mark before anything is made, so a lost answer makes no second one. The mark never changes, also when faults are joined.
+- The module of incidents and this one know each other only by events: `incident.ticket`, `incident.note`, `incident.resolve` go there, `ticket.seen` with number, state and assignee comes back.
+- The account needs to read, create and change `incident`, with `correlation_id` readable. A test only reads.
+
 ## Sign-in and rights
 - Windows sign-in through IIS. A role (administrator, operator, reader) is given to existing Windows groups, local groups of the server or single accounts, so no new group is needed; every page and call is checked at the server.
 - One local emergency administrator for the day the domain is down. The last administrator cannot be removed.
@@ -113,7 +119,7 @@ Every module is a crate that hands the base one description: name, menu entry, p
 | Folders | Program folder: read only. Data folder: only this account and administrators |
 | Incoming | 443 with the host name, or 3274. If the port is taken, the installer names the program and offers another |
 | Between IIS and the program | 127.0.0.1 only, with a pairing secret that is new at every start |
-| Outgoing | Only the watched devices, and the mail server, Teams, Telegram or webhook that an administrator entered. Nothing else calls the internet. A message names the area, the number of devices and the time; names of devices only if that was chosen |
+| Outgoing | Only the watched devices, and the mail server, Teams, Telegram, webhook or ServiceNow that an administrator entered. Nothing else calls the internet. A message names the area, the number of devices and the time; names of devices only if that was chosen |
 | Passwords and tokens for alerts | Sealed by Windows for this server (DPAPI, key of the machine) in the data folder, which only the accounts of the product and administrators open. Never shown again, not in the log and not in an error. A copy of the data on another server cannot read them |
 | Watched systems | Read only in the first releases |
 | Logs | Files in the data folder for operation (`log`), what the service manager and IIS report in the Windows Event Log; the audit log in the product for who did what |
