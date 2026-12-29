@@ -366,6 +366,13 @@ pub fn two(first: Html, second: &str) -> Html {
     if second.is_empty() { first } else { html!("{}<br><span class=\"sub\">{}</span>", first, second) }
 }
 
+/// A bar over the width of its cell. Its parts are given by place, width (of 1000) and class.
+pub fn strip(text: &str, parts: impl Iterator<Item = (f64, f64, &'static str)>) -> Html {
+    let parts: Html =
+        parts.map(|(x, w, class)| html!("<rect class=\"{}\" x=\"{}\" width=\"{}\" height=\"16\"/>", class, format!("{x:.1}"), format!("{w:.1}"))).collect();
+    html!("<svg class=\"strip\" viewBox=\"0 0 1000 16\" preserveAspectRatio=\"none\" role=\"img\" aria-label=\"{}\">{}</svg>", text, parts)
+}
+
 /// A table with its headings, or a sentence when there is nothing to show.
 pub fn table(heads: &[&str], rows: Vec<Html>, nothing: &str) -> Html {
     if rows.is_empty() {

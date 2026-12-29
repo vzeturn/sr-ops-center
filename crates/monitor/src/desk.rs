@@ -25,6 +25,7 @@ pub const DESK: Part = Part {
         View { path: "map", menu: Some(("Sơ đồ mạng", "Network map")), need: Role::Reader, build: crate::map::map },
         View { path: "fault", menu: None, need: Role::Reader, build: fault },
         View { path: "report", menu: Some(("Báo cáo sẵn sàng", "Availability")), need: Role::Reader, build: report },
+        View { path: "trend", menu: Some(("Xu hướng", "Trends")), need: Role::Reader, build: crate::trend::trend },
         View { path: "export", menu: None, need: Role::Reader, build: export },
     ],
     figures: Some(for_overview),
@@ -297,7 +298,7 @@ fn chosen(v: &Visit) -> Result<Report> {
     Ok(Report { back, month: text::local(from).format("%Y-%m").to_string(), from, until, all, without })
 }
 
-fn percent(v: &Visit, m: Month) -> String {
+pub fn percent(v: &Visit, m: Month) -> String {
     m.share().map_or_else(|| "–".into(), |s| v.lang.percent(s))
 }
 

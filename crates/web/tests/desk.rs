@@ -584,6 +584,66 @@ async fn a_strange_map_does_no_harm() {
 }
 
 #[tokio::test]
+async fn trends_show_the_loss_and_what_was_before() {
+    let s = small_network().await;
+    let page = get(&s, "reader", "/monitor/trend").await.body;
+    assert!(page.contains("trước đó chưa có số liệu") && page.contains("Chưa có số liệu trong khoảng này"), "{page}");
+    // Ten days measured. Device 3 was away for six hours three days ago, in one fault.
+    let (t, hour) = (now(), base::HOUR);
+    let db = s.db();
+    db.execute("INSERT INTO monitor_run(began,ended) VALUES(?1,?2)", [t - 240 * hour, t]).unwrap();
+    db.execute("UPDATE monitor_state SET up=1,first_up=?1,since=?1", [t - 240 * hour]).unwrap();
+    db.execute("INSERT INTO monitor_fault(id,began,ended,place,devices) VALUES(1,?1,?2,'Office',1)", [t - 72 * hour, t - 66 * hour]).unwrap();
+    db.execute("INSERT INTO monitor_loss(asset,fault,began,ended) VALUES(3,1,?1,?2)", [t - 72 * hour, t - 66 * hour]).unwrap();
+    db.execute("INSERT INTO monitor_hour SELECT ?1,id,360,0,id*10.0,id*10.0 FROM base_asset", [(t - 20 * hour).div_euclid(hour) * hour]).unwrap();
+    let show = async |days: u8| get(&s, "reader", &format!("/monitor/trend?days={days}")).await.body.replace('\u{a0}', " ");
+    let page = show(7).await;
+    // Five devices for 168 hours, six hours of them lost: 99.2857, never rounded up.
+    assert!(page.contains("<strong>99,28%</strong>") && page.contains("trước đó 100%"), "{page}");
+    assert!(page.contains("<strong>1</strong>") && page.contains("<strong>6 giờ</strong>"), "{page}");
+    assert_eq!(page.matches("class=\"gone\"").count(), 1);
+    assert!(page.contains("Thường là 30 ms; cao nhất 50 ms."), "{page}");
+    let page = show(1).await;
+    assert!(page.contains("<strong>100%</strong>") && page.contains("<strong>0</strong>") && page.contains("Không thiết bị nào mất kết nối."), "{page}");
+}
+
+#[tokio::test]
+async fn months_of_incidents_and_risks() {
+    let s = site(true, None).await;
+    let (t, minute) = (now(), base::MINUTE);
+    let db = s.db();
+    // Level 1 has 240 minutes. One in time, one late, one open within its limit, one that was joined to another.
+    for (id, began, ended, joined) in [(1, 60, Some(30), None), (2, 400, Some(10), None), (3, 5, None, None), (4, 50, Some(40), Some("1"))] {
+        db.execute(
+            "INSERT INTO incidents_case(id,place,severity,began,taken,taken_by,ended,joined) VALUES(?1,'x',1,?2,?2+?5,'an',?3,?4)",
+            base::rusqlite::params![id, t - began * minute, ended.map(|e: i64| t - e * minute), joined, 2 * minute],
+        )
+        .unwrap();
+    }
+    let page = get(&s, "reader", "/incidents/months").await.body.replace('\u{a0}', " ");
+    let all: i64 = page.split("aria-label=\"").filter_map(|p| p.split_once(" sự cố,")?.0.parse::<i64>().ok()).sum();
+    assert_eq!(all, 3, "{page}");
+    // In the first hours of a month the older ones are in the month before.
+    if base::text::month_start(t, 0) < t - 400 * minute {
+        assert!(page.contains("<td>50,00%</td>") && page.contains("<td>2 phút</td>"), "{page}");
+    }
+    let day = |back: u32, more: i64| base::text::local(base::text::month_start(t, back) + more * base::DAY).format("%Y-%m-%d").to_string();
+    for (code, status, identified, closed) in
+        [("a", "open", day(3, 1), None), ("b", "closed", day(3, 2), Some(day(1, 3))), ("c", "closed", day(14, 0), Some(day(13, 0)))]
+    {
+        db.execute(
+            "INSERT INTO risk_item(code,title,il,ii,rl,ri,status,identified,closed) VALUES(?1,'x',3,3,2,2,?2,?3,?4)",
+            base::rusqlite::params![code, status, identified, closed],
+        )
+        .unwrap();
+    }
+    let page = get(&s, "reader", "/risk/months").await.body.replace('\u{a0}', " ");
+    let rows: Vec<Vec<&str>> = page.split("<tr>").skip(2).map(|r| r.split("<td>").skip(2).take(3).map(|c| c.split('<').next().unwrap()).collect()).collect();
+    assert_eq!(rows[..5], [["0", "0", "1"], ["0", "1", "1"], ["0", "0", "2"], ["2", "0", "2"], ["0", "0", "0"]], "{page}");
+    assert_eq!(rows.len(), 12);
+}
+
+#[tokio::test]
 async fn an_incident_that_a_person_opens_and_closes() {
     let s = site(true, Some("ok")).await;
     let open = async |body: &str| post(&s, "operator", "/incidents/open", body).await;

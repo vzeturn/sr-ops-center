@@ -19,6 +19,7 @@ pub const DESK: Part = Part {
         View { path: "list", menu: Some(("Sự cố", "Incidents")), need: Role::Reader, build: list },
         View { path: "case", menu: None, need: Role::Reader, build: case },
         View { path: "new", menu: None, need: Role::Operator, build: new },
+        View { path: "months", menu: None, need: Role::Reader, build: months },
         View { path: "export", menu: None, need: Role::Reader, build: export },
     ],
     acts: &[
@@ -254,7 +255,8 @@ fn list(v: &Visit) -> Result<Answer> {
         button(&say!(v, "Lọc", "Filter"), false)
     );
     let again = query(&[("q", v.sent.get("q")), ("state", v.sent.get("state")), ("days", days)]);
-    let mut right = link_button(&format!("/incidents/export?{again}"), &say!(v, "Xuất danh sách", "Export the list"));
+    let mut right = link_button("/incidents/months", &say!(v, "Theo tháng", "By month"));
+    right.push(link_button(&format!("/incidents/export?{again}"), &say!(v, "Xuất danh sách", "Export the list")));
     if v.may(Role::Operator) {
         right.push(link_button("/incidents/new", &say!(v, "Mở sự cố", "Open an incident")));
     }
@@ -272,6 +274,61 @@ fn list(v: &Visit) -> Result<Answer> {
             find,
             table(&heads.each_ref().map(String::as_str), rows, &nothing)
         ),
+        ..Page::default()
+    }))
+}
+
+/// How quickly incidents were taken and ended, month by month.
+fn months(v: &Visit) -> Result<Answer> {
+    let all = load(v, "began>=?1", [text::month_start(v.now, 11)])?;
+    let average = |of: Vec<i64>| if of.is_empty() { "–".into() } else { v.lang.span(of.iter().sum::<i64>() / of.len() as i64) };
+    let by: Vec<Vec<&Full>> = (0..12)
+        .map(|back| {
+            let (from, until) = (text::month_start(v.now, back), if back == 0 { i64::MAX } else { text::month_start(v.now, back - 1) });
+            all.iter().filter(|k| from <= k.began && k.began < until).collect()
+        })
+        .collect();
+    let most = by.iter().map(Vec::len).max().unwrap_or(0).max(1) as f64;
+    let rows = by
+        .iter()
+        .enumerate()
+        .filter(|_| !all.is_empty())
+        .map(|(back, of)| {
+            let (n, urgent) = (of.len(), of.iter().filter(|k| k.severity == URGENT).count());
+            // One that is still open and within its limit is neither in time nor late.
+            let judged: Vec<bool> = of.iter().filter(|k| k.ended.is_some() || k.late(v.now)).map(|k| !k.late(v.now)).collect();
+            let met = judged.iter().filter(|m| **m).count();
+            let wide = |n: usize| n as f64 / most * 1000.0;
+            let bars = [(0.0, wide(urgent), "much"), (wide(urgent), wide(n - urgent), "low")];
+            row(&[
+                plain(&text::local(text::month_start(v.now, back as u32)).format("%m/%Y").to_string()),
+                plain(&n.to_string()),
+                strip(&say!(v, "{n} sự cố, {urgent} khẩn", "{n} incidents, {urgent} urgent"), bars.into_iter()),
+                plain(&average(of.iter().filter_map(|k| k.taken.as_ref().map(|t| t.0 - k.began)).collect())),
+                plain(&average(of.iter().filter_map(|k| k.ended.map(|t| t - k.began)).collect())),
+                plain(&if judged.is_empty() { "–".into() } else { v.lang.percent(met as f64 / judged.len() as f64) }),
+            ])
+        })
+        .collect();
+    let heads = [
+        say!(v, "Tháng", "Month"),
+        say!(v, "Sự cố", "Incidents"),
+        say!(v, "Trong đó khẩn", "Urgent among them"),
+        say!(v, "Trung bình đến khi có người nhận", "Average until taken"),
+        say!(v, "Trung bình đến khi kết thúc", "Average until ended"),
+        say!(v, "Đúng hạn", "In time"),
+    ];
+    let mut body = table(&heads.each_ref().map(String::as_str), rows, &say!(v, "Không có sự cố nào trong 12 tháng qua.", "No incident in the last 12 months."));
+    body.push(html!(
+        "<p class=\"keys\"><span class=\"much\">{}</span> <span class=\"low\">{}</span></p>",
+        say!(v, "Khẩn", "Urgent"),
+        say!(v, "Mức khác", "Other levels")
+    ));
+    Ok(Answer::Page(Page {
+        title: say!(v, "Sự cố theo tháng", "Incidents by month"),
+        sub: plain(&say!(v, "12 tháng gần nhất, tính theo tháng bắt đầu", "The last 12 months, by the month in which they began")),
+        right: link_button("/incidents/list", &say!(v, "Danh sách sự cố", "List of incidents")),
+        body: html!("<section class=\"card\">{}</section>", body),
         ..Page::default()
     }))
 }

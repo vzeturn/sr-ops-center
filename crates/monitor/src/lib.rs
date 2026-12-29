@@ -10,6 +10,7 @@ mod old;
 mod pages;
 mod ping;
 mod track;
+mod trend;
 
 use base::{
     HOUR, MINUTE, Module,

@@ -98,6 +98,13 @@ Written before the code. The name in square brackets is the test that holds the 
 138. One building shows its devices and those in front of them, also from another building. [web: the_map_of_one_building_keeps_what_stands_in_front]
 139. A row of 3,000 devices, each behind the other, and a circle in the data: the page comes and nothing is missing. [web: a_strange_map_does_no_harm]
 
+## Trends
+140. The last 24 hours, 7 or 30 days against the same time before it: connected, faults, average until it is back, one fault every so often. No data before says so and is no zero. [web: trends_show_the_loss_and_what_was_before]
+141. The line of the answer time is broken where nothing was measured. [monitor: a_line_breaks_where_nothing_was_measured]
+142. A fault that is not over does not count into the average. [monitor: the_average_leaves_out_what_is_not_over]
+143. Incidents by month: an open one within its limit is neither in time nor late; joined ones count once. [web: months_of_incidents_and_risks]
+144. Risks by month: new, closed, open at the end of the month, also for a risk that was closed later. [web: months_of_incidents_and_risks]
+
 ## Working pages of the risk register
 73. A risk needs a name, an owner and four scores from 1 to 5. A code in use is refused, an empty one is given. [web: a_risk_with_its_actions_controls_and_a_proposal]
 74. The level of today of a risk that is there moves only by a proposal, and somebody else decides; an administrator may do both. The form, a forged form and a workbook are held to the same. A new risk gets its first level from whoever adds it, so somebody who closes a risk and adds it again with a lower level is not stopped; both stand in the log and in the list of closed risks. [web: a_risk_with_its_actions_controls_and_a_proposal; a_workbook_is_looked_at_and_then_taken_in]
