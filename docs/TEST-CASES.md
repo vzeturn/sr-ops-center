@@ -117,6 +117,6 @@ Written before the code. The name in square brackets is the test that holds the 
 90. A killed service and a killed web program are started again.
 91. An update keeps roles and devices. A version that does not start: back to the one before with its data.
 92. A version whose service spoils the data and crashes again and again: back to the one before, with its data and without a file of the other version, and the service starts by itself again.
-93. An update that was cut off while the programs were replaced goes on when the script is started again, with the data of before.
+93. An update that was cut off goes on when the script is started again, with the data of before. If somebody switched the product on since then or the data is newer, the script changes nothing and asks; going on by the word of a person sets the newer data aside and never deletes it.
 94. Removed: the data stays, the firewall rule goes. Installed again: the data is used.
 95. Another site: no request fails, IIS is not restarted, and only the module of Microsoft, when it is new, gives it a fresh process.

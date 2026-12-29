@@ -74,7 +74,7 @@ Install -HostName ops.example -Thumbprint 00
 Check 'a certificate that is not there: refused' ($code -eq 1 -and $out -like '*certificate*') $code
 Install -Check
 Check 'only looking: names the steps' ($code -eq 0 -and $out -like '*Only looked*') $code
-net.exe user stranger "Aa1!$([guid]::NewGuid())" /add | Out-Null
+net.exe user stranger "Aa1!$([guid]::NewGuid().ToString('N').Substring(0, 10))" /add | Out-Null # longer than 14 and it asks back
 Give $data
 Set-Content "$data\sr-ops-center.db" 'planted'
 Install
@@ -212,15 +212,43 @@ Check 'the service starts by itself again' ($mode.StartMode -eq 'Auto' -and $mod
 Stop-Service SROpsCenter
 Stop-WebAppPool 'SR Ops Center'
 Start-Sleep 5
-Set-Content "$(Split-Path $bin)\before\not-finished.txt" (Get-ChildItem $data -Directory -Filter 'before-99.3.0-*' | Select-Object -Last 1).FullName -Encoding UTF8
+$mark = "$(Split-Path $bin)\before\not-finished.txt"
+$good = (Get-ChildItem $data -Directory -Filter 'before-99.3.0-*' | Select-Object -Last 1).FullName
+sc.exe config SROpsCenter start= disabled | Out-Null
 Remove-Item $bin -Recurse -Force
-Set-Content "$data\sr-ops-center.db" 'half'
+Remove-Item "$data\sr-ops-center.db*"
+Set-Content $mark $good -Encoding UTF8
 $Package = "$keep-kept"
 Set-Content "$Package\version.txt" '99.4.0'
 Install
 Check 'an interrupted update goes on' ($code -eq 0 -and $out -like '*Update 99.1.0 to 99.4.0*' -and $out -like '*Updated to 99.4.0*') $code
 $a = Ask '/base/devices' ($signed)
 Check 'and has the data' ($a.Code -eq 200 -and $a.Body -like '*192.0.2.1*') $a.Code
+Check 'and nothing says that it is unfinished' (-not (Test-Path $mark)) ''
+
+# As if a person had repaired it and people had worked on, while the mark was left behind.
+Set-Content $mark $good -Encoding UTF8
+$a = Send '/base/device-save' 'name=later&address=192.0.2.77&site=A&zone=Rack'
+Install
+$a = Ask '/base/devices' ($signed)
+Check 'work since an interrupted update: the script asks and changes nothing' ($code -eq 1 -and $out -like '*Your decision*' -and $out -like '*Nothing was changed*' -and $a.Body -like '*192.0.2.77*') "$code $($a.Code)"
+# The same with everything switched off again: the data is newer than the mark.
+Stop-Service SROpsCenter
+Stop-WebAppPool 'SR Ops Center'
+sc.exe config SROpsCenter start= disabled | Out-Null
+Start-Sleep 5
+(Get-Item $mark).LastWriteTimeUtc = (Get-Item "$data\sr-ops-center.db").LastWriteTimeUtc.AddMinutes(-1)
+Install
+Check 'and also when it is switched off' ($code -eq 1 -and $out -like '*Your decision*') $code
+Install -Continue
+$a = Ask '/base/devices' ($signed)
+Check 'going on because the person says so: the data of before the update' ($code -eq 0 -and $a.Body -like '*192.0.2.1*' -and $a.Body -notlike '*192.0.2.77*') "$code $($a.Code)"
+$aside = @(Get-ChildItem $data -Directory -Filter 'set-aside-*' | Where-Object { (Get-Content "$($_.FullName)\sr-ops-center.db*" -Raw) -match '192\.0\.2\.77' })
+Check 'and the newer data is set aside' ($aside.Count -eq 1) "$($aside.Name)"
+$a = Send '/base/device-save' 'name=later&address=192.0.2.77&site=A&zone=Rack'
+Install
+$a = Ask '/base/devices' ($signed)
+Check 'without the mark: an ordinary update that keeps the work' ($code -eq 0 -and $a.Body -like '*192.0.2.77*') "$code $($a.Code)"
 $Package = $keep
 
 '== Remove'
