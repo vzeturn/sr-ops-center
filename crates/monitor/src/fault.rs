@@ -11,7 +11,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// What goes away later than this after the one before it is another fault: a device that has been dead for days has no part
 /// in what fails today, and nobody would hear of it.
 const TOGETHER: i64 = 15 * MINUTE;
-/// So long after the last device came back, the few that stay away are no longer the large fault.
+/// So long after the last device came back, the few that stay away are no longer the large fault. More than half of it still is.
 const SETTLED: i64 = 2 * MINUTE;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -22,6 +22,8 @@ pub struct Group {
     pub front: Option<i64>,
     /// Takes the whole screen of a TV.
     pub major: bool,
+    /// Large by its extent, not because one device is important.
+    pub wide: bool,
     /// Nothing answers at all: perhaps the server itself is cut off.
     pub everything: bool,
 }
@@ -51,13 +53,12 @@ pub fn groups(park: &Park, silent: &HashMap<i64, i64>, answered: &HashSet<i64>) 
         let known: Vec<i64> = members.into_iter().filter(|id| answered.contains(id)).collect();
         (known.len() >= 2 && known.iter().all(|id| silent.contains_key(id))).then_some(known)
     };
-    // The device that went last made it a whole one.
-    let last = |all: &[i64]| all.iter().copied().max_by_key(|id| (silent[id], *id));
-    let mut whole_by = HashSet::new();
+    // What went away together is this fault when it is most of the whole. One more device of an area that was as good as dead is not.
+    let mut wholes: Vec<(Vec<i64>, bool)> = Vec::new();
     for z in &park.zones {
         if let Some(all) = whole(park.assets.iter().filter(|a| a.zone == z.id).map(|a| a.id).collect()) {
-            whole_by.extend(last(&all));
             all.windows(2).for_each(|w| join(w[0], w[1]));
+            wholes.push((all, false));
         }
     }
     for s in &park.sites {
@@ -67,9 +68,9 @@ pub fn groups(park: &Park, silent: &HashMap<i64, i64>, answered: &HashSet<i64>) 
     }
     let everything = silent.len() >= 3 && silent.len() == answered.len();
     let all: Vec<i64> = silent.keys().copied().collect();
-    let end = last(&all).filter(|_| everything);
     if everything {
         all.windows(2).for_each(|w| join(w[0], w[1]));
+        wholes.push((all, true));
     }
 
     let by_id = park.by_id();
@@ -85,7 +86,8 @@ pub fn groups(park: &Park, silent: &HashMap<i64, i64>, answered: &HashSet<i64>) 
             by_time.chunk_by(|a, b| silent[b] - silent[a] <= TOGETHER).map(|c| c.iter().copied().collect()).collect::<Vec<BTreeSet<i64>>>()
         })
         .map(|devices| {
-            let everything = end.is_some_and(|id| devices.contains(&id));
+            let most = |all: &[i64]| matches!(all.iter().filter(|id| devices.contains(id)).count(), n if n >= 2 && 2 * n >= all.len());
+            let everything = wholes.iter().any(|(all, every)| *every && most(all));
             let front = devices
                 .iter()
                 .copied()
@@ -93,11 +95,9 @@ pub fn groups(park: &Park, silent: &HashMap<i64, i64>, answered: &HashSet<i64>) 
                 .max_by_key(|id| (behind(&order, &devices, *id), -id))
                 .filter(|id| behind(&order, &devices, *id) > 0);
             let zones: BTreeSet<i64> = devices.iter().filter_map(|id| by_id.get(id)).map(|a| a.zone).collect();
-            let major = everything
-                || devices.iter().any(|id| whole_by.contains(id))
-                || devices.iter().any(|id| by_id.get(id).is_some_and(|a| a.critical))
-                || front.is_some_and(|f| behind(&order, &devices, f) >= 2);
-            Group { devices, zones, front, major, everything }
+            let wide = wholes.iter().any(|(all, _)| most(all)) || front.is_some_and(|f| behind(&order, &devices, f) >= 2);
+            let major = wide || devices.iter().any(|id| by_id.get(id).is_some_and(|a| a.critical));
+            Group { devices, zones, front, major, wide, everything }
         })
         .collect();
     out.sort_by_key(|g| g.devices.first().copied());
@@ -137,6 +137,20 @@ fn begin(db: &Connection, now: i64, g: &Group, place: &str, silent: &HashMap<i64
     Ok(id)
 }
 
+/// The open fault that all devices of this group were part of until a short while ago.
+fn again(db: &Connection, g: &Group, silent: &HashMap<i64, i64>) -> Result<Option<i64>> {
+    let mut ask =
+        db.prepare_cached("SELECT MIN(l.fault) FROM monitor_loss l JOIN monitor_fault f ON f.id=l.fault WHERE l.asset=?1 AND l.ended>=?2 AND f.ended IS NULL")?;
+    let mut all = g.devices.iter().map(|id| ask.query_row([*id, silent[id] - TOGETHER], |r| r.get::<_, Option<i64>>(0)));
+    let Some(first) = all.next().transpose()?.flatten() else { return Ok(None) };
+    for one in all {
+        if one? != Some(first) {
+            return Ok(None);
+        }
+    }
+    Ok(Some(first))
+}
+
 fn end(db: &Connection, now: i64, fault: i64, ended: i64) -> Result<()> {
     if db.execute("UPDATE monitor_fault SET ended=MAX(began,?2) WHERE id=?1 AND ended IS NULL", [fault, ended])? == 1 {
         db::event(db, now, "fault.ended", &format!("fault:{fault}"), &json!({"ended": ended}))?;
@@ -172,6 +186,8 @@ pub fn record(
     for g in groups(park, silent, answered) {
         let known: BTreeSet<i64> = g.devices.iter().filter_map(|id| fault_of.get(id).copied()).collect();
         let place = place(park, &g.zones);
+        // A device that comes and goes belongs to the fault it was just part of.
+        let known = if known.is_empty() { again(db, &g, silent)?.into_iter().collect() } else { known };
         let fault = match known.first() {
             Some(&first) => {
                 for &other in known.iter().skip(1) {
@@ -180,6 +196,11 @@ pub fn record(
                     db.execute("UPDATE monitor_fault SET began=MIN(began,(SELECT began FROM monitor_fault WHERE id=?2)) WHERE id=?1", [first, other])?;
                     db.execute("DELETE FROM monitor_fault WHERE id=?1", [other])?;
                     db::event(db, now, "fault.joined", &format!("fault:{other}"), &json!({"into": format!("fault:{first}")}))?;
+                    // Another part of it may be in a group of its own, before or after this one.
+                    fault_of.values_mut().filter(|f| **f == other).for_each(|f| *f = first);
+                    if let Some(parts) = now_of.remove(&other) {
+                        now_of.entry(first).or_default().extend(parts);
+                    }
                 }
                 first
             }
@@ -227,7 +248,11 @@ pub fn record(
         .collect::<Result<_, _>>()?;
     let mut look: Option<i64> = None;
     for (fault, last) in large {
-        let Some(rest) = now_of.get(&fault).filter(|all| !all.iter().any(|(g, _)| g.major)) else { continue };
+        let Some(rest) = now_of.get(&fault).filter(|all| !all.iter().any(|(g, _)| g.wide)) else { continue };
+        let had: i64 = db.query_row("SELECT COUNT(DISTINCT asset) FROM monitor_loss WHERE fault=?1", [fault], |r| r.get(0))?;
+        if 2 * rest.iter().map(|(g, _)| g.devices.len() as i64).sum::<i64>() > had {
+            continue;
+        }
         if now < last + SETTLED {
             look = Some(look.map_or(last + SETTLED, |t| t.min(last + SETTLED)));
             continue;

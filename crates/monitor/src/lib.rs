@@ -19,7 +19,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "monitor",
     name: ("Giám sát", "Monitoring"),
-    migrations: &[TABLES, PAST, WHY],
+    migrations: &[TABLES, PAST, OF_FAULT, WHY],
     wall: Some(Part {
         pages: &[
             Page { id: "infra", name: pages::INFRA, usual: true, build: pages::infra },
@@ -45,6 +45,9 @@ pub const MODULE: Module = Module {
 /// Settings of this module, with the value when nothing was entered.
 pub const EVERY: (&str, i64) = ("monitor.every_seconds", 10);
 pub const TARGET: (&str, f64) = ("monitor.target_percent", 99.5);
+
+/// All losses of one fault, without reading every loss there ever was.
+const OF_FAULT: &str = "CREATE INDEX monitor_loss_fault ON monitor_loss(fault);";
 
 /// What the program before this one measured. Its reports go on here.
 const PAST: &str = "

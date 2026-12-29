@@ -2,7 +2,7 @@
 
 use crate::{
     PROXY, SITE, WAIT, open, queue,
-    send::{Config, KINDS, Kind, check, kind},
+    send::{Config, KINDS, Kind, check, kind, names},
 };
 use base::{
     Lang, Result, db,
@@ -117,9 +117,11 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
     }
     // The newest message that was tried says how it is.
     let last: Option<(Option<i64>, Option<String>)> =
-        v.db.query_row("SELECT sent,why FROM alert_message WHERE way=?1 AND (sent IS NOT NULL OR why IS NOT NULL) ORDER BY id DESC LIMIT 1", [w.id], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        })
+        v.db.query_row(
+            "SELECT sent,why FROM alert_message WHERE way=?1 AND (sent IS NOT NULL OR (why IS NOT NULL AND only IS NULL)) ORDER BY id DESC LIMIT 1",
+            [w.id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
         .optional()?;
     Ok(match last {
         None => (Mark(Look::Info, say!(v, "Chưa gửi tin nào", "Nothing sent yet")), String::new()),
@@ -413,13 +415,20 @@ fn save(v: &Visit) -> Result<Done> {
     let config = merge(k, &had, |key| v.sent.get(key).to_string()).map_err(|(vi, en)| refuse(vi, en))?;
     let shown = check(k, &config).map_err(|(vi, en)| refuse(vi, en))?;
     let sealed = secret::seal(&serde_json::to_string(&config)?)?;
-    let (lang, major, names) = (Lang::parse(v.sent.get("lang")).code(), v.sent.get("only_major") == "1", v.sent.get("names") == "1");
+    let (lang, major, named) = (Lang::parse(v.sent.get("lang")).code(), v.sent.get("only_major") == "1", v.sent.get("names") == "1");
     let id = match &old {
         Some(w) => {
             v.db.execute(
                 "UPDATE alert_way SET name=?2,lang=?3,shown=?4,config=?5,only_major=?6,names=?7 WHERE id=?1",
-                params![w.id, name, lang, shown, sealed, major, names],
+                params![w.id, name, lang, shown, sealed, major, named],
             )?;
+            // Somebody who was taken out of the list gets nothing any more, also not what still waits.
+            let mut waits = v.db.prepare("SELECT id,only FROM alert_message WHERE way=?1 AND only IS NOT NULL AND sent IS NULL AND given_up IS NULL")?;
+            for one in waits.query_map([w.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?.collect::<Result<Vec<_>, _>>()? {
+                if !names(&config, &one.1) {
+                    v.db.execute("UPDATE alert_message SET given_up=?2 WHERE id=?1", [one.0, v.now])?;
+                }
+            }
             // What waits is tried at once with what was typed in now.
             try_now(v, w.id)?;
             w.id
@@ -427,7 +436,7 @@ fn save(v: &Visit) -> Result<Done> {
         None => {
             v.db.execute(
                 "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![k.id, name, lang, shown, sealed, major, names, v.now],
+                params![k.id, name, lang, shown, sealed, major, named, v.now],
             )?;
             let id = v.db.last_insert_rowid();
             greet(v, id, lang)?;

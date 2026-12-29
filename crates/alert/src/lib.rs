@@ -11,6 +11,7 @@ use base::{
     secret, serde_json, text,
 };
 use send::{Config, Text};
+use std::collections::BTreeMap;
 
 pub const MODULE: Module = Module {
     id: "alert",
@@ -38,7 +39,7 @@ CREATE TABLE alert_told(
 CREATE INDEX alert_told_ref ON alert_told(ref);
 CREATE TABLE alert_message(
   id INTEGER PRIMARY KEY, way INTEGER NOT NULL REFERENCES alert_way(id) ON DELETE CASCADE, made INTEGER NOT NULL, kind TEXT NOT NULL,
-  subject TEXT NOT NULL, body TEXT NOT NULL, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent INTEGER, given_up INTEGER, why TEXT) STRICT;
+  subject TEXT NOT NULL, body TEXT NOT NULL, next INTEGER NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent INTEGER, given_up INTEGER, why TEXT, only TEXT) STRICT;
 CREATE INDEX alert_message_way ON alert_message(way, id);
 CREATE INDEX alert_message_waits ON alert_message(way, id) WHERE sent IS NULL AND given_up IS NULL;
 ";
@@ -258,22 +259,32 @@ const GIVE_UP: i64 = DAY;
 const LONGEST: i64 = 15 * MINUTE;
 const KEEP: i64 = 90 * DAY;
 
-/// Gives back what a person should know although the message went out.
-type Send = fn(&str, &Config, &str, &Text) -> Result<Option<String>>;
+/// How a message went out that at least one address took.
+#[derive(Debug, Default, PartialEq)]
+struct Sent {
+    /// What a person should know nevertheless.
+    note: Option<String>,
+    /// Addresses that may take it later.
+    left: Vec<String>,
+}
+
+type Send = fn(&str, &Config, &str, &Text) -> Result<Sent>;
 
 struct Round {
     way: i64,
+    /// An address that did not take a message the others have. It waits on its own and holds up nobody.
+    only: Option<String>,
     kind: String,
     config: Vec<u8>,
     /// Each text with the messages that it stands for.
     texts: Vec<(Vec<i64>, Text)>,
 }
 
-/// Counts a try and says when the next one is. Nothing of this way goes out before that.
-fn later(db: &Connection, now: i64, way: i64, message: i64) -> Result<()> {
+/// Counts a try and says when the next one is. Nothing of this way, or for this one address, goes out before that.
+fn later(db: &Connection, now: i64, way: i64, only: Option<&str>, message: i64) -> Result<()> {
     let tries: i64 = db.query_row("UPDATE alert_message SET tries=tries+1 WHERE id=?1 RETURNING tries", [message], |r| r.get(0)).optional()?.unwrap_or(1);
     let pause = ((5 * SECOND) << tries.min(10)).min(LONGEST);
-    db.execute("UPDATE alert_message SET next=?2 WHERE way=?1 AND sent IS NULL AND given_up IS NULL", [way, now + pause])?;
+    db.execute("UPDATE alert_message SET next=?2 WHERE way=?1 AND only IS ?3 AND sent IS NULL AND given_up IS NULL", params![way, now + pause, only])?;
     Ok(())
 }
 
@@ -292,21 +303,28 @@ fn deliver(db: &mut Connection, now: i64, send: Send) -> Result<()> {
         .collect::<Result<_, _>>()?;
     let mut rounds = Vec::new();
     for (way, kind, lang, config) in ways {
-        let waits: Vec<(i64, i64, Text)> = db
-            .prepare_cached("SELECT id,next,kind,subject,body,made FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL ORDER BY id")?
-            .query_map([way], |r| Ok((r.get(0)?, r.get(1)?, Text { kind: r.get(2)?, subject: r.get(3)?, body: r.get(4)?, at: r.get(5)? })))?
-            .collect::<Result<_, _>>()?;
-        // A newer message does not overtake one that could not be sent. A time that is too far away is from a clock that was ahead.
-        if waits.first().is_none_or(|(_, next, _)| *next > now && *next <= now + LONGEST) {
-            continue;
+        let mut waits: BTreeMap<Option<String>, Vec<(i64, i64, Text)>> = BTreeMap::new();
+        let mut ask =
+            db.prepare_cached("SELECT id,next,kind,subject,body,made,only FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL ORDER BY id")?;
+        let mut rows = ask.query([way])?;
+        while let Some(r) = rows.next()? {
+            let text = Text { kind: r.get(2)?, subject: r.get(3)?, body: r.get(4)?, at: r.get(5)? };
+            waits.entry(r.get(6)?).or_default().push((r.get(0)?, r.get(1)?, text));
         }
-        let texts = if waits.len() > APART { vec![together(Lang::parse(&lang), waits)] } else { waits.into_iter().map(|(id, _, t)| (vec![id], t)).collect() };
-        rounds.push(Round { way, kind, config, texts });
+        for (only, waits) in waits {
+            // A newer message does not overtake one that could not be sent. A time that is too far away is from a clock that was ahead.
+            if waits.first().is_none_or(|(_, next, _)| *next > now && *next <= now + LONGEST) {
+                continue;
+            }
+            let texts =
+                if waits.len() > APART { vec![together(Lang::parse(&lang), waits)] } else { waits.into_iter().map(|(id, _, t)| (vec![id], t)).collect() };
+            rounds.push(Round { way, only, kind: kind.clone(), config: config.clone(), texts });
+        }
     }
     // Written down before anything goes out: a message whose sending cannot be written down would go out again and again.
     let tx = db.transaction_with_behavior(base::rusqlite::TransactionBehavior::Immediate)?;
     for r in &rounds {
-        later(&tx, now, r.way, r.texts[0].0[0])?;
+        later(&tx, now, r.way, r.only.as_deref(), r.texts[0].0[0])?;
     }
     tx.commit()?;
     let db = &*db;
@@ -315,11 +333,16 @@ fn deliver(db: &mut Connection, now: i64, send: Send) -> Result<()> {
         for r in &rounds {
             let (say, proxy) = (say.clone(), &proxy);
             all.spawn(move || {
-                let config = open(&r.config);
+                let config = open(&r.config).map(|mut c| {
+                    if let Some(one) = &r.only {
+                        c.insert("to".into(), one.clone());
+                    }
+                    c
+                });
                 for (n, (ids, t)) in r.texts.iter().enumerate() {
                     let sent = config.as_ref().map_err(|e| base::anyhow!("{e:#}")).and_then(|c| send(&r.kind, c, proxy, t));
                     let failed = sent.is_err();
-                    let _ = say.send((r.way, n, ids, sent));
+                    let _ = say.send((r, n, ids, t, sent));
                     if failed {
                         break;
                     }
@@ -328,17 +351,25 @@ fn deliver(db: &mut Connection, now: i64, send: Send) -> Result<()> {
         }
         drop(say);
         // Written down as soon as it is known, so that a stop in between repeats as little as possible.
-        for (way, n, ids, sent) in hear {
+        for (r, n, ids, t, sent) in hear {
             match sent {
-                Ok(note) => {
+                Ok(Sent { note, left }) => {
+                    let tx = db.unchecked_transaction()?;
                     for id in ids {
-                        db.execute("UPDATE alert_message SET sent=?2,why=?3 WHERE id=?1", params![*id, now, note])?;
+                        tx.execute("UPDATE alert_message SET sent=?2,why=?3 WHERE id=?1", params![*id, now, note])?;
                     }
+                    for one in left {
+                        tx.execute(
+                            "INSERT INTO alert_message(way,made,kind,subject,body,next,tries,why,only) VALUES(?1,?2,?3,?4,?5,?6,1,?7,?8)",
+                            params![r.way, t.at, t.kind, t.subject, t.body, now + 10 * SECOND, note, one],
+                        )?;
+                    }
+                    tx.commit()?;
                 }
                 Err(e) => {
                     db.execute("UPDATE alert_message SET why=?2 WHERE id=?1", params![ids[0], format!("{e:#}")])?;
                     if n > 0 {
-                        later(db, now, way, ids[0])?;
+                        later(db, now, r.way, r.only.as_deref(), ids[0])?;
                     }
                 }
             }

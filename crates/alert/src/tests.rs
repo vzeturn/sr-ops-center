@@ -201,16 +201,47 @@ fn devices_are_named_only_if_it_was_chosen_and_not_without_end() {
 static OUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ONE: Mutex<()> = Mutex::new(());
 
-fn pretend(_: &str, c: &Config, _: &str, t: &Text) -> Result<Option<String>> {
+fn pretend(_: &str, c: &Config, _: &str, t: &Text) -> Result<Sent> {
     if c["url"].starts_with("dead") {
         base::bail!("no answer");
     }
+    if let Some(one) = c.get("to") {
+        if t.body == "not yet" {
+            base::bail!("451");
+        }
+        OUT.lock().unwrap().push(format!("{one}: {}", t.subject));
+        return Ok(Sent::default());
+    }
     OUT.lock().unwrap().push(format!("{}: {}", c["url"], t.subject));
-    Ok(c["url"].starts_with("part").then(|| "not taken: a@example".into()))
+    let note = c["url"].starts_with("part").then(|| "not taken: a@example".into());
+    Ok(Sent { note, left: if c["url"] == "part-later" { vec!["b@example".into()] } else { vec![] } })
 }
 
 fn out() -> Vec<String> {
     std::mem::take(&mut *OUT.lock().unwrap())
+}
+
+#[test]
+fn an_address_that_was_put_off_gets_it_later_and_holds_up_nobody() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut db = data();
+    let w = way(&db, "part-later", false, false);
+    queue(&db, T, w, "began", "first", "not yet").unwrap();
+    deliver(&mut db, T, pretend).unwrap();
+    assert_eq!(out(), ["part-later: first"]);
+    let waits = |db: &Connection| one::<i64>(db, "SELECT COUNT(*) FROM alert_message WHERE sent IS NULL AND only='b@example'");
+    assert_eq!(waits(&db), 1);
+    // It is refused again; the next message goes to the others all the same.
+    let at = T + 11 * SECOND;
+    queue(&db, at, w, "ended", "second", "x").unwrap();
+    deliver(&mut db, at, pretend).unwrap();
+    assert_eq!(out(), ["part-later: second"]);
+    assert_eq!((waits(&db), one::<i64>(&db, "SELECT MAX(tries) FROM alert_message WHERE only IS NOT NULL")), (2, 2));
+    db.execute("UPDATE alert_message SET body='x' WHERE only IS NOT NULL", []).unwrap();
+    deliver(&mut db, at + 21 * SECOND, pretend).unwrap();
+    assert_eq!(out(), ["b@example: first", "b@example: second"], "in order, and only this one");
+    assert_eq!(waits(&db), 0);
+    assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM alert_message"), 4);
 }
 
 #[test]
