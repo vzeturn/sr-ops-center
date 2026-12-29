@@ -57,10 +57,7 @@ const DEVICE: (&str, &str) = ("thiết bị", "device");
 
 /// The names of the devices. The pages of a wall never have them, so the park does not carry them.
 fn names(v: &Visit) -> Result<HashMap<i64, String>> {
-    Ok(v.db
-        .prepare_cached("SELECT id,name FROM base_asset")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<base::rusqlite::Result<_>>()?)
+    Ok(v.db.prepare_cached("SELECT id,name FROM base_asset")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<base::rusqlite::Result<_>>()?)
 }
 
 fn places(park: &Park) -> HashMap<i64, String> {
@@ -144,14 +141,23 @@ fn now(v: &Visit) -> Result<Answer> {
     };
     let heads = [say!(v, "Cỡ", "Size"), say!(v, "Nơi", "Place"), say!(v, "Bắt đầu", "Began"), say!(v, "Kéo dài", "Lasted")];
     let heads = heads.each_ref().map(String::as_str);
-    let of_devices =
-        [say!(v, "Tình trạng", "State"), say!(v, "Thiết bị", "Device"), say!(v, "Địa chỉ", "Address"), say!(v, "Từ lúc", "Since"), say!(v, "Phản hồi", "Response")];
-    let mut body = card(&say!(v, "Lỗi đang mở", "Open faults"), table(&heads, fault_rows(v, &open), &say!(v, "Không có lỗi nào đang mở.", "No fault is open.")));
+    let of_devices = [
+        say!(v, "Tình trạng", "State"),
+        say!(v, "Thiết bị", "Device"),
+        say!(v, "Địa chỉ", "Address"),
+        say!(v, "Từ lúc", "Since"),
+        say!(v, "Phản hồi", "Response"),
+    ];
+    let mut body =
+        card(&say!(v, "Lỗi đang mở", "Open faults"), table(&heads, fault_rows(v, &open), &say!(v, "Không có lỗi nào đang mở.", "No fault is open.")));
     body.push(card(
         &say!(v, "Thiết bị cần để ý", "Devices to look at"),
         table(&of_devices.each_ref().map(String::as_str), rows, &say!(v, "Mọi thiết bị đều phản hồi bình thường.", "All devices respond as usual.")),
     ));
-    body.push(card(&say!(v, "Đã khôi phục trong 7 ngày", "Recovered in 7 days"), table(&heads, fault_rows(v, &past), &say!(v, "Không có lỗi nào.", "There was no fault."))));
+    body.push(card(
+        &say!(v, "Đã khôi phục trong 7 ngày", "Recovered in 7 days"),
+        table(&heads, fault_rows(v, &past), &say!(v, "Không có lỗi nào.", "There was no fault.")),
+    ));
     Ok(Answer::Page(Page { title: say!(v, "Giám sát", "Monitoring"), sub: plain(&sub), body, ..Page::default() }))
 }
 
@@ -167,18 +173,21 @@ fn fault(v: &Visit) -> Result<Answer> {
     let park = Park::load(v.db)?;
     let places = places(&park);
     let by_id = park.by_id();
-    let all: Vec<(i64, i64, Option<i64>)> = v
-        .db
-        .prepare_cached("SELECT asset,began,ended FROM monitor_loss WHERE fault=?1 ORDER BY began,asset")?
-        .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<base::rusqlite::Result<_>>()?;
+    let all: Vec<(i64, i64, Option<i64>)> =
+        v.db.prepare_cached("SELECT asset,began,ended FROM monitor_loss WHERE fault=?1 ORDER BY began,asset")?
+            .query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<base::rusqlite::Result<_>>()?;
     let rows = all
         .iter()
         .map(|(asset, from, until)| {
             let name = names.get(asset).map_or("?", String::as_str);
             let place = by_id.get(asset).and_then(|a| places.get(&a.zone)).cloned();
             let what = if by_id.contains_key(asset) { device_link(*asset, name) } else { plain(name) };
-            let first = if front == Some(*asset) { say!(v, " · điểm nối của các thiết bị còn lại", " · the others stand behind it") } else { String::new() };
+            let first = if front == Some(*asset) {
+                say!(v, " · điểm nối của các thiết bị còn lại", " · the others stand behind it")
+            } else {
+                String::new()
+            };
             row(&[
                 two(what, &format!("{}{first}", place.unwrap_or_else(|| say!(v, "đã gỡ", "removed")))),
                 plain(&moment(v, *from)),
@@ -233,11 +242,8 @@ fn chosen(v: &Visit) -> Result<Report> {
     let park = Park::load(v.db)?;
     let names = names(v)?;
     let measured = month(v.db, from, until)?;
-    let zones: HashMap<i64, (&str, &str)> = park
-        .zones
-        .iter()
-        .map(|z| (z.id, (park.sites.iter().find(|s| s.id == z.site).map_or("", |s| s.name.as_str()), z.name.as_str())))
-        .collect();
+    let zones: HashMap<i64, (&str, &str)> =
+        park.zones.iter().map(|z| (z.id, (park.sites.iter().find(|s| s.id == z.site).map_or("", |s| s.name.as_str()), z.name.as_str()))).collect();
     let words = fold(v.sent.get("q"));
     let fits = |e: &Entry| {
         let text = fold(&format!("{} {} {}", e.name, e.zone, e.site));
@@ -282,7 +288,13 @@ fn report(v: &Visit) -> Result<Answer> {
     let of_zones = zones
         .iter()
         .map(|((site, zone), m, n)| {
-            row(&[two(plain(zone), site), plain(&n.to_string()), state(*m), plain(&if m.lost > 0 { v.lang.span(m.lost) } else { "–".into() }), plain(&m.losses.to_string())])
+            row(&[
+                two(plain(zone), site),
+                plain(&n.to_string()),
+                state(*m),
+                plain(&if m.lost > 0 { v.lang.span(m.lost) } else { "–".into() }),
+                plain(&m.losses.to_string()),
+            ])
         })
         .collect();
     let length = (r.until - r.from).max(1);
@@ -312,14 +324,30 @@ fn report(v: &Visit) -> Result<Answer> {
         say!(v, "Tháng này chưa có số liệu.", "There is no data for this month.")
     } else {
         let share = percent(v, total);
-        say!(v, "{share} thời gian có kết nối, mục tiêu {aim}. {met} trên {n} thiết bị đạt mục tiêu.", "Connected {share} of the time, target {aim}. {met} of {n} devices meet it.")
+        say!(
+            v,
+            "{share} thời gian có kết nối, mục tiêu {aim}. {met} trên {n} thiết bị đạt mục tiêu.",
+            "Connected {share} of the time, target {aim}. {met} of {n} devices meet it."
+        )
     };
     if r.without > 0 && n > 0 {
         let k = devices(v, r.without as i64);
         sub += &say!(v, " {k} không có số liệu trong tháng.", " {k} without data in this month.");
     }
-    let heads = [say!(v, "Khu vực", "Area"), say!(v, "Thiết bị", "Devices"), say!(v, "Sẵn sàng", "Available"), say!(v, "Mất kết nối", "Without connection"), say!(v, "Số lần", "Times")];
-    let heads2 = [say!(v, "Thiết bị", "Device"), say!(v, "Sẵn sàng", "Available"), say!(v, "Mất kết nối", "Without connection"), say!(v, "Số lần", "Times"), say!(v, "Thời gian có đo", "Time measured")];
+    let heads = [
+        say!(v, "Khu vực", "Area"),
+        say!(v, "Thiết bị", "Devices"),
+        say!(v, "Sẵn sàng", "Available"),
+        say!(v, "Mất kết nối", "Without connection"),
+        say!(v, "Số lần", "Times"),
+    ];
+    let heads2 = [
+        say!(v, "Thiết bị", "Device"),
+        say!(v, "Sẵn sàng", "Available"),
+        say!(v, "Mất kết nối", "Without connection"),
+        say!(v, "Số lần", "Times"),
+        say!(v, "Thời gian có đo", "Time measured"),
+    ];
     let nothing = say!(v, "Chưa có số liệu.", "No data yet.");
     let mut body = html!("<section class=\"card\">{}</section>", find);
     body.push(card(&say!(v, "Theo khu vực", "By area"), table(&heads.each_ref().map(String::as_str), of_zones, &nothing)));
@@ -422,11 +450,10 @@ fn about(v: &Visit, device: i64) -> Result<Vec<Line>> {
             mark: Some(word(v, n.mark(a))),
         });
     }
-    let losses: Vec<(i64, i64, Option<i64>)> = v
-        .db
-        .prepare_cached("SELECT fault,began,ended FROM monitor_loss WHERE asset=?1 ORDER BY began DESC LIMIT 5")?
-        .query_map([device], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-        .collect::<base::rusqlite::Result<_>>()?;
+    let losses: Vec<(i64, i64, Option<i64>)> =
+        v.db.prepare_cached("SELECT fault,began,ended FROM monitor_loss WHERE asset=?1 ORDER BY began DESC LIMIT 5")?
+            .query_map([device], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<base::rusqlite::Result<_>>()?;
     for (fault, began, ended) in losses {
         let lasted = v.lang.span(ended.unwrap_or(v.now) - began);
         out.push(Line {

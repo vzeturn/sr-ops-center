@@ -105,6 +105,11 @@ Written before the code. The name in square brackets is the test that holds the 
 80. Taken over once: a second run takes nothing twice; the old file is only read, also while the old program has it open. [incidents: the_incidents_of_kuma_dash_are_taken_over_once; risk: the_register_of_grc_dashboard_is_taken_over_once]
 81. For every kind: there, taken, known, left out with the reason; the sum fits. A look undoes everything. [the same]
 
+## Copies of the data
+89. One copy a night, checked before it counts; 30 are kept; files of others in the folder stay. After a night without power it is made at the first look. [base: one_copy_a_night_and_the_oldest_goes]
+90. A second folder on another machine: when it cannot be reached, that is said on the overview, and it gets the copy as soon as it can. [base: the_second_folder_gets_it_as_soon_as_it_can]
+91. Back to a copy while the web program has the data open; what was there is copied first. A damaged or strange file and one of a newer version change nothing. [base: back_to_a_copy_and_back_again]
+
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 82. What is missing is named and nothing is changed: the module, a port in use, a certificate.
 83. The service runs with its own account; four accounts may open the data, nobody else.

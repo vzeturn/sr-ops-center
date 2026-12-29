@@ -504,7 +504,16 @@ async fn a_workbook_is_looked_at_and_then_taken_in() {
         let rows = rows.iter().map(|r| r.iter().map(|c| c.to_string()).collect()).collect();
         sent(&sheet::write(&[Sheet { name: "Risks".into(), columns, rows }], ("Notes", &[])).unwrap())
     };
-    let heads = ["Risk ID", "Title", "Owner (username)", "Inherent Likelihood (1-5)", "Inherent Impact (1-5)", "Residual Likelihood (1-5)", "Residual Impact (1-5)", "Status"];
+    let heads = [
+        "Risk ID",
+        "Title",
+        "Owner (username)",
+        "Inherent Likelihood (1-5)",
+        "Inherent Impact (1-5)",
+        "Residual Likelihood (1-5)",
+        "Residual Impact (1-5)",
+        "Status",
+    ];
     let good = book(&heads, &[&["R001", "Power", "an", "5", "5", "3", "4", "Open"], &["", "Fire", "binh", "2", "5", "1", "5", "Open"]]);
     let count = |s: &Site| s.one("SELECT COUNT(*) FROM risk_item");
     let r = post(&s, "operator", "/risk/import-look", &good).await;

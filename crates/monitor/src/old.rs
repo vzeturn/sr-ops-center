@@ -43,10 +43,8 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
             count.leave(group.len() as i64, "a second monitor of the same device");
             continue;
         }
-        let known: HashSet<i64> = db
-            .prepare_cached("SELECT began FROM monitor_past WHERE asset=?1")?
-            .query_map([device], |r| r.get(0))?
-            .collect::<base::rusqlite::Result<_>>()?;
+        let known: HashSet<i64> =
+            db.prepare_cached("SELECT began FROM monitor_past WHERE asset=?1")?.query_map([device], |r| r.get(0))?.collect::<base::rusqlite::Result<_>>()?;
         for (i, e) in group.iter().enumerate() {
             let end = group.get(i + 1).map_or(last, |n| n.at).max(e.at);
             // Two changes in one second: the later one counts. A state that lasted on is made longer.

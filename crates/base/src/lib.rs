@@ -1,6 +1,7 @@
 //! The base every module stands on. It holds a list of descriptions and knows no module by name.
 
 pub mod asset;
+pub mod copy;
 pub mod db;
 pub mod desk;
 mod door;

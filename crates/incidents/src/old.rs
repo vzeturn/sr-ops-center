@@ -87,7 +87,10 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
         let id = db.last_insert_rowid();
         let at = w.acked.unwrap_or(w.began);
         let write = |at: i64, text: &str| {
-            db.execute("INSERT INTO incidents_note(incident,at,who,kind,text) VALUES(?1,?2,?3,'note',?4)", params![id, at, if who.is_empty() { "kuma-dash" } else { who }, text])
+            db.execute(
+                "INSERT INTO incidents_note(incident,at,who,kind,text) VALUES(?1,?2,?3,'note',?4)",
+                params![id, at, if who.is_empty() { "kuma-dash" } else { who }, text],
+            )
         };
         if !owner.is_empty() && owner != who {
             write(at, &format!("Người phụ trách / in charge: {owner}"))?;
@@ -108,9 +111,8 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
     }
     let lost = tickets.there - tickets.taken - tickets.known;
     tickets.leave(lost, "their incident is no longer in the old data");
-    let open: Option<i64> = db
-        .query_row("SELECT COUNT(*) FROM incidents_case WHERE ref LIKE 'kuma-dash:%' AND ended IS NULL AND began<=?1", [now], |r| r.get(0))
-        .optional()?;
+    let open: Option<i64> =
+        db.query_row("SELECT COUNT(*) FROM incidents_case WHERE ref LIKE 'kuma-dash:%' AND ended IS NULL AND began<=?1", [now], |r| r.get(0)).optional()?;
     let open = Count { what: "  of them still open", there: open.unwrap_or(0), known: open.unwrap_or(0), ..Count::default() };
     Ok(vec![cases, open, tickets])
 }

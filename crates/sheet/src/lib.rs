@@ -33,7 +33,8 @@ const ROWS: usize = 20_000;
 
 pub fn write(sheets: &[Sheet], guide: (&str, &[(&str, &str)])) -> Result<Vec<u8>> {
     let mut book = Workbook::new();
-    let head = Format::new().set_bold().set_background_color(Color::RGB(0x1F2933)).set_font_color(Color::White).set_text_wrap().set_align(FormatAlign::VerticalCenter);
+    let head =
+        Format::new().set_bold().set_background_color(Color::RGB(0x1F2933)).set_font_color(Color::White).set_text_wrap().set_align(FormatAlign::VerticalCenter);
     let must = head.clone().set_background_color(Color::RGB(0x8A5A00));
     let day = Format::new().set_num_format("yyyy-mm-dd");
     for s in sheets {
@@ -123,10 +124,18 @@ mod tests {
     #[test]
     fn what_is_written_is_read_again() {
         let column = |head: &str, kind| Column { head: head.into(), kind, need: false, wide: false };
-        let rows = vec![vec!["=1+1".to_string(), "3".into(), "2026-02-28".into(), "Đã đóng".into()], vec!["Tên dài".into(), String::new(), String::new(), String::new()]];
+        let rows = vec![
+            vec!["=1+1".to_string(), "3".into(), "2026-02-28".into(), "Đã đóng".into()],
+            vec!["Tên dài".into(), String::new(), String::new(), String::new()],
+        ];
         let sheet = Sheet {
             name: "Rủi ro".into(),
-            columns: vec![column("Tên", Kind::Text), column("Điểm", Kind::Number(1, 5)), column("Ngày", Kind::Day), column("Trạng thái", Kind::One(vec!["Đang mở".into(), "Đã đóng".into()]))],
+            columns: vec![
+                column("Tên", Kind::Text),
+                column("Điểm", Kind::Number(1, 5)),
+                column("Ngày", Kind::Day),
+                column("Trạng thái", Kind::One(vec!["Đang mở".into(), "Đã đóng".into()])),
+            ],
             rows: rows.clone(),
         };
         let all = read(write(&[sheet], ("Hướng dẫn", &[("a", "b")])).unwrap()).unwrap();

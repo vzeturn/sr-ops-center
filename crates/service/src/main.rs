@@ -1,6 +1,6 @@
 //! The service: everything that must go on while nobody looks. Also the commands an administrator can use on the server.
 
-use base::{Lang, Result, bail, db, job, now, place, screen, user};
+use base::{Lang, Result, bail, copy, db, job, now, place, screen, user};
 use std::{env, path::Path, sync::Arc};
 use tokio::sync::watch;
 
@@ -16,6 +16,8 @@ sr-ops-service screen add NAME [vi|en] [SECONDS]   makes a TV screen and shows i
 sr-ops-service screen withdraw NUMBER              closes the address of a screen
 sr-ops-service screen list
 sr-ops-service old FILE [go]                       takes over the data of kuma-dash or grc-dashboard; without the word go it only looks
+sr-ops-service copy                                makes a copy of the data now
+sr-ops-service back FILE                           goes back to a copy; the data of now is copied first
 sr-ops-service setup-code                          makes the code that opens the setup
 sr-ops-service emergency-key                       makes a new emergency key; the old one ends at once";
 
@@ -73,6 +75,15 @@ fn main() -> Result<()> {
         }
         ["old", path, ref go @ ..] if matches!(go, [] | ["go"]) => {
             print!("{}", base::old::take(&mut file, &modules(), Path::new(path), &place::folder(), now(), !go.is_empty())?);
+            Ok(())
+        }
+        ["copy"] => {
+            println!("{}", copy::make(&file, &place::folder().join("copies"), now())?.display());
+            Ok(())
+        }
+        ["back", path] => {
+            let before = copy::back(&mut file, &modules(), Path::new(path), now())?;
+            println!("The data is that of {path} again.\nWhat was there before: {}\nNow restart the service: Restart-Service SROpsCenter", before.display());
             Ok(())
         }
         // Whoever can write the data on the server may always come in: nobody is locked out for good.

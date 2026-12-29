@@ -22,6 +22,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Incidents from faults and by hand, with steps, limits and solutions | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |
+| A copy of the data every night, a second one on another machine, and the way back | works |
 | Installer for Windows Server 2022 and 2025 with IIS: install, update with a way back, remove | works, no signed package yet |
 
 Everything is in Vietnamese and English.
@@ -29,7 +30,7 @@ Everything is in Vietnamese and English.
 ## Not there yet
 - Checks of ports and web pages, a map of the network
 - Alerts by mail and chat, tickets in ServiceNow
-- Nightly copies of the data, a page for auditors
+- A page for auditors
 
 ## Try it
 Built and tested with Rust 1.100. This makes example data, without network, and shows it on port 3274:
