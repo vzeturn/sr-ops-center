@@ -1,7 +1,10 @@
 //! Takes in a list of devices: CSV as Excel writes it, or a copy of Uptime Kuma. The look and the import are the same work;
 //! the look is undone at the end, so both give the same numbers.
 
-use crate::{Result, Value, asset, db, refuse, text::fold};
+use crate::{
+    Result, Value, asset, db, refuse,
+    text::{self, fold},
+};
 use rusqlite::{Connection, params};
 use std::collections::{HashMap, HashSet};
 
@@ -378,16 +381,11 @@ pub fn look(db: &Connection, now: i64, who: &str, list: List) -> Result<Outcome>
 pub fn write(db: &Connection) -> Result<String> {
     let all = known(db)?;
     let names: HashMap<i64, &str> = all.iter().map(|k| (k.id, k.name.as_str())).collect();
-    let cell = |s: &str| {
-        let s = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) { format!("'{s}") } else { s.to_string() };
-        if s.contains([',', ';', '"', '\n', '\r', '\t']) { format!("\"{}\"", s.replace('"', "\"\"")) } else { s }
-    };
     let mut out = String::from("\u{feff}Tên,Địa chỉ,Tòa nhà,Khu vực,Loại,Người quản lý,Ghi chú,Phía sau,Quan trọng\r\n");
     for k in &all {
         let behind = k.behind.and_then(|b| names.get(&b)).copied().unwrap_or("");
         let critical = if k.critical { "có" } else { "không" };
-        let row = [k.name.as_str(), &k.address, &k.site, &k.zone, &k.kind, &k.owner, &k.note, behind, critical].map(cell);
-        out += &(row.join(",") + "\r\n");
+        out += &text::csv_line(&[&k.name, &k.address, &k.site, &k.zone, &k.kind, &k.owner, &k.note, behind, critical]);
     }
     Ok(out)
 }

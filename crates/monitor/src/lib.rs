@@ -1,8 +1,10 @@
 //! Monitoring with ping alone: which device answers, how fast, and which silent devices are one fault.
 
+mod desk;
 mod engine;
 mod fault;
 mod figures;
+mod old;
 mod pages;
 mod ping;
 mod track;
@@ -16,7 +18,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "monitor",
     name: ("Giám sát", "Monitoring"),
-    migrations: &[TABLES],
+    migrations: &[TABLES, PAST],
     wall: Some(Part {
         pages: &[
             Page { id: "infra", name: pages::INFRA, usual: true, build: pages::infra },
@@ -35,12 +37,18 @@ pub const MODULE: Module = Module {
         Job { name: "monitor.usual", every: 10 * MINUTE, work: Work::Short(figures::learn_usual) },
         Job { name: "monitor.tidy", every: HOUR, work: Work::Short(figures::tidy) },
     ],
-    desk: None,
+    desk: Some(desk::DESK),
+    old: &[old::KUMA],
 };
 
 /// Settings of this module, with the value when nothing was entered.
 pub const EVERY: (&str, i64) = ("monitor.every_seconds", 10);
 pub const TARGET: (&str, f64) = ("monitor.target_percent", 99.5);
+
+/// What the program before this one measured. Its reports go on here.
+const PAST: &str = "
+CREATE TABLE monitor_past(asset INTEGER NOT NULL, began INTEGER NOT NULL, ended INTEGER NOT NULL, status INTEGER NOT NULL, PRIMARY KEY(asset, began)) STRICT, WITHOUT ROWID;
+";
 
 const TABLES: &str = "
 CREATE TABLE monitor_state(

@@ -86,3 +86,37 @@ Written before the code. The name in square brackets is the test that holds the 
 ## TV screens in the working pages
 64. A screen is made with name, language, pages and seconds; its address is shown once. Withdrawn: closed at once.
 65. Only an administrator sees or changes screens.
+
+## Working pages of monitoring and incidents
+70. The availability of a month: only measured minutes count, planned maintenance does not. The time before the first own measurement comes from the older program. [monitor: availability_equals_the_calculation_by_hand; the_time_without_connection_is_the_one_the_old_program_reports]
+71. An incident from the fault to the solution: taken, passed on, noted, closed; who and when stay. [web: an_incident_from_the_fault_to_the_solution]
+72. An incident that a person opens and closes, without a fault. [web: an_incident_that_a_person_opens_and_closes]
+
+## Working pages of the risk register
+73. A risk needs a name, an owner and four scores from 1 to 5. A code in use is refused, an empty one is given. [web: a_risk_with_its_actions_controls_and_a_proposal]
+74. The level of today of a risk that is there moves only by a proposal, and somebody else decides; an administrator may do both. The form, a forged form and a workbook are held to the same. A new risk gets its first level from whoever adds it, so somebody who closes a risk and adds it again with a lower level is not stopped; both stand in the log and in the list of closed risks. [web: a_risk_with_its_actions_controls_and_a_proposal; a_workbook_is_looked_at_and_then_taken_in]
+75. A decided proposal cannot be decided again. A closed risk takes no proposal. When the risk was closed or its level changed after a proposal, the proposal can only be refused. [web: a_risk_with_its_actions_controls_and_a_proposal]
+76. A closed risk leaves the list, the actions and the overview, and is found again under "closed". [web: a_risk_with_its_actions_controls_and_a_proposal]
+77. A workbook: first a look that leaves nothing behind; with one bad row nothing is taken in and the row is named; what the look counts is what is taken in. [web: a_workbook_is_looked_at_and_then_taken_in]
+78. The workbooks of grc-dashboard can be read: its names of sheets, columns and states. [web: a_workbook_is_looked_at_and_then_taken_in]
+79. A file that is no workbook, a cut one and one that unpacks to too much are refused; so is a small one that stands for much, before it takes the memory: two cells far apart, many sheets, one long text in many cells. [web: a_workbook_is_looked_at_and_then_taken_in; sheet: a_small_file_that_stands_for_much_is_refused_before_it_takes_the_memory]
+
+## Data of the older programs
+80. Taken over once: a second run takes nothing twice; the old file is only read, also while the old program has it open. [incidents: the_incidents_of_kuma_dash_are_taken_over_once; risk: the_register_of_grc_dashboard_is_taken_over_once]
+81. For every kind: there, taken, known, left out with the reason; the sum fits. A look leaves nothing behind, no copy and no folder. A part whose table is missing in the file is named. [the same]
+82. A number that both programs gave to different things never joins them: the old risk is left and named, and its actions and controls are left with it. [risk: a_number_that_is_used_here_never_joins_two_things]
+83. What went on in the old program after the first run: an incident that is still open here is ended, everything else that differs is left and named. Nothing that was written here is replaced. [incidents: the_incidents_of_kuma_dash_are_taken_over_once; risk: a_number_that_is_used_here_never_joins_two_things]
+84. A device with two old monitors, or in two old files: every moment counts once, the monitor that is still there counts from its beginning on. [monitor: a_device_with_two_old_monitors_is_counted_once_at_every_moment]
+85. A file in use is copied from one moment, with the changes that stand beside it, or not at all. [base: a_copy_of_a_file_in_use_is_of_one_moment]
+
+## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
+86. What is missing is named and nothing is changed: the module, a port in use, a certificate.
+87. A folder that an ordinary user filled, or can replace, is refused for the programs and for the data; so are a link, a folder in use for something else and a whole drive. An empty one is made anew.
+88. The service runs with its own account; four accounts may open the data, nobody else; only administrators change the programs, wherever they lie.
+89. Windows is asked for the sign-in; a made-up user header and a way round IIS give nothing; the program listens on this computer only.
+90. A killed service and a killed web program are started again.
+91. An update keeps roles and devices. A version that does not start: back to the one before with its data.
+92. A version whose service spoils the data and crashes again and again: back to the one before, with its data and without a file of the other version, and the service starts by itself again.
+93. An update that was cut off goes on when the script is started again, with the data of before. If somebody switched the product on since then or the data is newer, the script changes nothing and asks; going on by the word of a person sets the newer data aside and never deletes it.
+94. Removed: the data stays, the firewall rule goes. Installed again: the data is used.
+95. Another site: no request fails, IIS is not restarted, and only the module of Microsoft, when it is new, gives it a fresh process.

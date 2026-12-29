@@ -31,6 +31,8 @@ CREATE INDEX base_audit_ref ON base_audit(ref);
 CREATE TABLE base_grant(id INTEGER PRIMARY KEY, sid TEXT NOT NULL UNIQUE, name TEXT NOT NULL, is_group INTEGER NOT NULL, role INTEGER NOT NULL CHECK(role BETWEEN 1 AND 3), at INTEGER NOT NULL, by TEXT NOT NULL) STRICT;
 CREATE TABLE base_key(kind TEXT PRIMARY KEY CHECK(kind IN ('setup','emergency')), digest BLOB NOT NULL, made INTEGER NOT NULL, proven INTEGER) STRICT;
 CREATE TABLE base_session(digest BLOB PRIMARY KEY, kind TEXT NOT NULL, began INTEGER NOT NULL, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+", "
+CREATE TABLE base_taken(product TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL COLLATE NOCASE, item INTEGER NOT NULL, content BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(product, kind, key)) STRICT, WITHOUT ROWID;
 "];
 
 /// Opens the file, or creates it, without changing its structure.
@@ -94,6 +96,14 @@ pub fn module_on(db: &Connection, id: &str) -> Result<bool> {
 pub fn audit(db: &Connection, now: i64, who: &str, action: &str, reference: &str, detail: &str) -> Result<()> {
     db.execute("INSERT INTO base_audit(at,who,action,ref,detail) VALUES(?1,?2,?3,?4,?5)", params![now, who, action, reference, detail])?;
     Ok(())
+}
+
+/// What the log says about one thing, the newest first: when, who, what was done, and the detail.
+pub fn story(db: &Connection, reference: &str, most: i64) -> Result<Vec<(i64, String, String, String)>> {
+    Ok(db
+        .prepare_cached("SELECT at,who,action,detail FROM base_audit WHERE ref=?1 ORDER BY id DESC LIMIT ?2")?
+        .query_map(params![reference, most], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Tells the other modules what happened. They read it with a job of their own and need not know who wrote it.

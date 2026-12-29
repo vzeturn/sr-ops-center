@@ -78,7 +78,7 @@ impl Register {
             items.iter().filter(|i| i.open()).filter_map(|i| Some((text::days_until(c.now, i.review.as_deref()?)?, Due::Review))).collect();
         let actions: Vec<String> =
             c.db.prepare_cached(
-                "SELECT a.due FROM risk_action a JOIN risk_item i ON i.id=a.risk WHERE a.status='open' AND i.status<>'closed' AND a.due IS NOT NULL",
+                "SELECT a.due FROM risk_action a JOIN risk_item i ON i.id=a.risk WHERE a.status NOT IN ('done','cancelled') AND i.status<>'closed' AND a.due IS NOT NULL",
             )?
             .query_map([], |r| r.get(0))?
             .collect::<base::rusqlite::Result<_>>()?;

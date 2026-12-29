@@ -1,1 +1,2 @@
 crates/*/static/*.js ADR-0001
+install/*.ps1 ADR-0002

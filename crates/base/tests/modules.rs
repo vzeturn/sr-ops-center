@@ -21,6 +21,7 @@ const TINY: Module = Module {
     wall: Some(part(&[Page { id: "tiny", name: ("Nhỏ", "Tiny"), usual: true, build: tiny }], None)),
     jobs: &[Job { name: "tiny.count", every: 20, work: Work::Short(count) }],
     desk: None,
+    old: &[],
 };
 
 fn tiny(c: &Ctx) -> Result<Vec<Scene>> {
@@ -46,6 +47,7 @@ const BROKEN: Module = Module {
     )),
     jobs: &[Job { name: "broken.job", every: 20, work: Work::Short(|_, _| panic!("job")) }],
     desk: None,
+    old: &[],
 };
 
 fn screen() -> Screen {
@@ -72,7 +74,7 @@ fn today_names_the_first_reason_of_every_module_before_any_second_one() {
     fn notes(of: usize) -> Result<Today> {
         Ok(Today { tone: Tone::Warn, notes: NOTES[of].iter().map(|s| s.to_string()).collect(), ..Today::default() })
     }
-    let one = |id, today| Module { id, name: ("", ""), migrations: &[], wall: Some(part(&[], Some(today))), jobs: &[], desk: None };
+    let one = |id, today| Module { id, name: ("", ""), migrations: &[], wall: Some(part(&[], Some(today))), jobs: &[], desk: None, old: &[] };
     let modules = [one("a", |_| notes(0)), one("b", |_| notes(1))];
     let db = db::for_test(&modules);
     let b = wall::board(&db, &modules, Lang::Vi, now()).unwrap();
@@ -119,5 +121,7 @@ async fn jobs_run_beside_a_failing_one_and_rest_while_their_module_is_off() {
     assert_eq!(n(&db), still);
     tell.send(true).unwrap();
     all.await.unwrap().unwrap();
+    // Windows does not remove a file that is still open.
+    drop(db);
     std::fs::remove_dir_all(folder).unwrap();
 }

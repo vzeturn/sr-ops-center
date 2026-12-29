@@ -13,6 +13,8 @@ A module is one crate that hands the base one description, `base::Module`. The b
 | `name` | Vietnamese and English. |
 | `migrations` | One SQL text per step. A released step is never changed; a new one is added. |
 | `wall` | What it shows on a TV; `None` if nothing. |
+| `desk` | Its working pages; `None` if it has none. |
+| `old` | Older programs whose data it can take over; an empty list if none. |
 | `jobs` | Short work that repeats, or a task that runs all the time. The service runs them, the web program never does. A short job that runs at least once a minute feeds the wall: when it has not ended well for a while, the pages of the module say so instead of showing old news. |
 
 ## The wall part
@@ -25,12 +27,25 @@ A module is one crate that hands the base one description, `base::Module`. The b
 
 A wall page never carries the name, the address or an account of a device, the title of a risk or the name of a person. `crates/web/tests/wall.rs` looks for them in every page and state.
 
+## The working pages
+`desk: Some(Part { … })`. The frame, the menu, the sign-in, the refusal texts and the check of the origin belong to the base.
+- `views` are pages, `acts` are changes. Each names the role it needs; `crates/web/tests/desk.rs` calls every one of them as every role. A path is `/<id>/<path>`, a number behind it is `v.id`.
+- A view answers with a page, a file, another address or "not there". An act runs in one transaction: with an error nothing of it stays. A refusal for the person is `refuse(vi, en)`.
+- `todo`, `figures`, `marks`, `about` and `search` are its share of the overview, of the list of devices, of the page of a device and of the search.
+- `settings` stand on the common page of settings, each with its check.
+- Every change writes `db::audit` with who, what, on what and the old and the new value.
+- HTML is made with `html!`: everything put in is escaped. No style and no script in a page.
+
+## Data of an older program
+An entry of `old` says by which tables it knows the file, and takes over its own part into its own tables. `sr-ops-service old FILE` copies the file, takes over inside one transaction, prints for every kind how many were there, taken, known already and left out with the reason, and undoes it all; with `go` it stays. The old file is only read. A second run takes nothing twice: `base::old::note` writes down what every old thing became here and what the old data said about it, `base::old::seen` asks for it. A number alone never decides, because both programs may have given it to different things.
+
 ## Modules and each other
 A module does not read the tables of another one. It writes an event with `db::event(db, now, kind, reference, data)` in the transaction of what happened. Another module reads events with `job::events` in a job of its own; each event reaches it exactly once.
 
 | Event | Written by | Data |
 |---|---|---|
-| `fault.began` | monitor | began, place, major, everything, devices |
+| `fault.began` | monitor | began, place, major, everything, devices, assets |
+| `fault.more` | monitor | assets (devices that were lost later in the same fault) |
 | `fault.major` | monitor | place, everything |
 | `fault.joined` | monitor | into (the reference of the fault it now belongs to) |
 | `fault.ended` | monitor | ended |

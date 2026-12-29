@@ -1,5 +1,7 @@
 //! Incidents and response: opens an incident for every fault that is reported, and keeps who did what and when.
 
+mod desk;
+mod old;
 mod pages;
 
 use base::{
@@ -12,7 +14,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "incidents",
     name: ("Sự cố", "Incidents"),
-    migrations: &[TABLES],
+    migrations: &[TABLES, STORY],
     wall: Some(Part {
         pages: &[Page { id: "response", name: pages::NAME, usual: true, build: pages::response }],
         script: include_str!("../static/wall.js"),
@@ -23,7 +25,8 @@ pub const MODULE: Module = Module {
         seen: None,
     }),
     jobs: &[Job { name: "incidents.read", every: 2 * SECOND, work: Work::Short(read) }],
-    desk: None,
+    desk: Some(desk::DESK),
+    old: &[old::KUMA],
 };
 
 /// Minutes until somebody has taken an incident and until it is over, from the most urgent to the least.
@@ -35,6 +38,20 @@ CREATE TABLE incidents_case(
   taken INTEGER, taken_by TEXT, told INTEGER, told_by TEXT, ended INTEGER, joined TEXT) STRICT;
 CREATE INDEX incidents_case_began ON incidents_case(began);
 CREATE INDEX incidents_case_open ON incidents_case(id) WHERE ended IS NULL;
+";
+
+/// What people write and do about an incident, and which devices it is about.
+const STORY: &str = "
+ALTER TABLE incidents_case ADD COLUMN title TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents_case ADD COLUMN ticket TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents_case ADD COLUMN solution TEXT NOT NULL DEFAULT '';
+ALTER TABLE incidents_case ADD COLUMN opened_by TEXT;
+ALTER TABLE incidents_case ADD COLUMN ended_by TEXT;
+ALTER TABLE incidents_case ADD COLUMN level_by TEXT;
+CREATE TABLE incidents_device(incident INTEGER NOT NULL REFERENCES incidents_case(id) ON DELETE CASCADE, asset INTEGER NOT NULL, PRIMARY KEY(incident, asset)) STRICT, WITHOUT ROWID;
+CREATE INDEX incidents_device_asset ON incidents_device(asset);
+CREATE TABLE incidents_note(id INTEGER PRIMARY KEY, incident INTEGER NOT NULL REFERENCES incidents_case(id) ON DELETE CASCADE, at INTEGER NOT NULL, who TEXT NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL) STRICT;
+CREATE INDEX incidents_note_incident ON incidents_note(incident);
 ";
 
 pub const URGENT: i64 = 1;
@@ -60,9 +77,15 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                 "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began) VALUES(?1,?2,?3,?4)",
                 params![e.reference, place, severity, number("began")],
             )?;
+            devices(db, e)?;
         }
+        "fault.more" => devices(db, e)?,
         "fault.major" => {
-            db.execute("UPDATE incidents_case SET severity=MIN(severity,?2),place=?3 WHERE ref=?1", params![e.reference, severity.min(HIGH), place])?;
+            // A level that a person chose stays.
+            db.execute(
+                "UPDATE incidents_case SET severity=CASE WHEN level_by IS NULL THEN MIN(severity,?2) ELSE severity END,place=?3 WHERE ref=?1",
+                params![e.reference, severity.min(HIGH), place],
+            )?;
         }
         "fault.joined" => {
             let into = e.data["into"].as_str().unwrap_or("");
@@ -74,12 +97,33 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                  FROM incidents_case AS b WHERE a.ref=?1 AND b.ref=?2",
                 params![into, e.reference],
             )?;
+            let both = "(SELECT id FROM incidents_case WHERE ref=?1),";
+            let of = "FROM incidents_case k WHERE k.ref=?2 AND EXISTS(SELECT 1 FROM incidents_case WHERE ref=?1)";
+            for (table, rest) in [("incidents_device(incident,asset)", "asset"), ("incidents_note(incident,at,who,kind,text)", "at,who,kind,text")] {
+                let source = table.split('(').next().unwrap_or_default();
+                let of = of.replace("incidents_case k WHERE", &format!("incidents_case k JOIN {source} s ON s.incident=k.id WHERE"));
+                db.execute(&format!("INSERT OR IGNORE INTO {table} SELECT {both}{rest} {of}"), params![into, e.reference])?;
+            }
+            db.execute(
+                "UPDATE incidents_case AS a SET ticket=CASE WHEN a.ticket='' THEN b.ticket ELSE a.ticket END,
+                   solution=CASE WHEN a.solution='' THEN b.solution ELSE a.solution END, level_by=COALESCE(a.level_by,b.level_by)
+                 FROM incidents_case AS b WHERE a.ref=?1 AND b.ref=?2",
+                params![into, e.reference],
+            )?;
             db.execute("UPDATE incidents_case SET ended=COALESCE(ended,?2),joined=?3 WHERE ref=?1", params![e.reference, e.at, into])?;
         }
         "fault.ended" => {
             db.execute("UPDATE incidents_case SET ended=MAX(began,?2) WHERE ref=?1 AND ended IS NULL", params![e.reference, number("ended")])?;
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// The devices that the event names belong to its incident.
+fn devices(db: &Connection, e: &Event) -> Result<()> {
+    for asset in e.data["assets"].as_array().into_iter().flatten().filter_map(base::Value::as_i64) {
+        db.execute("INSERT OR IGNORE INTO incidents_device SELECT id,?2 FROM incidents_case WHERE ref=?1", params![e.reference, asset])?;
     }
     Ok(())
 }
@@ -124,18 +168,29 @@ impl Case {
 
 const FIELDS: &str = "severity,began,taken,told,ended";
 
-/// Milliseconds until an incident of each severity should be over.
-fn limits(db: &Connection) -> Result<[i64; 3]> {
-    let parse = |text: &str| -> Option<[i64; 3]> {
-        let all: Vec<i64> = text.split(',').map(|one| one.split(':').nth(1)?.trim().parse::<i64>().ok().filter(|m| *m > 0)).collect::<Option<_>>()?;
-        Some([all.first()? * MINUTE, all.get(1)? * MINUTE, all.get(2)? * MINUTE])
-    };
+/// Milliseconds until an incident of each severity should be taken, and until it should be over.
+type Limits = ([i64; 3], [i64; 3]);
+
+fn parse_limits(text: &str) -> Option<Limits> {
+    let all: Vec<[i64; 2]> = text
+        .split(',')
+        .map(|one| {
+            let (take, end) = one.split_once(':')?;
+            let minutes = |t: &str| t.trim().parse::<i64>().ok().filter(|m| (1..=525_600).contains(m)).map(|m| m * MINUTE);
+            Some([minutes(take)?, minutes(end)?])
+        })
+        .collect::<Option<_>>()?;
+    let [a, b, c] = all[..] else { return None };
+    Some(([a[0], b[0], c[0]], [a[1], b[1], c[1]]))
+}
+
+fn limits(db: &Connection) -> Result<Limits> {
     let entered = db::setting(db, LIMITS.0)?;
-    Ok(entered.as_deref().and_then(parse).or_else(|| parse(LIMITS.1)).expect("limits"))
+    Ok(entered.as_deref().and_then(parse_limits).or_else(|| parse_limits(LIMITS.1)).expect("limits"))
 }
 
 fn cases(c: &Ctx, which: &str, values: impl base::rusqlite::Params) -> Result<Vec<Case>> {
-    let limits = limits(c.db)?;
+    let (_, limits) = limits(c.db)?;
     let mut all = c.db.prepare_cached(&format!("SELECT {FIELDS} FROM incidents_case WHERE {which}"))?;
     let rows = all.query_map(values, |r| {
         let (severity, began): (i64, i64) = (r.get(0)?, r.get(1)?);

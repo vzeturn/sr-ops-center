@@ -7,7 +7,13 @@
   // A file is read here and put into the text field, so that a person sees what is sent.
   document.addEventListener("change", async e => {
     const into = e.target.type === "file" && document.getElementById(e.target.dataset.into);
-    if (into && e.target.files[0]) into.value = await e.target.files[0].text();
+    const file = into && e.target.files[0];
+    if (!file) return;
+    if (e.target.dataset.as !== "bytes") { into.value = await file.text(); return; }
+    const all = new Uint8Array(await file.arrayBuffer());
+    let text = "";
+    for (let i = 0; i < all.length; i += 32768) text += String.fromCharCode(...all.subarray(i, i + 32768));
+    into.value = btoa(text);
   });
 
   document.addEventListener("submit", async e => {

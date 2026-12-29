@@ -7,8 +7,10 @@ mod door;
 pub mod html;
 pub mod job;
 pub mod net;
+pub mod old;
 mod pages;
 pub mod park;
+pub mod place;
 pub mod screen;
 pub mod text;
 pub mod user;
@@ -38,6 +40,8 @@ pub struct Module {
     pub jobs: &'static [job::Job],
     /// Its pages in the working part; `None` if it has none.
     pub desk: Option<desk::Part>,
+    /// What it takes over from products this one replaces.
+    pub old: &'static [old::Old],
 }
 
 /// What a page or a job is called with: one moment and one state of the data for everything it asks.

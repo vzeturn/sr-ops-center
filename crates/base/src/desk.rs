@@ -8,6 +8,8 @@ use crate::{
 };
 use std::{collections::HashMap, ops::Deref};
 
+pub use crate::pages::action_name;
+
 /// One module's share of something, for the person who asks.
 pub type Share<T> = fn(&Visit) -> Result<T>;
 pub type About = fn(&Visit, i64) -> Result<Vec<Line>>;
@@ -293,6 +295,40 @@ pub fn field(name: &str, label: &str, value: &str, hint: &str) -> Html {
     )
 }
 
+/// Several lines of text to fill in.
+pub fn area(name: &str, label: &str, value: &str) -> Html {
+    html!("<label for=\"{}\">{}</label><textarea id=\"{}\" name=\"{}\" class=\"short\">{}</textarea>", name, label, name, name, value)
+}
+
+/// The bytes of a file that the script of the page put into a field (base64).
+pub fn bytes(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut held, mut bits) = (0u32, 0);
+    for c in text.trim_end_matches('=').bytes() {
+        let six = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        held = held << 6 | u32::from(six);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((held >> bits) as u8);
+            held &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
+/// The part of an address after "?".
+pub fn query(fields: &[(&str, &str)]) -> String {
+    form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish()
+}
+
 pub fn choice<'a>(name: &str, label: &str, now: &str, all: impl IntoIterator<Item = (String, &'a str)>) -> Html {
     let options: Html = all
         .into_iter()
@@ -311,6 +347,23 @@ pub fn link_button(to: &str, text: &str) -> Html {
 
 pub fn card(title: &str, body: Html) -> Html {
     html!("<section class=\"card\"><h2>{}</h2>{}</section>", title, body)
+}
+
+pub fn row(cells: &[Html]) -> Html {
+    html!("<tr>{}</tr>", cells.iter().map(|c| html!("<td>{}</td>", c)).collect::<Html>())
+}
+
+pub fn link(to: &str, text: &str) -> Html {
+    html!("<a href=\"{}\">{}</a>", to, text)
+}
+
+pub fn plain(text: &str) -> Html {
+    html!("{}", text)
+}
+
+/// Two lines in one cell: what it is, and the detail below.
+pub fn two(first: Html, second: &str) -> Html {
+    if second.is_empty() { first } else { html!("{}<br><span class=\"sub\">{}</span>", first, second) }
 }
 
 /// A table with its headings, or a sentence when there is nothing to show.

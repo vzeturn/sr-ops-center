@@ -359,3 +359,195 @@ async fn settings_are_checked_and_a_part_can_be_switched_off() {
     assert_eq!(s.one("SELECT COUNT(*) FROM base_setting WHERE key='module.risk' AND value='off'"), 1);
     assert_eq!(post(&s, "admin", "/base/module-switch", "module=risk&to=on").await.status, 200);
 }
+
+fn read_events(s: &Site) {
+    let base::job::Work::Short(work) = incidents::MODULE.jobs[0].work else { unreachable!() };
+    work(&mut s.db(), now()).unwrap();
+}
+
+#[tokio::test]
+async fn an_incident_from_the_fault_to_the_solution() {
+    let s = site(true, Some("ok")).await;
+    let (a, b) = (s.one("SELECT MIN(id) FROM base_asset"), s.one("SELECT MAX(id) FROM base_asset"));
+    let tell = |kind: &str, data: base::Value| db::event(&s.db(), now(), kind, "fault:900", &data).unwrap();
+    tell("fault.began", base::json!({"began": now(), "place": "Kho, Tòa B", "major": false, "everything": false, "devices": 1, "assets": [a]}));
+    tell("fault.more", base::json!({"assets": [a, b]}));
+    read_events(&s);
+    let id = s.one("SELECT id FROM incidents_case WHERE ref='fault:900'");
+    let page = format!("/incidents/case/{id}");
+    let act = async |who: &str, path: &str, more: &str| post(&s, who, &format!("/incidents/{path}"), &format!("id={id}&{more}")).await.status;
+    let r = get(&s, "reader", &page).await;
+    assert!(
+        r.body.contains("Thiết bị (2)") && r.body.contains("Chưa có, cần nhận trước") && !r.body.contains("incidents/take"),
+        "a reader sees, and changes nothing"
+    );
+    assert_eq!(act("operator", "take", "").await, 200);
+    assert_eq!(act("admin", "take", "").await, 200, "somebody else goes on with it");
+    assert_eq!(act("operator", "tell", "ticket=INC0001").await, 200);
+    assert_eq!(act("operator", "note", "text=%3Cb%3Ehong%3C%2Fb%3E").await, 200);
+    assert_eq!(act("operator", "note", "text=").await, 422);
+    assert_eq!(act("operator", "level", "severity=1&why=").await, 422, "a level is changed with a reason");
+    assert_eq!(act("operator", "level", "severity=7&why=x").await, 422);
+    assert_eq!(act("operator", "level", "severity=1&why=line+1+stands").await, 200);
+    assert_eq!(act("operator", "close", "solution=x").await, 422, "the devices are still silent");
+    let r = get(&s, "reader", &page).await;
+    for want in ["INC0001", "&lt;b&gt;hong", "line 1 stands", "nhận thay"] {
+        assert!(r.body.contains(want), "{want}");
+    }
+    assert!(get(&s, "reader", "/").await.body.contains(&page), "it waits on the first page");
+    assert!(get(&s, "reader", &format!("/base/device/{b}")).await.body.contains(&page));
+    assert!(get(&s, "reader", "/base/search?q=inc0001").await.body.contains(&page));
+    tell("fault.ended", base::json!({"ended": now()}));
+    read_events(&s);
+    assert_eq!(act("operator", "take", "").await, 422, "it is over");
+    assert_eq!(act("operator", "solution", "solution=%3DSUM(1)").await, 200);
+    let r = get(&s, "reader", "/incidents/export?days=7").await;
+    assert!(r.body.contains("'=SUM(1)") && r.body.contains("INC0001"));
+}
+
+#[tokio::test]
+async fn an_incident_that_a_person_opens_and_closes() {
+    let s = site(true, Some("ok")).await;
+    let open = async |body: &str| post(&s, "operator", "/incidents/open", body).await;
+    assert_eq!(open("title=&severity=3&ago=0").await.status, 422);
+    assert_eq!(open("title=x&severity=3&ago=0&device=nobody").await.status, 422);
+    let name: String = s.db().query_row("SELECT name FROM base_asset LIMIT 1", [], |r| r.get(0)).unwrap();
+    assert_eq!(open(&format!("title=May+in+mo&severity=3&ago=15&device={name}")).await.status, 200);
+    let id = s.one("SELECT id FROM incidents_case WHERE title='May in mo'");
+    assert_eq!(s.one("SELECT COUNT(*) FROM incidents_case WHERE title='May in mo' AND place<>'' AND ref IS NULL"), 1);
+    assert_eq!(post(&s, "operator", "/incidents/close", &format!("id={id}&solution=")).await.status, 422);
+    assert_eq!(post(&s, "operator", "/incidents/close", &format!("id={id}&solution=thay+muc")).await.status, 200);
+    assert!(get(&s, "reader", "/incidents/list?state=ended").await.body.contains("May in mo"));
+    assert!(!get(&s, "reader", "/incidents/list?state=open").await.body.contains("May in mo"));
+}
+
+/// A new risk as the form of the page sends it.
+const RISK: &str = "code=&title=M%E1%BA%A5t+%C4%91i%E1%BB%87n+ph%C3%B2ng+m%C3%A1y&owner=an&il=5&ii=4&rl=4&ri=4&status=open&domain=&csf=recover&treatment=mitigate&review=2020-01-02";
+
+#[tokio::test]
+async fn a_risk_with_its_actions_controls_and_a_proposal() {
+    let s = site(true, None).await;
+    assert_eq!(post(&s, "operator", "/risk/save", &RISK.replace("title=M", "title=&x=M")).await.status, 422, "a risk without a name");
+    assert_eq!(post(&s, "operator", "/risk/save", &RISK.replace("rl=4", "rl=6")).await.status, 422);
+    assert_eq!(s.one("SELECT COUNT(*) FROM risk_item"), 0);
+    let r = post(&s, "operator", "/risk/save", RISK).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let id = s.one("SELECT id FROM risk_item WHERE code='R-0001'");
+    let page = format!("/risk/item/{id}");
+    assert_eq!(post(&s, "operator", "/risk/save", &RISK.replace("code=", "code=r-0001")).await.status, 422, "a code in use");
+    // The level of today moves only through a proposal that another person accepts.
+    let change = format!("{}&id={id}", RISK.replace("rl=4", "rl=1"));
+    assert_eq!(post(&s, "operator", "/risk/save", &change).await.status, 422);
+    assert_eq!(s.one("SELECT rl FROM risk_item"), 4);
+    assert!(!get(&s, "operator", &format!("/risk/edit/{id}")).await.body.contains("name=\"rl\""));
+    assert!(get(&s, "admin", &format!("/risk/edit/{id}")).await.body.contains("name=\"rl\""));
+    let ask = |l: u8, why: &str| format!("id={id}&rl={l}&ri=4&reason={why}");
+    assert_eq!(post(&s, "operator", "/risk/propose", &ask(2, "")).await.status, 422, "no reason");
+    assert_eq!(post(&s, "operator", "/risk/propose", &ask(4, "x")).await.status, 422, "the same level");
+    assert_eq!(post(&s, "operator", "/risk/propose", &ask(2, "UPS")).await.status, 200);
+    let which = s.one("SELECT id FROM risk_proposal WHERE decided IS NULL");
+    assert_eq!(post(&s, "operator", "/risk/decide", &format!("id={which}&yes=1")).await.status, 422, "one's own");
+    assert_eq!(s.one("SELECT rl FROM risk_item"), 4);
+    assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={which}&yes=1")).await.status, 200);
+    assert_eq!(s.one("SELECT rl FROM risk_item"), 2);
+    assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={which}&yes=0")).await.status, 422, "decided already");
+    // Two proposals from the same level: after the first one is accepted, the second one is about a level of the past.
+    for l in [1, 3] {
+        assert_eq!(post(&s, "operator", "/risk/propose", &ask(l, "hai")).await.status, 200);
+    }
+    let (first, second) = (s.one("SELECT MIN(id) FROM risk_proposal WHERE decided IS NULL"), s.one("SELECT MAX(id) FROM risk_proposal"));
+    assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={first}&yes=1")).await.status, 200);
+    assert!(get(&s, "admin", &page).await.body.contains("chỉ còn có thể từ chối"));
+    assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={second}&yes=1")).await.status, 422);
+    assert_eq!(s.one("SELECT rl FROM risk_item"), 1);
+    assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={second}&yes=0")).await.status, 200);
+    assert_eq!(post(&s, "admin", "/risk/save", &format!("id={id}&rl=2")).await.status, 200);
+    // An action and a control of this risk.
+    let action = "risk=R-0001&title=Mua+UPS&assignee=binh&due=2020-01-02&progress=30&status=doing";
+    assert_eq!(post(&s, "operator", "/risk/action-save", action).await.status, 200);
+    assert_eq!(post(&s, "operator", "/risk/action-save", &action.replace("R-0001", "R-0009")).await.status, 422);
+    assert_eq!(post(&s, "operator", "/risk/action-save", &action.replace("progress=30", "progress=130")).await.status, 422);
+    let control = "risk=R-0001&title=M%C3%A1y+ph%C3%A1t&kind=&effectiveness=&evidence=";
+    let r = post(&s, "operator", "/risk/control-save", control).await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let r = get(&s, "reader", &page).await;
+    for what in ["Mất điện phòng máy", "Mua UPS", "Máy phát", "quá hạn", "UPS", "Lịch sử"] {
+        assert!(r.body.contains(what), "{what}: {}", r.body);
+    }
+    assert!(!r.body.contains("risk/propose") && !r.body.contains("/risk/edit/"), "a reader sees and changes nothing");
+    assert!(get(&s, "reader", "/risk/actions").await.body.contains("Mua UPS"));
+    assert!(get(&s, "reader", "/").await.body.contains("Mua UPS"), "it is late, so it stands on the first page");
+    // Closed: out of the list, the actions and what is to be done.
+    assert_eq!(post(&s, "operator", "/risk/save", &format!("id={id}&status=closed")).await.status, 200);
+    assert_eq!(s.one("SELECT closed IS NOT NULL AND closed<>'' FROM risk_item"), 1);
+    for path in ["/risk/list", "/risk/actions", "/"] {
+        let r = get(&s, "reader", path).await;
+        assert!(!r.body.contains("Mua UPS") && !r.body.contains(&page), "{path}: {}", r.body);
+    }
+    assert!(get(&s, "reader", "/risk/list?state=closed").await.body.contains(&page));
+    assert_eq!(post(&s, "operator", "/risk/propose", &ask(1, "x")).await.status, 422);
+}
+
+/// Bytes as the script of the page sends a chosen file.
+fn sent(bytes: &[u8]) -> String {
+    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::from("book=");
+    for part in bytes.chunks(3) {
+        let n = part.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - part.len()));
+        for i in 0..4 {
+            match SIGNS[(n >> (18 - 6 * i) & 63) as usize] {
+                _ if i > part.len() => out += "%3D",
+                b'+' => out += "%2B",
+                b'/' => out += "%2F",
+                c => out.push(c as char),
+            }
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn a_workbook_is_looked_at_and_then_taken_in() {
+    use sheet::{Column, Kind, Sheet};
+    let s = site(true, None).await;
+    let book = |heads: &[&str], rows: &[&[&str]]| {
+        let columns = heads.iter().map(|h| Column { head: h.to_string(), kind: Kind::Text, need: false, wide: false }).collect();
+        let rows = rows.iter().map(|r| r.iter().map(|c| c.to_string()).collect()).collect();
+        sent(&sheet::write(&[Sheet { name: "Risks".into(), columns, rows }], ("Notes", &[])).unwrap())
+    };
+    let heads = [
+        "Risk ID",
+        "Title",
+        "Owner (username)",
+        "Inherent Likelihood (1-5)",
+        "Inherent Impact (1-5)",
+        "Residual Likelihood (1-5)",
+        "Residual Impact (1-5)",
+        "Status",
+    ];
+    let good = book(&heads, &[&["R001", "Power", "an", "5", "5", "3", "4", "Open"], &["", "Fire", "binh", "2", "5", "1", "5", "Open"]]);
+    let count = |s: &Site| s.one("SELECT COUNT(*) FROM risk_item");
+    let r = post(&s, "operator", "/risk/import-look", &good).await;
+    assert!(r.body.contains("Nhập 2 mục"), "{}", r.body);
+    assert_eq!((count(&s), s.one("SELECT COUNT(*) FROM base_audit WHERE action LIKE 'risk.%'")), (0, 0), "a look leaves nothing");
+    // One bad row and nothing is taken in, also when the look was left out.
+    let bad = book(&heads, &[&["R001", "Power", "an", "5", "5", "3", "4", "Open"], &["R002", "Fire", "binh", "2", "9", "1", "5", "Open"]]);
+    let r = post(&s, "operator", "/risk/import-run", &bad).await;
+    assert!(r.body.contains("dòng 3") && r.body.contains("Chưa thay đổi gì"), "{}", r.body);
+    assert_eq!(count(&s), 0);
+    let r = post(&s, "operator", "/risk/import-run", &good).await;
+    assert!(r.body.contains("Đã nhập tệp Excel"), "{}", r.body);
+    assert_eq!((count(&s), s.one("SELECT COUNT(*) FROM risk_item WHERE code='R001' AND rl=3 AND ri=4")), (2, 1));
+    // The same file again: the first row is known, the row without a code adds one more.
+    assert!(post(&s, "operator", "/risk/import-look", &good).await.body.contains("Nhập 1 mục"));
+    // A level cannot be moved by the way of a file either.
+    let moved = book(&heads, &[&["R001", "Power", "an", "5", "5", "1", "1", "Open"]]);
+    assert!(post(&s, "operator", "/risk/import-run", &moved).await.body.contains("đề xuất"));
+    assert_eq!(s.one("SELECT rl FROM risk_item WHERE code='R001'"), 3);
+    assert!(post(&s, "admin", "/risk/import-look", &moved).await.body.contains("Nhập 1 mục"));
+    for wrong in ["book=", "book=%00", "book=UEsDBA", &sent(b"no workbook")] {
+        assert_eq!(post(&s, "operator", "/risk/import-look", wrong).await.status, 422, "{wrong}");
+    }
+    let r = get(&s, "reader", "/risk/export").await;
+    assert!(r.head.contains(".xlsx") && r.head.contains("nosniff"), "{}", r.head);
+}
