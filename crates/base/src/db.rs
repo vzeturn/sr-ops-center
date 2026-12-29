@@ -23,6 +23,14 @@ CREATE TABLE base_screen(
 CREATE TABLE base_audit(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, who TEXT NOT NULL, action TEXT NOT NULL, ref TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '') STRICT;
 CREATE TRIGGER base_audit_no_update BEFORE UPDATE ON base_audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
 CREATE TRIGGER base_audit_no_delete BEFORE DELETE ON base_audit BEGIN SELECT RAISE(ABORT, 'the audit log is append-only'); END;
+", "
+ALTER TABLE base_asset ADD COLUMN owner TEXT NOT NULL DEFAULT '';
+ALTER TABLE base_asset ADD COLUMN note TEXT NOT NULL DEFAULT '';
+ALTER TABLE base_asset ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
+CREATE INDEX base_audit_ref ON base_audit(ref);
+CREATE TABLE base_grant(id INTEGER PRIMARY KEY, sid TEXT NOT NULL UNIQUE, name TEXT NOT NULL, is_group INTEGER NOT NULL, role INTEGER NOT NULL CHECK(role BETWEEN 1 AND 3), at INTEGER NOT NULL, by TEXT NOT NULL) STRICT;
+CREATE TABLE base_key(kind TEXT PRIMARY KEY CHECK(kind IN ('setup','emergency')), digest BLOB NOT NULL, made INTEGER NOT NULL, proven INTEGER) STRICT;
+CREATE TABLE base_session(digest BLOB PRIMARY KEY, kind TEXT NOT NULL, began INTEGER NOT NULL, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
 "];
 
 /// Opens the file, or creates it, without changing its structure.
@@ -100,4 +108,40 @@ pub fn for_test(modules: &[Module]) -> Connection {
     prepare(&db).expect("pragmas");
     migrate(&mut db, modules).expect("migrations");
     db
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A released step stays as it is, or a database that has it never gets the change.
+    #[test]
+    fn data_of_the_first_version_is_brought_up_to_date() {
+        let mut db = Connection::open_in_memory().unwrap();
+        prepare(&db).unwrap();
+        db.execute_batch("CREATE TABLE base_step(module TEXT PRIMARY KEY, step INTEGER NOT NULL) STRICT;").unwrap();
+        steps(&mut db, "base", &BASE[..1]).unwrap();
+        db.execute_batch(
+            "INSERT INTO base_site(id,name) VALUES(1,'A'); INSERT INTO base_zone(id,site,name) VALUES(1,1,'Z');
+             INSERT INTO base_asset(id,zone,name,address,created) VALUES(7,1,'old','10.0.0.1',5);
+             INSERT INTO base_audit(at,who,action,ref) VALUES(5,'t','a','r');",
+        )
+        .unwrap();
+        for _ in 0..2 {
+            migrate(&mut db, &[]).unwrap();
+            let kept: (String, String, i64) =
+                db.query_row("SELECT name,owner||note,version FROM base_asset WHERE id=7", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+            assert_eq!(kept, ("old".into(), String::new(), 1));
+        }
+        assert!(db.execute("DELETE FROM base_audit", []).is_err(), "the log is still append-only");
+        let shape = |db: &Connection| -> Vec<(String, String)> {
+            db.prepare("SELECT m.name,group_concat(c.name||c.type||c.\"notnull\"||coalesce(c.dflt_value,''),';') FROM sqlite_schema m JOIN pragma_table_info(m.name) c WHERE m.type='table' GROUP BY m.name ORDER BY m.name")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert_eq!(shape(&db), shape(&for_test(&[])), "the same as a new one");
+    }
 }

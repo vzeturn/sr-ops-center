@@ -152,7 +152,7 @@ pub struct Reach {
 
 impl Reach {
     pub fn share(self) -> Option<f64> {
-        (self.measured > 0).then(|| 1.0 - self.lost as f64 / self.measured as f64)
+        (self.measured > 0).then_some(1.0 - self.lost as f64 / self.measured as f64)
     }
     pub fn add(self, o: Reach) -> Reach {
         Reach { measured: self.measured + o.measured, lost: self.lost + o.lost }

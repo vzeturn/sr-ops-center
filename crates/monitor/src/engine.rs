@@ -49,7 +49,15 @@ pub struct Keeper {
 }
 
 impl Keeper {
+    /// Begins with what was stored. The clock may have been set back since then: nothing that is still open begins in the future.
     pub fn start(db: &Connection, now: i64) -> Result<Keeper> {
+        db.execute_batch(&format!(
+            "SAVEPOINT cut;
+             UPDATE monitor_state SET since=MIN(since,{now}),first_up=MIN(first_up,{now}),slow_since=MIN(slow_since,{now}) WHERE MAX(COALESCE(since,0),COALESCE(first_up,0),COALESCE(slow_since,0))>{now};
+             UPDATE monitor_fault SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
+             UPDATE monitor_loss SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
+             RELEASE cut;"
+        ))?;
         let mut k = Keeper { park: Park::default(), devices: HashMap::new(), every: 0, run: 0, alive: 0, recheck: true };
         k.reread(db, now)?;
         Ok(k)
@@ -58,7 +66,11 @@ impl Keeper {
     /// Takes in new, changed and removed devices.
     pub fn reread(&mut self, db: &Connection, now: i64) -> Result<()> {
         self.every = db::setting_or(db, EVERY.0, EVERY.1)?.clamp(5, 300) * SECOND;
-        self.park = Park::load(db)?;
+        // What a device stands behind, where it is and its maintenance decide about faults, without any answer changing.
+        let order = |p: &Park| p.assets.iter().map(|a| (a.id, a.zone, a.behind, a.critical, a.maint)).collect::<Vec<_>>();
+        let park = Park::load(db)?;
+        self.recheck |= order(&park) != order(&self.park);
+        self.park = park;
         let ids: HashSet<i64> = self.park.assets.iter().map(|a| a.id).collect();
         let before = self.devices.len();
         self.devices.retain(|id, _| ids.contains(id));
@@ -233,7 +245,7 @@ async fn resolve(address: &str, known: Option<(IpAddr, i64)>, at: i64) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base::{HOUR, asset};
+    use base::{DAY, HOUR, asset};
 
     fn world(zones: &[(&str, &str, usize)]) -> (Connection, Vec<Vec<i64>>) {
         let db = db::for_test(&[crate::MODULE]);
@@ -389,6 +401,43 @@ mod tests {
         db.execute("UPDATE base_asset SET maint_from=?2, maint_until=NULL WHERE id=?1", params![one, T + 160_000]).unwrap();
         feed(&mut k, &mut db, T + 150_000, T + 200_000, |id, _| id == one);
         assert_eq!(faults(&db)[0].2, Some(T + 160_000));
+    }
+
+    #[test]
+    fn maintenance_entered_during_a_fault_ends_it() {
+        let (mut db, ids) = world(&[("A", "x", 3)]);
+        let one = ids[0][0];
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        feed(&mut k, &mut db, T + 60_000, T + 120_000, |id, _| id == one);
+        assert_eq!(faults(&db)[0].2, None);
+        // It began an hour ago: somebody writes it down later.
+        db.execute("UPDATE base_asset SET maint_from=?2,maint_until=?3 WHERE id=?1", [one, T - HOUR, T + HOUR]).unwrap();
+        feed(&mut k, &mut db, T + 120_000, T + 150_000, |id, _| id == one);
+        assert!(faults(&db)[0].2.is_some());
+    }
+
+    #[test]
+    fn a_fault_that_was_open_when_the_clock_was_set_back_does_not_begin_tomorrow() {
+        let (mut db, ids) = world(&[("A", "x", 3)]);
+        let one = ids[0][0];
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        feed(&mut k, &mut db, T + 60_000, T + 120_000, |id, _| id == one);
+        let back = T - DAY;
+        let mut k = Keeper::start(&db, back).unwrap();
+        feed(&mut k, &mut db, back, back + 60_000, |id, _| id == one);
+        assert_eq!((faults(&db)[0].1, faults(&db)[0].2), (back, None));
+        feed(&mut k, &mut db, back + 60_000, back + 120_000, |_, _| false);
+        assert_eq!(faults(&db)[0].2, Some(back + 60_000));
+        let future: i64 = db
+            .query_row(
+                "SELECT (SELECT COUNT(*) FROM monitor_loss WHERE MAX(began,ended)>?1)+(SELECT COUNT(*) FROM monitor_state WHERE since>?1)",
+                [back + 120_000],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(future, 0);
     }
 
     #[test]

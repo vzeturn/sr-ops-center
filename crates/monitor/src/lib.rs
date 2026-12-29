@@ -35,6 +35,7 @@ pub const MODULE: Module = Module {
         Job { name: "monitor.usual", every: 10 * MINUTE, work: Work::Short(figures::learn_usual) },
         Job { name: "monitor.tidy", every: HOUR, work: Work::Short(figures::tidy) },
     ],
+    desk: None,
 };
 
 /// Settings of this module, with the value when nothing was entered.

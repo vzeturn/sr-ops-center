@@ -1,0 +1,456 @@
+//! The working pages: what a module hands over, and the frame around it. Every page and every call names the role it needs.
+
+use crate::{
+    Ctx, Lang, Module, Result, db, html,
+    html::Html,
+    say, text,
+    user::{Account, Person, Role, Way, Who},
+};
+use std::{collections::HashMap, ops::Deref};
+
+/// One module's share of something, for the person who asks.
+pub type Share<T> = fn(&Visit) -> Result<T>;
+pub type About = fn(&Visit, i64) -> Result<Vec<Line>>;
+pub type Search = fn(&Visit, &str) -> Result<Vec<Hit>>;
+
+/// The part of a module in the working pages.
+pub struct Part {
+    /// Heading in the menu.
+    pub group: (&'static str, &'static str),
+    pub views: &'static [View],
+    pub acts: &'static [Act],
+    /// What somebody has to do, for the first page.
+    pub todo: Option<Share<Vec<Todo>>>,
+    /// Figures of the first page.
+    pub figures: Option<Share<Vec<Figure>>>,
+    /// How it is with the devices, by their id, for lists of devices.
+    pub marks: Option<Share<HashMap<i64, Mark>>>,
+    /// What this module knows about one device.
+    pub about: Option<About>,
+    /// Finds things by a text that [`text::fold`] has made simple.
+    pub search: Option<Search>,
+    pub settings: &'static [Setting],
+}
+
+impl Part {
+    pub const EMPTY: Part = Part { group: ("", ""), views: &[], acts: &[], todo: None, figures: None, marks: None, about: None, search: None, settings: &[] };
+}
+
+/// A page. Its address is `/module/path` or `/module/path/7`.
+pub struct View {
+    pub path: &'static str,
+    /// Name in the menu; without one it is reached from another page.
+    pub menu: Option<(&'static str, &'static str)>,
+    pub need: Role,
+    pub build: fn(&Visit) -> Result<Answer>,
+}
+
+/// A change. It runs in one transaction, which an error undoes.
+pub struct Act {
+    pub path: &'static str,
+    pub need: Role,
+    pub run: fn(&Visit) -> Result<Done>,
+}
+
+/// A value the administrator can change.
+pub struct Setting {
+    pub key: &'static str,
+    pub name: (&'static str, &'static str),
+    pub help: (&'static str, &'static str),
+    /// The value when nothing was entered.
+    pub usual: &'static str,
+    pub valid: fn(&str) -> bool,
+}
+
+pub enum Answer {
+    Page(Page),
+    File {
+        name: String,
+        kind: &'static str,
+        bytes: Vec<u8>,
+    },
+    /// Another page is the right one.
+    Go(String),
+    Missing,
+}
+
+pub enum Done {
+    Go(String),
+    /// Something that can be seen only now.
+    Show(Page),
+}
+
+#[derive(Default)]
+pub struct Page {
+    pub title: String,
+    pub sub: Html,
+    pub mark: Html,
+    /// Buttons on the right of the title.
+    pub right: Html,
+    pub body: Html,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Look {
+    Bad,
+    Warn,
+    Info,
+    Good,
+    Quiet,
+}
+
+#[derive(Clone, Debug)]
+pub struct Mark(pub Look, pub String);
+
+impl Mark {
+    /// Colour, sign and word: nobody needs to see the colour.
+    pub fn html(&self) -> Html {
+        let (class, sign) = match self.0 {
+            Look::Bad => ("bad", "▲"),
+            Look::Warn => ("warn", "◆"),
+            Look::Info => ("info", "■"),
+            Look::Good => ("ok", "✓"),
+            Look::Quiet => ("quiet", "–"),
+        };
+        html!("<span class=\"tag {}\">{} {}</span>", class, sign, self.1)
+    }
+}
+
+/// One thing that waits for a person.
+pub struct Todo {
+    pub mark: Mark,
+    pub what: String,
+    pub sub: String,
+    pub link: String,
+    /// When it should be done, in milliseconds; the list is sorted by the look and then by this.
+    pub due: Option<i64>,
+    pub due_text: String,
+    pub who: String,
+}
+
+pub struct Figure {
+    pub value: String,
+    pub name: String,
+    pub sub: String,
+    pub link: Option<String>,
+}
+
+/// One line in the story of a device.
+pub struct Line {
+    pub kind: String,
+    pub text: String,
+    pub sub: String,
+    pub link: Option<String>,
+    pub mark: Option<Mark>,
+}
+
+pub struct Hit {
+    pub kind: String,
+    pub text: String,
+    pub sub: String,
+    pub link: String,
+}
+
+/// What came with the question: the part after "?" or the fields of a form.
+#[derive(Default, Debug)]
+pub struct Fields(pub Vec<(String, String)>);
+
+impl Fields {
+    pub fn parse(raw: &[u8]) -> Fields {
+        Fields(form_urlencoded::parse(raw).into_owned().collect())
+    }
+    /// Without the space around it; "" when it is missing.
+    pub fn get(&self, name: &str) -> &str {
+        self.0.iter().find(|(n, _)| n == name).map_or("", |(_, v)| v.trim())
+    }
+    pub fn all<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a str> {
+        self.0.iter().filter(move |(n, _)| n == name).map(|(_, v)| v.trim())
+    }
+}
+
+/// One question of one person.
+pub struct Visit<'a> {
+    pub c: Ctx<'a>,
+    pub who: &'a Who,
+    pub me: Option<&'a Person>,
+    pub id: Option<i64>,
+    pub sent: &'a Fields,
+    /// The account that a new role is for, looked up before the database was locked. The network may take its time.
+    pub found: &'a Result<Option<Account>>,
+    /// "https://dashboard.example" as the browser wrote it.
+    pub site: &'a str,
+    /// Modules that are switched on.
+    pub modules: &'a [&'a Module],
+    /// All of them, for the page that switches them.
+    pub every: &'a [Module],
+}
+
+impl<'a> Deref for Visit<'a> {
+    type Target = Ctx<'a>;
+    fn deref(&self) -> &Ctx<'a> {
+        &self.c
+    }
+}
+
+impl Visit<'_> {
+    pub fn may(&self, need: Role) -> bool {
+        self.who.role >= need
+    }
+    /// The number in a hidden field.
+    pub fn number(&self, name: &str) -> Result<i64> {
+        self.sent.get(name).parse().map_err(|_| refuse("Trang này đã cũ. Hãy tải lại trang.", "This page is out of date. Load it again."))
+    }
+    pub fn parts(&self) -> impl Iterator<Item = (&Module, &Part)> {
+        self.modules.iter().filter_map(|m| Some((*m, m.desk.as_ref()?)))
+    }
+    /// Asks every module for its share. One that fails is named on the server and leaves the others alone.
+    pub fn gather<T>(&self, of: impl Fn(&Part) -> Option<Result<Vec<T>>>) -> (Vec<T>, Vec<&'static str>) {
+        let (mut all, mut failed) = (Vec::new(), Vec::new());
+        for (m, p) in self.parts() {
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| of(p))) {
+                Ok(None) => {}
+                Ok(Some(Ok(more))) => all.extend(more),
+                other => {
+                    if let Ok(Some(Err(e))) = other {
+                        eprintln!("{}: {e:#}", m.id);
+                    }
+                    failed.push(self.lang.pick(m.name));
+                }
+            }
+        }
+        (all, failed)
+    }
+}
+
+/// A refusal in words for the person. Everything else that goes wrong stays on the server.
+#[derive(Debug)]
+pub struct Refused {
+    vi: String,
+    en: String,
+}
+
+impl Refused {
+    pub fn text(&self, lang: Lang) -> &str {
+        lang.pick((&self.vi, &self.en))
+    }
+}
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(&self.en)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+pub fn refuse(vi: impl Into<String>, en: impl Into<String>) -> crate::Error {
+    Refused { vi: vi.into(), en: en.into() }.into()
+}
+
+/// A form that changes something. `act` is "module/path".
+pub fn form(act: &str, fields: Html) -> Html {
+    html!("<form method=\"post\" action=\"/{}\">{}</form>", act, fields)
+}
+
+pub fn hidden(name: &str, value: impl html_show::Any) -> Html {
+    html!("<input type=\"hidden\" name=\"{}\" value=\"{}\">", name, value.any())
+}
+
+mod html_show {
+    /// What can stand in a hidden field.
+    pub trait Any {
+        fn any(&self) -> String;
+    }
+    impl Any for i64 {
+        fn any(&self) -> String {
+            self.to_string()
+        }
+    }
+    impl Any for &str {
+        fn any(&self) -> String {
+            self.to_string()
+        }
+    }
+    impl Any for &String {
+        fn any(&self) -> String {
+            self.to_string()
+        }
+    }
+}
+
+/// A line of text to fill in, with its name and an explanation below.
+pub fn field(name: &str, label: &str, value: &str, hint: &str) -> Html {
+    let below = if hint.is_empty() { Html::new() } else { html!("<p class=\"hint\" id=\"{}-hint\">{}</p>", name, hint) };
+    html!(
+        "<label for=\"{}\">{}</label><input id=\"{}\" name=\"{}\" value=\"{}\" autocomplete=\"off\" aria-describedby=\"{}-hint\">{}",
+        name,
+        label,
+        name,
+        name,
+        value,
+        name,
+        below
+    )
+}
+
+pub fn choice<'a>(name: &str, label: &str, now: &str, all: impl IntoIterator<Item = (String, &'a str)>) -> Html {
+    let options: Html = all
+        .into_iter()
+        .map(|(value, text)| html!("<option value=\"{}\"{}>{}</option>", value, if value == now { html!(" selected") } else { Html::new() }, text))
+        .collect();
+    html!("<label for=\"{}\">{}</label><select id=\"{}\" name=\"{}\">{}</select>", name, label, name, name, options)
+}
+
+pub fn button(text: &str, main: bool) -> Html {
+    html!("<button class=\"btn{}\">{}</button>", if main { " main" } else { "" }, text)
+}
+
+pub fn link_button(to: &str, text: &str) -> Html {
+    html!("<a class=\"btn\" href=\"{}\">{}</a>", to, text)
+}
+
+pub fn card(title: &str, body: Html) -> Html {
+    html!("<section class=\"card\"><h2>{}</h2>{}</section>", title, body)
+}
+
+/// A table with its headings, or a sentence when there is nothing to show.
+pub fn table(heads: &[&str], rows: Vec<Html>, nothing: &str) -> Html {
+    if rows.is_empty() {
+        return html!("<p class=\"sub\">{}</p>", nothing);
+    }
+    let heads: Html = heads.iter().map(|h| html!("<th scope=\"col\">{}</th>", h)).collect();
+    html!("<div class=\"wide\"><table><thead><tr>{}</tr></thead><tbody>{}</tbody></table></div>", heads, rows.into_iter().collect::<Html>())
+}
+
+/// "08:15" today, "28/12 08:15" this year, with the year otherwise.
+pub fn moment(c: &Ctx, at: i64) -> String {
+    let (t, n) = (text::local(at), text::local(c.now));
+    let form = if t.date_naive() == n.date_naive() {
+        "%H:%M"
+    } else if t.format("%Y").to_string() == n.format("%Y").to_string() {
+        "%d/%m %H:%M"
+    } else {
+        "%d/%m/%Y %H:%M"
+    };
+    t.format(form).to_string()
+}
+
+/// The menu: the pages of the base around those of the modules.
+fn menu(v: &Visit, here: &str) -> Html {
+    let entry = |to: &str, name: &str| {
+        let on = if to == here { html!(" class=\"on\" aria-current=\"page\"") } else { Html::new() };
+        html!("<a href=\"{}\"{}>{}</a>", to, on, name)
+    };
+    let entries = |module: &str, views: &[View], system: bool| -> Html {
+        views
+            .iter()
+            .filter(|w| v.may(w.need) && (w.need == Role::Admin || w.path == "log") == system)
+            .filter_map(|w| Some(entry(&format!("/{module}/{}", w.path), v.lang.pick(w.menu?))))
+            .collect()
+    };
+    let base = crate::pages::DESK.views;
+    let mut out = entry("/", &say!(v, "Tổng quan", "Overview"));
+    out.push(entries("base", base, false));
+    let mut last = "";
+    for (m, p) in v.parts() {
+        let mut more = entries(m.id, p.views, false);
+        more.push(entries(m.id, p.views, true));
+        if more.is_empty() {
+            continue;
+        }
+        let group = v.lang.pick(p.group);
+        if group != last {
+            out.push(html!("<h2>{}</h2>", group));
+            last = group;
+        }
+        out.push(more);
+    }
+    let system = entries("base", base, true);
+    if !system.is_empty() {
+        out.push(html!("<h2>{}</h2>{}", say!(v, "Hệ thống", "System"), system));
+    }
+    out
+}
+
+/// The whole document around a page.
+pub fn frame(v: &Visit, here: &str, page: &Page, build: &str) -> Result<String> {
+    let mut note = Html::new();
+    if !crate::user::setup_done(v.db)? && here != "/base/setup" && v.may(Role::Admin) {
+        note = html!(
+            "<p class=\"banner\">{} <a href=\"/base/setup\">{}</a></p>",
+            say!(v, "Cài đặt chưa hoàn tất.", "Setup is not complete."),
+            say!(v, "Làm tiếp", "Go on")
+        );
+    } else if v.who.way == Way::Emergency {
+        note = html!(
+            "<p class=\"banner\">{}</p>",
+            say!(
+                v,
+                "Bạn đang dùng khóa khẩn cấp. Mọi thao tác được ghi dưới tên \"Khóa khẩn cấp\".",
+                "You use the emergency key. Everything is logged under \"Khóa khẩn cấp\"."
+            )
+        );
+    }
+    let leave = if v.who.way == Way::Windows { Html::new() } else { form("leave", html!("<button class=\"plain\">{}</button>", say!(v, "Thoát", "Leave"))) };
+    let (other, other_name) = match v.lang {
+        Lang::Vi => ("en", "English"),
+        Lang::En => ("vi", "Tiếng Việt"),
+    };
+    let body = html!(
+        "<a class=\"skip\" href=\"#main\">{}</a><header><button class=\"menu\" type=\"button\" aria-expanded=\"false\" aria-controls=\"menu\">{}</button><b>{}</b>\
+         <form class=\"find\" action=\"/base/search\" role=\"search\"><input name=\"q\" type=\"search\" value=\"{}\" placeholder=\"{}\" aria-label=\"{}\"></form>\
+         <span class=\"me\">{} · {}</span><a class=\"plain\" href=\"/language/{}\" lang=\"{}\">{}</a>{}</header>\
+         <div class=\"shell\"><nav id=\"menu\" aria-label=\"{}\">{}</nav><main id=\"main\" tabindex=\"-1\">{}\
+         {}</main></div>",
+        say!(v, "Đến nội dung", "To the content"),
+        say!(v, "Mục", "Menu"),
+        crate::PRODUCT,
+        if here == "/base/search" { v.sent.get("q") } else { "" },
+        say!(v, "Tìm thiết bị, sự cố, rủi ro...", "Find devices, incidents, risks..."),
+        say!(v, "Tìm", "Find"),
+        v.who.name,
+        v.lang.pick(v.who.role.name()),
+        other,
+        other,
+        other_name,
+        leave,
+        say!(v, "Các mục", "Sections"),
+        menu(v, here),
+        note,
+        inner(page)
+    );
+    Ok(document(v.lang, &page.title, build, body))
+}
+
+/// The page without its frame.
+pub fn inner(page: &Page) -> Html {
+    html!(
+        "<div class=\"head\"><div><h1>{}</h1><div class=\"sub\">{}</div></div>{}<div class=\"right\">{}</div></div>{}",
+        page.title,
+        page.sub,
+        page.mark,
+        page.right,
+        page.body
+    )
+}
+
+/// A page for somebody who is not signed in: no menu, no name, no count.
+pub fn document(lang: Lang, title: &str, build: &str, body: Html) -> String {
+    html!(
+        "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{} · {}</title>\
+         <link rel=\"stylesheet\" href=\"/desk-files/{}/desk.css\"><script defer src=\"/desk-files/{}/desk.js\"></script></head><body>{}</body></html>",
+        lang.code(),
+        title,
+        crate::PRODUCT,
+        build,
+        build,
+        body
+    )
+    .text()
+    .to_string()
+}
+
+/// The value of a setting that a module offers, as text.
+pub fn setting(v: &Visit, s: &Setting) -> Result<String> {
+    Ok(db::setting(v.db, s.key)?.unwrap_or_else(|| s.usual.into()))
+}

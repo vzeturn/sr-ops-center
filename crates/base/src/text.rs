@@ -20,6 +20,20 @@ macro_rules! say {
     };
 }
 
+/// For comparing and finding: small letters without Vietnamese marks, one space between words.
+pub fn fold(s: &str) -> String {
+    const MARKS: [(&str, char); 7] =
+        [("àáảãạăằắẳẵặâầấẩẫậ", 'a'), ("èéẻẽẹêềếểễệ", 'e'), ("ìíỉĩị", 'i'), ("òóỏõọôồốổỗộơờớởỡợ", 'o'), ("ùúủũụưừứửữự", 'u'), ("ỳýỷỹỵ", 'y'), ("đ", 'd')];
+    let plain: String = s
+        .chars()
+        .flat_map(char::to_lowercase)
+        // A mark that stands on its own behind its letter, as macOS writes it.
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| if c.is_ascii() { c } else { MARKS.iter().find(|m| m.0.contains(c)).map_or(c, |m| m.1) })
+        .collect();
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// A space that keeps a number with its word.
 const NB: char = '\u{a0}';
 

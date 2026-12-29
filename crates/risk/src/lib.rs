@@ -27,6 +27,7 @@ pub const MODULE: Module = Module {
         seen: None,
     }),
     jobs: &[],
+    desk: None,
 };
 
 /// The product of likelihood and impact from which a risk is medium, high or critical.

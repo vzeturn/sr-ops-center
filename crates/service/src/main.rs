@@ -1,6 +1,6 @@
 //! The service: everything that must go on while nobody looks. Also the commands an administrator can use on the server.
 
-use base::{Lang, Result, bail, db, job, now, screen};
+use base::{Lang, Result, bail, db, job, now, screen, user};
 use std::{env, path::PathBuf, sync::Arc};
 
 fn modules() -> Vec<base::Module> {
@@ -10,7 +10,9 @@ fn modules() -> Vec<base::Module> {
 const HELP: &str = "sr-ops-service run
 sr-ops-service screen add NAME [vi|en] [SECONDS]   makes a TV screen and shows its address once
 sr-ops-service screen withdraw NUMBER              closes the address of a screen
-sr-ops-service screen list";
+sr-ops-service screen list
+sr-ops-service setup-code                          makes the code that opens the setup
+sr-ops-service emergency-key                       makes a new emergency key; the old one ends at once";
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -47,6 +49,17 @@ async fn main() -> Result<()> {
             for row in all.query_map([], |r| Ok(format!("{}  {}  {}", r.get::<_, i64>(0)?, r.get::<_, String>(2)?, r.get::<_, String>(1)?)))? {
                 println!("{}", row?);
             }
+            Ok(())
+        }
+        // Whoever can write the data on the server may always come in: nobody is locked out for good.
+        ["setup-code"] => {
+            println!("{}", user::setup_code(&file, now(), "server console")?);
+            Ok(())
+        }
+        ["emergency-key"] => {
+            let key = user::emergency_key(&file, now(), "server console")?;
+            user::prove_emergency(&file, now(), &key)?;
+            println!("{key}");
             Ok(())
         }
         _ => bail!("{HELP}"),

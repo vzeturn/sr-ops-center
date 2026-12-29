@@ -23,6 +23,7 @@ pub const MODULE: Module = Module {
         seen: None,
     }),
     jobs: &[Job { name: "incidents.read", every: 2 * SECOND, work: Work::Short(read) }],
+    desk: None,
 };
 
 /// Minutes until somebody has taken an incident and until it is over, from the most urgent to the least.

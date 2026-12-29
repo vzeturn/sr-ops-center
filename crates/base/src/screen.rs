@@ -27,12 +27,25 @@ pub struct Wish<'a> {
     pub seconds: i64,
 }
 
-/// 60 random bits as "k3f7-9mqt-x2bd".
-fn secret() -> Result<String> {
-    let mut raw = [0u8; 12];
+/// Groups of four letters, 20 random bits each, as "k3f7-9mqt-x2bd".
+pub fn random_groups(count: usize) -> Result<String> {
+    let mut raw = vec![0u8; count * 4];
     getrandom::fill(&mut raw).map_err(|e| anyhow::anyhow!("no random numbers: {e}"))?;
-    let all: String = raw.iter().map(|b| LETTERS[(b & 31) as usize] as char).collect();
-    Ok(format!("{}-{}-{}", &all[..4], &all[4..8], &all[8..]))
+    let groups: Vec<String> = raw.chunks(4).map(|g| g.iter().map(|b| LETTERS[(b & 31) as usize] as char).collect()).collect();
+    Ok(groups.join("-"))
+}
+
+/// What somebody typed, as it was made: capitals, spaces and dashes do not matter, nor letters that look like a number.
+pub fn plain(typed: &str) -> String {
+    typed
+        .chars()
+        .filter(|c| *c != '-' && !c.is_whitespace())
+        .map(|c| match c.to_ascii_lowercase() {
+            'o' => '0',
+            'i' | 'l' => '1',
+            c => c,
+        })
+        .collect()
 }
 
 /// What the database keeps instead of the address. Typing it in capitals or without dashes is the same address.
@@ -40,15 +53,7 @@ fn digest(typed: &str) -> Option<[u8; 32]> {
     if typed.len() > 40 {
         return None;
     }
-    let plain: String = typed
-        .chars()
-        .filter(|c| *c != '-')
-        .map(|c| match c.to_ascii_lowercase() {
-            'o' => '0',
-            'i' | 'l' => '1',
-            c => c,
-        })
-        .collect();
+    let plain = plain(typed);
     (plain.len() == 12 && plain.bytes().all(|b| LETTERS.contains(&b))).then(|| Sha256::digest(plain.as_bytes()).into())
 }
 
@@ -61,7 +66,7 @@ pub fn create(db: &Connection, now: i64, who: &str, wish: &Wish) -> Result<(i64,
     if !(5..=300).contains(&wish.seconds) {
         bail!("a page stays between 5 and 300 seconds");
     }
-    let secret = secret()?;
+    let secret = random_groups(3)?;
     db.execute(
         "INSERT INTO base_screen(name,secret,lang,pages,pin,seconds,created,created_by) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
         params![name, digest(&secret).expect("own format"), wish.lang.code(), wish.pages.join(","), wish.pin, wish.seconds, now, who],

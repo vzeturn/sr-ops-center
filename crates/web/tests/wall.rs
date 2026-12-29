@@ -52,7 +52,7 @@ async fn site(state: &str, many: usize, lang: Lang, pairing: Option<&str>) -> Si
     let (_, address) = screen::create(&file, now(), "test", &screen::Wish { name: "SECRET-NAME-screen", lang, pages: &pages, pin: None, seconds: 20 }).unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
-    let app = web::App::new(file, modules(), pairing.map(String::from));
+    let app = web::App::new(file, db::open(&folder.join("sr-ops-center.db")).unwrap(), modules(), pairing.map(String::from), Box::new(base::user::Nobody));
     tokio::spawn(async move { axum::serve(listener, web::router(app).into_make_service_with_connect_info::<SocketAddr>()).await });
     Site { at, address, folder }
 }
@@ -112,21 +112,15 @@ async fn an_address_opens_nothing_else_and_takes_no_writing_request() {
     let s = site("ok", 1, Lang::Vi, None).await;
     for method in ["POST", "PUT", "PATCH", "DELETE"] {
         for path in [format!("/tv/{}", s.address), format!("/tv/{}/data", s.address)] {
-            assert_eq!(ask(s.at, method, &path, "Content-Length: 0\r\n").await.0, 405, "{method} {path}");
+            assert!(matches!(ask(s.at, method, &path, "Content-Length: 0\r\n").await.0, 403 | 405), "{method} {path}");
         }
     }
-    for path in [
-        "/",
-        "/tv",
-        "/tv/",
-        "/admin",
-        "/api",
-        "/tv-files/x/../../Cargo.toml",
-        "/tv-files/x/wall.html",
-        "/sr-ops-center.db",
-        &format!("/tv/{}/settings", s.address),
-    ] {
+    for path in ["/tv", "/tv/", "/tv-files/x/../../Cargo.toml", "/tv-files/x/wall.html", "/tv-files/devices", &format!("/tv/{}/settings", s.address)] {
         assert_eq!(ask(s.at, "GET", path, "").await.0, 404, "{path}");
+    }
+    // The working side shows nothing without a sign-in.
+    for (path, want) in [("/", 401), ("/base/devices", 401), ("/tv2/devices/1", 404), ("/admin", 404), ("/api", 404), ("/sr-ops-center.db", 404)] {
+        assert_eq!(ask(s.at, "GET", path, "").await.0, want, "{path}");
     }
     assert_eq!(ask(s.at, "GET", "/tv/../data", "").await.0, 410, "an address like any other wrong one");
     let (_, head) = ask(s.at, "GET", &format!("/tv/{}", s.address), "").await;
@@ -219,19 +213,27 @@ async fn a_device_that_is_left_out_is_not_shown_as_well() {
 
 #[tokio::test]
 async fn neither_a_missing_measurement_nor_a_wrong_clock_makes_a_fault_look_good() {
-    let first = |d: Value| (d["scenes"][0]["tone"].clone(), d["scenes"][0]["say"].clone());
-    for (change, good) in [
+    let (silent, open) = ("1 thiết bị không phản hồi", "Một sự cố chưa rõ đã hết");
+    for (change, say) in [
         // The silent device is not measured any more.
-        ("UPDATE monitor_state SET last_at=last_at-3600000 WHERE up=0", false),
+        ("UPDATE monitor_state SET last_at=last_at-3600000 WHERE up=0", silent),
         // One device was measured in the future: the others are not older for it.
-        ("UPDATE monitor_state SET last_at=last_at+3600000 WHERE asset=(SELECT MIN(asset) FROM monitor_state WHERE up=1)", false),
+        ("UPDATE monitor_state SET last_at=last_at+3600000 WHERE asset=(SELECT MIN(asset) FROM monitor_state WHERE up=1)", silent),
+        // The device that was measured last is taken out: the others are not older for it.
+        (
+            "UPDATE monitor_state SET last_at=last_at-40000 WHERE asset<>(SELECT MIN(asset) FROM monitor_state WHERE up=1); UPDATE base_asset SET removed=1 WHERE id=(SELECT MIN(asset) FROM monitor_state WHERE up=1)",
+            silent,
+        ),
         // Nobody knows how the fault went on.
-        ("UPDATE monitor_state SET up=1", false),
-        ("UPDATE monitor_state SET up=1; UPDATE monitor_fault SET ended=began+60000 WHERE ended IS NULL", true),
+        ("UPDATE monitor_state SET up=1", open),
+        ("UPDATE monitor_state SET up=1; UPDATE monitor_fault SET ended=began+60000 WHERE ended IS NULL", "Không có sự cố"),
     ] {
         let s = site("one", 1, Lang::Vi, None).await;
         s.db().execute_batch(change).unwrap();
-        assert_eq!(first(data(&s).await).0 == "ok", good, "{change}");
+        let first = data(&s).await["scenes"][0].clone();
+        assert_eq!(first["say"].as_str().unwrap().replace('\u{a0}', " "), say, "{change}");
+        assert_eq!(first["tone"] == "ok", say == "Không có sự cố", "{change}");
+        assert_eq!(first["d"]["sites"].to_string().matches("\"wait\"").count(), 0, "{change}");
     }
     let s = site("ok", 1, Lang::Vi, None).await;
     s.db().execute_batch("UPDATE monitor_state SET last_at=last_at+3600000").unwrap();
