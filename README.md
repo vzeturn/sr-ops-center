@@ -4,7 +4,7 @@ One dashboard for an IT department: monitoring, incidents and risks on one base,
 It takes the place of two separate dashboards, [kuma-dash](https://github.com/vzeturn/kuma-dash) and
 [grc-dashboard](https://github.com/vzeturn/grc-dashboard). Rust, SQLite, no internet needed.
 
-**There is no release yet.** Until there is one, use the two dashboards above.
+**There is a release to try, release 1 is not complete yet:** see "Not there yet" below. [Download](https://github.com/vzeturn/sr-ops-center/releases) · [Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md)
 
 ![The six wall pages with example data](docs/pictures/wall.png)
 
@@ -43,7 +43,7 @@ Open `http://127.0.0.1:3274` with the `/tv/...` address that the second command 
 Tests: `cargo test --workspace`
 
 ## Documents
-[Architecture](docs/ARCHITECTURE.md) · [How a module is made](docs/MODULES.md) · [Test cases](docs/TEST-CASES.md) ·
+[Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [How a module is made](docs/MODULES.md) · [Test cases](docs/TEST-CASES.md) ·
 [Decisions](docs/adr)
 
 ## Licence

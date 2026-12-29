@@ -309,7 +309,7 @@ function Restore-Data($from) {
     Copy-Item "$from\sr-ops-center.db*" $coming
     $is = @(Get-ChildItem $Data -Filter 'sr-ops-center.db*' -File)
     if ($is.Count) {
-        $aside = Join-Path $Data ('set-aside-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        $aside = Join-Path $Data ('set-aside-' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff'))
         New-Item -ItemType Directory $aside | Out-Null
         $is | Move-Item -Destination $aside
         Say "The data that was there until now is in $aside"
@@ -363,7 +363,8 @@ if ($update) {
         Say 'Going back to the old one...'
         try {
             Stop-Product
-            Set-Content $mark $copy -Encoding UTF8
+            # It names the copy already. Only its time is new, so that a power cut cannot leave it empty.
+            (Get-Item $mark).LastWriteTimeUtc = [DateTime]::UtcNow
             Restore-Data $copy
             Copy-Program $back
             # Programs and data belong together again, whether they answer or not.

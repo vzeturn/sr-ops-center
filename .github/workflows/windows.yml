@@ -2,11 +2,12 @@
 name: windows
 on:
   workflow_dispatch:
+  workflow_call:
   pull_request:
 permissions:
   contents: read
 concurrency:
-  group: windows-${{ github.ref }}
+  group: windows-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   tests:
@@ -34,13 +35,14 @@ jobs:
           $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
           New-Item -ItemType Directory package\bin | Out-Null
           Copy-Item target\x86_64-pc-windows-msvc\release\sr-ops-web.exe, target\x86_64-pc-windows-msvc\release\sr-ops-service.exe package\bin
-          Copy-Item install\install.ps1, install\uninstall.ps1, install\site package -Recurse
+          Copy-Item install\install.ps1, install\uninstall.ps1, install\site, docs\INSTALL.md, docs\INSTALL.vi.md package -Recurse
           Set-Content package\version.txt $v
-          Compress-Archive package\* "sr-ops-center-$v-x64.zip"
+          .\install\licences.ps1 "$PWD\package\LICENCES-OF-LIBRARIES.txt"
+          Compress-Archive package\* "sr-ops-center-$v-amd64.zip"
           Get-ChildItem package -Recurse -File | Select-Object FullName, Length | Format-Table -Auto
           Get-FileHash *.zip | Format-List
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with: { name: package, path: 'sr-ops-center-*-x64.zip', retention-days: 14 }
+        with: { name: package, path: 'sr-ops-center-*-amd64.zip', retention-days: 14 }
   installer:
     needs: package
     strategy:
@@ -59,7 +61,7 @@ jobs:
       - name: Walk
         run: |
           $ErrorActionPreference = 'Stop'
-          Expand-Archive sr-ops-center-*-x64.zip C:\package
+          Expand-Archive sr-ops-center-*-amd64.zip C:\package
           New-Item -ItemType Directory C:\module | Out-Null
           Invoke-WebRequest -UseBasicParsing https://aka.ms/dotnet/10.0/dotnet-hosting-win.exe -OutFile C:\module\dotnet-hosting-10-win.exe
           .\install\proof.ps1 -Package C:\package -Module C:\module
