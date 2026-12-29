@@ -19,13 +19,17 @@ const LONGEST: u64 = 5 << 20;
 
 /// From now on everything this program prints stands in `log/NAME.log` in the data folder.
 pub fn log_to(folder: &Path, name: &str) -> Result<()> {
+    turn(log(folder, name)?)
+}
+
+fn log(folder: &Path, name: &str) -> Result<std::fs::File> {
     let folder = folder.join("log");
     std::fs::create_dir_all(&folder)?;
     let path = folder.join(format!("{name}.log"));
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > LONGEST) {
         std::fs::rename(&path, folder.join(format!("{name}.old.log")))?;
     }
-    turn(std::fs::OpenOptions::new().create(true).append(true).open(path)?)
+    Ok(std::fs::OpenOptions::new().create(true).append(true).open(path)?)
 }
 
 #[cfg(windows)]
@@ -62,7 +66,8 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("sr-ops-log-{}", std::process::id()));
         std::fs::create_dir_all(folder.join("log")).unwrap();
         std::fs::write(folder.join("log/web.log"), vec![b'x'; LONGEST as usize + 1]).unwrap();
-        log_to(&folder, "web").unwrap();
+        // Without turning the output of this program, which is the one of all other tests too.
+        log(&folder, "web").unwrap();
         let long = |n: &str| std::fs::metadata(folder.join("log").join(n)).unwrap().len();
         assert_eq!((long("web.log"), long("web.old.log")), (0, LONGEST + 1));
         std::fs::remove_dir_all(folder).unwrap();

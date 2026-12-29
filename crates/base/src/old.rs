@@ -8,7 +8,7 @@ use std::{
     ffi::OsString,
     fmt::Write,
     fs::{self, File},
-    io::{BufReader, ErrorKind, Read},
+    io::{self, BufReader, ErrorKind, Read},
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -193,13 +193,15 @@ fn copy_whole(from: &Path, to: &Path, wait: Duration) -> Result<()> {
         }
         for end in ENDS {
             let (from, to) = (beside(from, end), beside(to, end));
-            match fs::copy(&from, &to) {
+            // Opened like any reader, so the old program can go on writing meanwhile; the copy function of Windows would keep it out.
+            match File::open(&from) {
+                Ok(mut from) => drop(io::copy(&mut from, &mut File::create(&to)?)?),
                 Err(e) if e.kind() == ErrorKind::NotFound && !end.is_empty() => {
                     if to.exists() {
                         fs::remove_file(&to)?;
                     }
                 }
-                done => drop(done?),
+                Err(e) => return Err(e.into()),
             }
         }
         if ENDS.iter().map(|end| alike(&beside(from, end), &beside(to, end))).collect::<Result<Vec<_>>>()?.into_iter().all(|same| same) {

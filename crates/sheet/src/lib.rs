@@ -1,7 +1,7 @@
 //! Excel files: what a module hands out as a workbook, and what it reads from one.
 
 use anyhow::{Result, bail};
-use calamine::{Data, Reader, Xlsx};
+use calamine::{Data, Reader, Xlsx, XlsxError};
 use rust_xlsxwriter::{Color, DataValidation, DataValidationRule, ExcelDateTime, Format, FormatAlign, Workbook};
 use std::io::{Cursor, Read};
 
@@ -100,7 +100,15 @@ pub fn read(bytes: Vec<u8>) -> Result<Vec<(String, Vec<Vec<String>>)>> {
     for name in book.sheet_names() {
         let mut all = Vec::new();
         let (mut top, mut left, mut bottom, mut right) = (usize::MAX, usize::MAX, 0, 0);
-        let mut cells = book.worksheet_cells_reader(&name)?;
+        let mut cells = match book.worksheet_cells_reader(&name) {
+            Ok(cells) => cells,
+            // A sheet that is only a chart has no cells.
+            Err(XlsxError::NotAWorksheet(_)) => {
+                out.push((name, Vec::new()));
+                continue;
+            }
+            Err(e) => return Err(e.into()),
+        };
         while let Some(c) = cells.next_cell()? {
             let (row, column) = c.get_position();
             let (row, column) = (row as usize, column as usize);
@@ -172,6 +180,17 @@ mod tests {
         assert_eq!(all[0].1[0], ["Tên", "Điểm", "Ngày", "Trạng thái"]);
         assert_eq!(all[0].1[1..], rows, "a text that looks like a formula stays a text");
         assert!(read(b"not a workbook".to_vec()).is_err());
+    }
+
+    #[test]
+    fn a_sheet_that_is_only_a_chart_does_not_spoil_the_others() {
+        let mut book = Workbook::new();
+        book.add_worksheet().set_name("Numbers").unwrap().write_number(0, 0, 5).unwrap();
+        let mut chart = rust_xlsxwriter::Chart::new(rust_xlsxwriter::ChartType::Column);
+        chart.add_series().set_values("Numbers!$A$1:$A$1");
+        book.add_chartsheet().set_name("Picture").unwrap().insert_chart(0, 0, &chart).unwrap();
+        let all = read(book.save_to_buffer().unwrap()).unwrap();
+        assert_eq!(all, [("Numbers".to_string(), vec![vec!["5".to_string()]]), ("Picture".to_string(), vec![])]);
     }
 
     #[test]
