@@ -2,7 +2,7 @@
 
 use crate::{
     EVERY,
-    check::{Checker, Heard, NAME},
+    check::{Checker, Heard},
     fault,
     track::Track,
 };
@@ -34,8 +34,7 @@ const GAP: i64 = MINUTE;
 struct Device {
     track: Track,
     address: String,
-    /// Last known address of a name, and when it was looked up.
-    ip: Option<(IpAddr, i64)>,
+    ip: Option<Found>,
     next: i64,
     asked: bool,
     /// Why the last look brought no answer.
@@ -43,8 +42,11 @@ struct Device {
     dirty: bool,
 }
 
-/// A device to ask: its number, its address as entered, and the last known address of a name.
-type Ask = (i64, String, Option<(IpAddr, i64)>);
+/// The last known addresses of a name, and when it was looked up.
+type Found = (Vec<IpAddr>, i64);
+
+/// A device to ask: its number, its address as entered, and what is known of the name.
+type Ask = (i64, String, Option<Found>);
 
 pub struct Keeper {
     pub park: Park,
@@ -119,7 +121,7 @@ impl Keeper {
             .filter(|(_, d)| !d.asked && (d.next <= now || d.next > now + self.every))
             .map(|(id, d)| {
                 d.asked = true;
-                (*id, d.address.clone(), d.ip)
+                (*id, d.address.clone(), d.ip.clone())
             })
             .collect()
     }
@@ -200,7 +202,7 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
             _ = tick.tick() => {
                 let at = now();
                 if at + SECOND < last {
-                    eprintln!("ping: the clock was set back by {} seconds", (last - at) / SECOND);
+                    eprintln!("monitor: the clock was set back by {} seconds", (last - at) / SECOND);
                     keeper = block_in_place(|| Keeper::start(&db, at))?;
                 }
                 last = at;
@@ -214,7 +216,9 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
                         let way = way(&address).unwrap_or(Way::Ping(&address));
                         let (Way::Ping(host) | Way::Port { host, .. } | Way::Web { host, .. }) = way;
                         let ip = resolve(host, known, at).await;
-                        let heard = match ip { Some((ip, _)) => checker.ask(way, ip).await, None => Ok(Err(NAME.into())) };
+                        let heard = checker.ask(way, ip.as_ref().map_or(&[], |(all, _)| all)).await;
+                        // A name that does not answer may have moved.
+                        let ip = ip.map(|(all, looked)| (all, if matches!(heard, Ok(Err(_))) { 0 } else { looked }));
                         let _ = tell.send((id, address, ip, now(), heard));
                     });
                 }
@@ -226,7 +230,7 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
                     // Not the device but this computer could not ask. It says nothing about the device.
                     Err(e) => {
                         let text = e.to_string();
-                        if text != own_fault { eprintln!("ping: {text}"); own_fault = text; }
+                        if text != own_fault { eprintln!("monitor: this computer cannot ask: {text}"); own_fault = text; }
                         if let Some(d) = keeper.devices.get_mut(&id) { d.asked = false; d.next = at + DOUBT; }
                     }
                 }
@@ -238,19 +242,25 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
 }
 
 /// A name is looked up every five minutes; while that fails the last known address is used.
-async fn resolve(address: &str, known: Option<(IpAddr, i64)>, at: i64) -> Option<(IpAddr, i64)> {
+async fn resolve(address: &str, known: Option<Found>, at: i64) -> Option<Found> {
     if let Ok(ip) = address.parse() {
-        return Some((ip, at));
+        return Some((vec![ip], at));
     }
-    if let Some((_, looked)) = known
+    if let Some((_, looked)) = &known
         && (0..5 * MINUTE).contains(&(at - looked))
     {
         return known;
     }
     let found = tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((address, 0))).await;
     match found {
-        // One address is asked. In a local network the older kind is the one that every service listens on.
-        Ok(Ok(all)) => all.min_by_key(|a| a.is_ipv6()).map(|a| (a.ip(), at)).or(known),
+        Ok(Ok(all)) => {
+            // In a local network the older kind is the one that every service listens on.
+            let mut all: Vec<IpAddr> = all.map(|a| a.ip()).collect();
+            all.sort_by_key(IpAddr::is_ipv6);
+            all.dedup();
+            all.truncate(4);
+            if all.is_empty() { known } else { Some((all, at)) }
+        }
         _ => known,
     }
 }

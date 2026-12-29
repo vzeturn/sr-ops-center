@@ -108,8 +108,8 @@ pub fn check(name: &str, address: &str) -> Result<()> {
     }
     if way(address).is_none() {
         return Err(refuse(
-            "Địa chỉ phải là IP hoặc tên máy. Cổng ghi tcp://máy:cổng, trang web ghi http:// hoặc https:// như trên trình duyệt, không kèm tài khoản, dấu cách hay dấu #.",
-            "The address must be an IP or a host name. A port is written tcp://host:port, a web page http:// or https:// as in the browser, without an account, a space or a #.",
+            "Địa chỉ phải là IP hoặc tên máy. Cổng ghi tcp://máy:cổng, trang web ghi http:// hoặc https:// như trên trình duyệt, không kèm tài khoản, dấu cách, và không có phần từ dấu ? hay dấu # trở đi.",
+            "The address must be an IP or a host name. A port is written tcp://host:port, a web page http:// or https:// as in the browser, without an account or a space, and without what follows a ? or a #.",
         ));
     }
     Ok(())
@@ -123,7 +123,8 @@ pub enum Way<'a> {
     Web { tls: bool, host: &'a str, port: u16, path: &'a str },
 }
 
-/// Nothing if the address is none. An account in it is refused: everybody who may read sees the address.
+/// Nothing if the address is none. An account in it is refused, and so is all behind a question mark, where keys are found:
+/// everybody who may read sees the address.
 pub fn way(address: &str) -> Option<Way<'_>> {
     let named = |h: &str| {
         h.len() <= 253
@@ -146,7 +147,7 @@ pub fn way(address: &str) -> Option<Way<'_>> {
         None if port.is_empty() => None,
         _ => return None,
     };
-    if address.len() > 500 || !path.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '#' | '"' | '<' | '>' | '\\')) {
+    if address.len() > 500 || !path.chars().all(|c| c.is_ascii_graphic() && !matches!(c, '?' | '@' | '#' | '"' | '<' | '>' | '\\')) {
         return None;
     }
     match scheme.to_ascii_lowercase().as_str() {
@@ -193,9 +194,8 @@ mod tests {
             ("tcp://srv:1433", Some(Way::Port { host: "srv", port: 1433 })),
             ("tcp://[fd00::1]:22", Some(Way::Port { host: "fd00::1", port: 22 })),
             ("http://srv", web(false, "srv", 80, "")),
-            ("HTTPS://srv:8443/a@b?c=1", web(true, "srv", 8443, "/a@b?c=1")),
+            ("HTTPS://srv:8443/a/b.html", web(true, "srv", 8443, "/a/b.html")),
             ("https://[fd00::1]/x", web(true, "fd00::1", 443, "/x")),
-            ("https://srv?x", web(true, "srv", 443, "?x")),
         ] {
             assert_eq!(way(address), want, "{address}");
         }
@@ -221,6 +221,9 @@ mod tests {
             "http://srv:80x/",
             "http://srv/a b",
             "http://srv/#top",
+            "http://srv?x",
+            "http://srv/?token=x",
+            "http://user:1/2@srv/",
             "http://srv/\r\nX: y",
             "http://srv/trang-chủ",
             "http://[srv]/",

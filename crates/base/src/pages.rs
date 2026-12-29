@@ -768,13 +768,14 @@ fn outcome(v: &Visit, o: &Outcome) -> Html {
         card(&title, html!("<p>{}{}</p>", all.iter().take(30).cloned().collect::<Vec<_>>().join(", "), rest))
     };
     html!(
-        "<section class=\"card\"><div class=\"now\">{}{}{}{}</div></section>{}{}{}{}",
+        "<section class=\"card\"><div class=\"now\">{}{}{}{}</div></section>{}{}{}{}{}",
         figure(o.added.len(), say!(v, "thiết bị mới", "new")),
         figure(o.changed.len(), say!(v, "thay đổi", "changed")),
         figure(o.same, say!(v, "giữ nguyên", "the same")),
         figure(o.left.len(), say!(v, "không nhập được", "not taken in")),
         notes(say!(v, "Không nhập được", "Not taken in"), &o.left),
         notes(say!(v, "Nhập được, nhưng chưa nối được với thiết bị phía trước", "Taken in, but not linked to the device in front"), &o.partly),
+        notes(say!(v, "Nhập được, nhưng hỏi đơn giản hơn trước", "Taken in, but asked in a simpler way than before"), &o.simpler),
         names(say!(v, "Thiết bị mới", "New devices"), &o.added),
         names(say!(v, "Thay đổi", "Changed"), &o.changed)
     )
