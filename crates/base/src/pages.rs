@@ -1,7 +1,7 @@
 //! The working pages of the base: overview, devices, screens, who may come in, log, settings and setup.
 
 use crate::{
-    DAY, HOUR, Lang, MINUTE, Result, asset, copy, db,
+    DAY, HOUR, Lang, MINUTE, Result, asset, auditor, brand, copy, db,
     desk::*,
     html,
     html::Html,
@@ -27,6 +27,8 @@ pub const DESK: Part = Part {
         View { path: "screens", menu: Some(("Màn hình TV", "TV screens")), need: Role::Admin, build: screens },
         View { path: "access", menu: Some(("Ai được vào", "Who may come in")), need: Role::Admin, build: access },
         View { path: "log", menu: Some(("Nhật ký thao tác", "Audit log")), need: Role::Reader, build: log },
+        View { path: "auditor", menu: Some(("Cho kiểm toán", "For auditors")), need: Role::Reader, build: auditor::page },
+        View { path: "logo", menu: None, need: Role::Reader, build: brand::logo },
         View { path: "settings", menu: Some(("Thiết lập", "Settings")), need: Role::Admin, build: settings },
         View { path: "setup", menu: None, need: Role::Admin, build: setup },
     ],
@@ -45,6 +47,7 @@ pub const DESK: Part = Part {
         Act { path: "key-prove", need: Role::Admin, run: key_prove },
         Act { path: "setup-done", need: Role::Admin, run: setup_done },
         Act { path: "setting-save", need: Role::Admin, run: setting_save },
+        Act { path: "logo-save", need: Role::Admin, run: brand::logo_save },
         Act { path: "module-switch", need: Role::Admin, run: module_switch },
     ],
     search: Some(find_devices),
@@ -75,6 +78,13 @@ pub const DESK: Part = Part {
             ),
             usual: "",
             valid: copy::valid_second,
+        },
+        Setting {
+            key: brand::NAME,
+            name: ("Tên tổ chức", "Name of the organisation"),
+            help: ("Hiện cạnh tên phần mềm ở mọi trang, dài nhất 60 ký tự.", "It stands next to the name of the software on every page, at most 60 letters."),
+            usual: "",
+            valid: |t| t.chars().count() <= 60 && !t.chars().any(char::is_control),
         },
     ],
     ..Part::EMPTY
@@ -1200,6 +1210,8 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "alert.off" => ("tắt cách báo", "switched a way to alert off"),
         "alert.test" => ("gửi tin thử", "sent a test"),
         "alert.remove" => ("xóa cách báo", "removed a way to alert"),
+        "logo.save" => ("đổi biểu trưng", "changed the logo"),
+        "logo.out" => ("bỏ biểu trưng", "removed the logo"),
         "screen.create" => ("tạo màn hình", "made a screen"),
         "screen.withdraw" => ("thu hồi màn hình", "withdrew a screen"),
         "role.give" => ("cho quyền", "gave a role"),
@@ -1315,8 +1327,9 @@ fn settings(v: &Visit) -> Result<Answer> {
     let look = if good { Look::Info } else { Look::Warn };
     body.push(card(
         &say!(v, "Sao lưu dữ liệu", "Copies of the data"),
-        html!("<p>{}</p>{}", Mark(look, text).html(), DESK.settings[1..].iter().map(one).collect::<Result<Html>>()?),
+        html!("<p>{}</p>{}", Mark(look, text).html(), DESK.settings[1..3].iter().map(one).collect::<Result<Html>>()?),
     ));
+    body.push(card(&say!(v, "Tổ chức", "Organisation"), html!("{}{}", DESK.settings[3..].iter().map(one).collect::<Result<Html>>()?, brand::form_of(v)?)));
     let rows = v
         .every
         .iter()

@@ -45,6 +45,7 @@ textarea{min-height:160px;font-family:Consolas,ui-monospace,monospace;font-size:
 .strip{display:block;width:100%;min-width:120px;height:18px;background:var(--bg);margin-top:3px}.strip .gone{fill:var(--bad)}.strip .none{fill:var(--ok-bg)}.strip .low{fill:var(--accent);opacity:.55}.strip .some{fill:#e07b1a}.strip .much{fill:var(--bad)}
 .keys .none::before{background:var(--ok-bg)}.keys .low::before{background:var(--accent);opacity:.55}.keys .some::before{background:#e07b1a}.keys .much::before{background:var(--bad)}
 td:has(+td>.strip){white-space:nowrap}@media(max-width:600px){.wide table{min-width:560px}}
+header .logo{height:36px;max-width:160px;object-fit:contain;background:#fff;border-radius:4px;padding:3px}main .logo{display:block;max-width:240px;max-height:80px;background:#fff;border:1px solid var(--line);padding:6px;margin-top:14px}
 .tree,.side{list-style:none;margin:0;padding:0}.tree .tree{margin-left:9px;padding-left:18px;border-left:2px solid var(--line)}.tree summary{padding:9px 0;cursor:pointer}.tree summary .sub{display:block;padding-left:18px;font-size:14px}
 .side{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 10px 18px}.side li{border:1px solid var(--line);border-radius:6px;padding:7px 11px;max-width:100%;overflow-wrap:anywhere}
 @media(max-width:900px){.shell,.g3,.g2,.pairs,.setup{grid-template-columns:minmax(0,1fr)}header{padding:0 12px;gap:10px}header .me,header b{display:none}

@@ -105,6 +105,11 @@ Written before the code. The name in square brackets is the test that holds the 
 143. Incidents by month: an open one within its limit is neither in time nor late; joined ones count once. [web: months_of_incidents_and_risks]
 144. Risks by month: new, closed, open at the end of the month, also for a risk that was closed later. [web: months_of_incidents_and_risks]
 
+## Page for auditors, name and logo
+145. The page says who may do what, what leaves the server and what is kept, from the running installation. A reader sees the names of the ways to alert, only an administrator where they go. No password in it. [web: the_page_for_auditors_tells_the_truth]
+146. The name of the organisation stands on every page and is text, also with < in it. [web: name_and_logo_of_the_organisation]
+147. A logo is a PNG or SVG below 300 KB, known by its content. It is sent as a file, so that a script inside never runs. Only an administrator changes it; without one there is no picture. [base: a_logo_is_known_by_its_content; web: name_and_logo_of_the_organisation]
+
 ## Working pages of the risk register
 73. A risk needs a name, an owner and four scores from 1 to 5. A code in use is refused, an empty one is given. [web: a_risk_with_its_actions_controls_and_a_proposal]
 74. The level of today of a risk that is there moves only by a proposal, and somebody else decides; an administrator may do both. The form, a forged form and a workbook are held to the same. A new risk gets its first level from whoever adds it, so somebody who closes a risk and adds it again with a lower level is not stopped; both stand in the log and in the list of closed risks. [web: a_risk_with_its_actions_controls_and_a_proposal; a_workbook_is_looked_at_and_then_taken_in]

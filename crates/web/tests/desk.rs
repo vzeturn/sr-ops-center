@@ -644,6 +644,47 @@ async fn months_of_incidents_and_risks() {
 }
 
 #[tokio::test]
+async fn the_page_for_auditors_tells_the_truth() {
+    let s = small_network().await;
+    let db = s.db();
+    db.execute("UPDATE base_asset SET address='tcp://10.0.0.5:443' WHERE id=5", []).unwrap();
+    db.execute(
+        "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since) VALUES('mail','Team mail','vi','secret-place.example',x'00',0,0,1)",
+        [],
+    )
+    .unwrap();
+    let page = get(&s, "reader", "/base/auditor").await.body.replace('\u{a0}', " ");
+    for text in ["group-operator", "4 thiết bị bằng ping, 1 bằng cổng, 0 bằng trang web", "Team mail", "Chỉ trên máy chủ này."] {
+        assert!(page.contains(text), "{text}: {page}");
+    }
+    assert!(!page.contains("secret-place.example"));
+    assert!(get(&s, "admin", "/base/auditor").await.body.contains("secret-place.example"));
+    let entries = s.one("SELECT COUNT(*) FROM base_audit");
+    assert!(entries > 0 && page.contains(&format!("{entries} mục từ")), "{page}");
+}
+
+#[tokio::test]
+async fn name_and_logo_of_the_organisation() {
+    let s = site(true, None).await;
+    assert_eq!(get(&s, "reader", "/base/logo").await.status, 404);
+    assert!(!get(&s, "reader", "/monitor/now").await.body.contains("<img"));
+    assert_eq!(post(&s, "admin", "/base/setting-save", "key=org.name&value=%3Cb%3EACME").await.status, 200);
+    assert!(get(&s, "reader", "/monitor/now").await.body.contains("SR Ops Center · &lt;b&gt;ACME</b>"));
+    // "<html>" and "<svg><script/></svg>".
+    assert_eq!(post(&s, "admin", "/base/logo-save", "logo=PGh0bWw%2B").await.status, 422);
+    assert_eq!(post(&s, "operator", "/base/logo-save", "logo=PHN2Zz48c2NyaXB0Lz48L3N2Zz4%3D").await.status, 403);
+    assert_eq!(post(&s, "admin", "/base/logo-save", &format!("logo=PHN2Zz4{}", "A".repeat(400_004))).await.status, 422, "too large");
+    assert_eq!(post(&s, "admin", "/base/logo-save", "logo=PHN2Zz48c2NyaXB0Lz48L3N2Zz4%3D").await.status, 200);
+    assert!(get(&s, "reader", "/monitor/now").await.body.contains("<img class=\"logo\" src=\"/base/logo?"));
+    let r = get(&s, "reader", "/base/logo").await;
+    let head = r.head.to_lowercase();
+    assert_eq!((r.status, r.body.as_str()), (200, "<svg><script/></svg>"));
+    assert!(head.contains("image/svg+xml") && head.contains("attachment") && head.contains("nosniff") && head.contains("script-src 'self'"), "{head}");
+    assert_eq!(post(&s, "admin", "/base/logo-save", "logo=").await.status, 200);
+    assert!(!get(&s, "reader", "/monitor/now").await.body.contains("<img"));
+}
+
+#[tokio::test]
 async fn an_incident_that_a_person_opens_and_closes() {
     let s = site(true, Some("ok")).await;
     let open = async |body: &str| post(&s, "operator", "/incidents/open", body).await;

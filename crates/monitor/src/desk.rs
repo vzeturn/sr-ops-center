@@ -31,6 +31,7 @@ pub const DESK: Part = Part {
     figures: Some(for_overview),
     marks: Some(marks),
     about: Some(about),
+    facts: Some(facts),
     settings: &[
         Setting {
             key: EVERY.0,
@@ -461,6 +462,30 @@ fn for_overview(v: &Visit) -> Result<Vec<Figure>> {
 fn marks(v: &Visit) -> Result<HashMap<i64, Mark>> {
     let n = Now::load(&v.c)?;
     Ok(n.park.assets.iter().map(|a| (a.id, mark_of(v, &n, a))).collect())
+}
+
+fn facts(v: &Visit) -> Result<Vec<Fact>> {
+    let park = Park::load(v.db)?;
+    let every = db::setting_or(v.db, EVERY.0, EVERY.1)?;
+    let of = |start: &[&str]| park.assets.iter().filter(|a| start.iter().any(|s| a.address.starts_with(s))).count();
+    let (ports, sites) = (of(&["tcp://"]), of(&["http://", "https://"]));
+    let pings = park.assets.len() - ports - sites;
+    Ok(vec![
+        Fact {
+            goes_out: true,
+            what: say!(v, "Hỏi các thiết bị", "Asking the devices"),
+            text: say!(
+                v,
+                "Mỗi {every} giây: {pings} thiết bị bằng ping, {ports} bằng cổng, {sites} bằng trang web. Không đăng nhập vào thiết bị nào và không gửi mật khẩu.",
+                "Every {every} seconds: {pings} by ping, {ports} by port, {sites} by web page. It signs in to no device and sends no password."
+            ),
+        },
+        Fact {
+            goes_out: false,
+            what: say!(v, "Số liệu giám sát", "Figures of the monitoring"),
+            text: say!(v, "Từng phút trong 14 ngày, từng giờ trong 13 tháng.", "Every minute for 14 days, every hour for 13 months."),
+        },
+    ])
 }
 
 fn about(v: &Visit, device: i64) -> Result<Vec<Line>> {

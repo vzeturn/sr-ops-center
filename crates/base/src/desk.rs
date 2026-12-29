@@ -32,10 +32,13 @@ pub struct Part {
     /// Finds things by a text that [`text::fold`] has made simple.
     pub search: Option<Search>,
     pub settings: &'static [Setting],
+    /// What an auditor should know: what this module sends out, and what it keeps.
+    pub facts: Option<Share<Vec<Fact>>>,
 }
 
 impl Part {
-    pub const EMPTY: Part = Part { group: ("", ""), views: &[], acts: &[], todo: None, figures: None, marks: None, about: None, search: None, settings: &[] };
+    pub const EMPTY: Part =
+        Part { group: ("", ""), views: &[], acts: &[], todo: None, figures: None, marks: None, about: None, search: None, settings: &[], facts: None };
 }
 
 /// A page. Its address is `/module/path` or `/module/path/7`.
@@ -144,6 +147,14 @@ pub struct Line {
     pub sub: String,
     pub link: Option<String>,
     pub mark: Option<Mark>,
+}
+
+/// One line of the page for auditors.
+pub struct Fact {
+    /// It leaves this server. Otherwise it is about what is kept.
+    pub goes_out: bool,
+    pub what: String,
+    pub text: String,
 }
 
 pub struct Hit {
@@ -456,15 +467,20 @@ pub fn frame(v: &Visit, here: &str, page: &Page, build: &str) -> Result<String> 
         Lang::Vi => ("en", "English"),
         Lang::En => ("vi", "Tiếng Việt"),
     };
+    let name = match db::setting(v.db, crate::brand::NAME)? {
+        Some(org) if !org.is_empty() => format!("{} · {org}", crate::PRODUCT),
+        _ => crate::PRODUCT.into(),
+    };
     let body = html!(
-        "<a class=\"skip\" href=\"#main\">{}</a><header><button class=\"menu\" type=\"button\" aria-expanded=\"false\" aria-controls=\"menu\">{}</button><b>{}</b>\
+        "<a class=\"skip\" href=\"#main\">{}</a><header><button class=\"menu\" type=\"button\" aria-expanded=\"false\" aria-controls=\"menu\">{}</button>{}<b>{}</b>\
          <form class=\"find\" action=\"/base/search\" role=\"search\"><input name=\"q\" type=\"search\" value=\"{}\" placeholder=\"{}\" aria-label=\"{}\"></form>\
          <span class=\"me\">{} · {}</span><a class=\"plain\" href=\"/language/{}\" lang=\"{}\">{}</a>{}</header>\
          <div class=\"shell\"><nav id=\"menu\" aria-label=\"{}\">{}</nav><main id=\"main\" tabindex=\"-1\">{}\
          {}</main></div>",
         say!(v, "Đến nội dung", "To the content"),
         say!(v, "Mục", "Menu"),
-        crate::PRODUCT,
+        crate::brand::picture(v.db)?,
+        name,
         if here == "/base/search" { v.sent.get("q") } else { "" },
         say!(v, "Tìm thiết bị, sự cố, rủi ro...", "Find devices, incidents, risks..."),
         say!(v, "Tìm", "Find"),

@@ -7,8 +7,8 @@ use crate::{
 use base::{
     Lang, Result, db,
     desk::{
-        Act, Answer, Done, Look, Mark, Page, Part, Setting, Todo, View, Visit, button, card, choice, field, form, hidden, link, link_button, moment, plain,
-        refuse, row, table, two,
+        Act, Answer, Done, Fact, Look, Mark, Page, Part, Setting, Todo, View, Visit, button, card, choice, field, form, hidden, link, link_button, moment,
+        plain, refuse, row, table, two,
     },
     html,
     html::Html,
@@ -36,6 +36,7 @@ pub const DESK: Part = Part {
         Act { path: "remove", need: Role::Admin, run: remove },
     ],
     todo: Some(todo),
+    facts: Some(facts),
     settings: &[
         Setting {
             key: WAIT.0,
@@ -198,6 +199,29 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
 
 fn kind_name(v: &Visit, id: &str) -> String {
     kind(id).map_or(id, |k| v.lang.pick(k.name)).to_string()
+}
+
+/// Who gets messages. Readers see the names, administrators also where it goes.
+fn facts(v: &Visit) -> Result<Vec<Fact>> {
+    let mut out = Vec::new();
+    for w in all(v)? {
+        let mut text = kind_name(v, &w.kind);
+        if v.may(Role::Admin) {
+            text += &format!(": {}", w.shown);
+        }
+        out.push(Fact { goes_out: true, what: say!(v, "Cảnh báo", "Alerts"), text: format!("{} ({text})", w.name) });
+    }
+    if out.is_empty() {
+        out.push(Fact { goes_out: true, what: say!(v, "Cảnh báo", "Alerts"), text: say!(v, "Chưa đặt cách báo nào.", "No way to alert is set up.") });
+    } else {
+        let text = say!(
+            v,
+            "Nơi có lỗi, số thiết bị và giờ. Tên thiết bị chỉ khi quản trị viên chọn. Phiếu ServiceNow còn có ghi chú và cách khắc phục mà người viết chọn gửi. Không có địa chỉ, tài khoản hay mật khẩu.",
+            "The place of the fault, the number of devices and the time. Names of devices only if an administrator chose so. A ticket in ServiceNow also has the notes and solutions that their writer chose to send. No address, account or password."
+        );
+        out.push(Fact { goes_out: true, what: say!(v, "Trong tin cảnh báo có", "An alert contains"), text });
+    }
+    Ok(out)
 }
 
 const SHOWN: i64 = 50;

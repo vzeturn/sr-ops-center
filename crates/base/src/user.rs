@@ -207,7 +207,7 @@ pub fn enter(db: &Connection, now: i64, typed: &str) -> Result<Option<String>> {
     Ok(Some(secret))
 }
 
-fn name_of(kind: &str) -> &'static str {
+pub(crate) fn name_of(kind: &str) -> &'static str {
     if kind == SETUP { "Cài đặt" } else { "Khóa khẩn cấp" }
 }
 
