@@ -22,6 +22,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Incidents from faults and by hand, with steps, limits and solutions | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |
+| Alerts by e-mail, Microsoft Teams, Telegram and webhook, told once and after a wait | works |
 | A copy of the data every night, a second one on another machine, and the way back | works |
 | Installer for Windows Server 2022 and 2025 with IIS: install, update with a way back, remove | works, no signed package yet |
 
@@ -29,7 +30,7 @@ Everything is in Vietnamese and English.
 
 ## Not there yet
 - Checks of ports and web pages, a map of the network
-- Alerts by mail and chat, tickets in ServiceNow
+- Tickets in ServiceNow
 - A page for auditors
 
 ## Try it

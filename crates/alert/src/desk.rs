@@ -113,7 +113,7 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
         return Ok((Mark(Look::Quiet, say!(v, "Đang tắt", "Switched off")), String::new()));
     }
     if let Err(e) = open(&w.config) {
-        return Ok((Mark(Look::Bad, say!(v, "Không gửi được", "Cannot send")), e.to_string()));
+        return Ok((Mark(Look::Bad, say!(v, "Không gửi được", "Cannot send")), reason(v, &e.to_string())));
     }
     // The newest message that was tried says how it is.
     let last: Option<(Option<i64>, Option<String>)> =
@@ -127,8 +127,26 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
             let at = moment(v, at);
             (Mark(Look::Good, say!(v, "Gửi được, lần cuối {at}", "Works, last at {at}")), String::new())
         }
-        Some((None, why)) => (Mark(Look::Bad, say!(v, "Không gửi được", "Cannot send")), why.unwrap_or_default()),
+        Some((None, why)) => (Mark(Look::Bad, say!(v, "Không gửi được", "Cannot send")), reason(v, &why.unwrap_or_default())),
     })
+}
+
+/// The reason as it is stored, in the language of the reader. What a server says itself stays as it is.
+fn reason(v: &Visit, why: &str) -> String {
+    const SAID: [(&str, &str); 8] = [
+        ("this server cannot read what was typed in: type it in again", "máy chủ này không đọc được thông tin đã lưu: hãy nhập lại"),
+        ("the other side answers", "nơi nhận trả lời"),
+        ("no answer within", "không có trả lời sau"),
+        ("the name of the server is not known", "không tìm thấy tên máy chủ"),
+        ("the proxy refuses the connection", "proxy từ chối kết nối"),
+        ("the address of the proxy is not right", "địa chỉ proxy không đúng"),
+        ("no connection:", "không kết nối được:"),
+        ("not sent:", "không gửi được:"),
+    ];
+    match SAID.iter().find(|(en, _)| why.starts_with(en)) {
+        Some((en, vi)) if v.lang == Lang::Vi => why.replacen(en, vi, 1),
+        _ => why.to_string(),
+    }
 }
 
 fn todo(v: &Visit) -> Result<Vec<Todo>> {
@@ -193,7 +211,12 @@ fn ways(v: &Visit) -> Result<Answer> {
                 }
                 (None, None) => Mark(Look::Info, say!(v, "Đang chờ gửi", "Waiting")),
             };
-            row(&[plain(&moment(v, *made)), two(plain(subject), body.lines().next().unwrap_or("")), plain(way), two(mark.html(), why.as_deref().unwrap_or(""))])
+            row(&[
+                plain(&moment(v, *made)),
+                two(plain(subject), body.lines().next().unwrap_or("")),
+                plain(way),
+                two(mark.html(), &reason(v, why.as_deref().unwrap_or(""))),
+            ])
         })
         .collect();
     let heads = [say!(v, "Tên", "Name"), say!(v, "Gửi tới", "Goes to"), say!(v, "Báo khi", "Tells about"), say!(v, "Tình trạng", "State")];

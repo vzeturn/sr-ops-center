@@ -4,10 +4,8 @@
 One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, incidents, risk register with Excel, pages for a TV on the wall, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
 
 ## What is not in it yet
-- **Alerts** by mail, Teams, Telegram or webhook: a fault is seen on the screen only
 - Checks of **ports and web pages**; only ping
 - Tickets in **ServiceNow**
-- **Nightly copies** of the data: copy the data folder yourself. An update makes a copy by itself
 
 ## Before you install
 - Windows Server 2022 or 2025, 64 bit, with IIS. No internet needed on the server.
