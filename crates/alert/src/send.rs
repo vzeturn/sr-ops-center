@@ -1,5 +1,6 @@
 //! The ways a message takes out of the house, or to a server in it.
 
+use crate::Sent;
 use base::{Result, Value, bail, json};
 use lettre::{
     Message, SmtpTransport, Transport,
@@ -127,6 +128,11 @@ fn addresses(text: &str) -> Option<Vec<Mailbox>> {
     (!all.is_empty()).then_some(all)
 }
 
+/// Whether this address is one of those that were typed in.
+pub fn names(c: &Config, address: &str) -> bool {
+    c.get("to").and_then(|t| addresses(t)).is_some_and(|all| all.iter().any(|m| m.email.to_string() == address))
+}
+
 /// Looks at everything before it is stored, and gives back what may be shown of it in the list.
 pub fn check(kind: &Kind, c: &Config) -> std::result::Result<String, Wrong> {
     let get = |key: &str| c.get(key).map_or("", String::as_str);
@@ -195,10 +201,10 @@ const PATIENCE: Duration = Duration::from_secs(15);
 const MAIL_PATIENCE: Duration = Duration::from_secs(60);
 
 /// Sends one message. Gives back who did not get it, if somebody else did. Neither this nor the error ever carries a password, a token or an address that is itself a key.
-pub fn send(kind: &str, c: &Config, proxy: &str, t: &Text) -> Result<Option<String>> {
+pub fn send(kind: &str, c: &Config, proxy: &str, t: &Text) -> Result<Sent> {
     let sent = match kind {
         "mail" => mail(c, t),
-        _ => post(kind, c, proxy, t).map(|()| None),
+        _ => post(kind, c, proxy, t).map(|()| Sent::default()),
     };
     let clean = |mut why: String| {
         for f in KINDS.iter().filter(|k| k.id == kind).flat_map(|k| k.fields).filter(|f| f.secret) {
@@ -208,7 +214,7 @@ pub fn send(kind: &str, c: &Config, proxy: &str, t: &Text) -> Result<Option<Stri
         }
         why.chars().take(300).collect::<String>()
     };
-    sent.map(|note| note.map(clean)).map_err(|e| base::anyhow!("{}", clean(format!("{e:#}"))))
+    sent.map(|s| Sent { note: s.note.map(clean), left: s.left }).map_err(|e| base::anyhow!("{}", clean(format!("{e:#}"))))
 }
 
 fn post(kind: &str, c: &Config, proxy: &str, t: &Text) -> Result<()> {
@@ -278,7 +284,7 @@ fn letter(c: &Config, t: &Text) -> Result<Message> {
 }
 
 /// Every address is asked on its own: one that the server refuses, somebody who left, must not keep the mail from the others.
-fn mail(c: &Config, t: &Text) -> Result<Option<String>> {
+fn mail(c: &Config, t: &Text) -> Result<Sent> {
     let get = |key: &str| c.get(key).map_or("", String::as_str);
     let tls = match get("tls") {
         "tls" => Tls::Wrapper(TlsParameters::new(get("host").into())?),
@@ -294,29 +300,31 @@ fn mail(c: &Config, t: &Text) -> Result<Option<String>> {
     // A wrong password is one refused sign-in and not one for every address: an account may be locked after a few.
     way.test_connection()?;
     let (all, bytes) = (letter.envelope(), letter.formatted());
-    let (mut taken, mut refused, mut first) = (0, Vec::new(), None);
-    for to in all.to() {
+    let (mut taken, mut refused, mut left, mut first) = (0, Vec::new(), Vec::new(), None);
+    for (n, to) in all.to().iter().enumerate() {
         match way.send_raw(&Envelope::new(all.from().cloned(), vec![to.clone()])?, &bytes) {
             Ok(_) => taken += 1,
             Err(e) => {
-                let gone = !e.is_permanent() && !e.is_transient();
+                let (never, later) = (e.is_permanent(), e.is_transient());
                 refused.push(to.to_string());
                 first.get_or_insert(e);
-                // Not the address but the server: the next one would only wait as long again.
-                if gone {
+                if !never && !later {
+                    // Not the address but the server: the next one would only wait as long again.
+                    left.extend(all.to()[n..].iter().map(ToString::to_string));
+                    refused.extend(all.to()[n + 1..].iter().map(ToString::to_string));
                     break;
+                }
+                // Many servers refuse the first letter of a stranger and take it some minutes later.
+                if later {
+                    left.push(to.to_string());
                 }
             }
         }
     }
     match first {
-        None => Ok(None),
+        None => Ok(Sent::default()),
         Some(e) if taken == 0 => Err(e.into()),
-        Some(e) => {
-            // After a break the ones behind it did not get it either.
-            refused.extend(all.to().iter().skip(taken + refused.len()).map(ToString::to_string));
-            Ok(Some(format!("not taken: {} ({e})", refused.join(", "))))
-        }
+        Some(e) => Ok(Sent { note: Some(format!("not taken: {} ({e})", refused.join(", "))), left }),
     }
 }
 
@@ -409,6 +417,8 @@ mod tests {
                         "DATA" => "354 go\r\n",
                         "QUIT" => "221 bye\r\n",
                         "RCPT" if line.contains("gone") => "550 nobody here\r\n",
+                        "RCPT" if line.contains("later") => "451 come back\r\n",
+                        "RCPT" if line.contains("break") => break,
                         "MAIL" | "RCPT" | "NOOP" | "." => "250 ok\r\n",
                         _ => continue,
                     };
@@ -428,7 +438,7 @@ mod tests {
     fn a_mail_without_the_promised_encryption_is_not_sent() {
         // One look, one mail for each address, and one look that ends at once.
         let (port, server) = post_office(4);
-        assert_eq!(send("mail", &mail_to(&port, "a@example.com, b@example.com", "none"), "", &text()).unwrap(), None);
+        assert_eq!(send("mail", &mail_to(&port, "a@example.com, b@example.com", "none"), "", &text()).unwrap(), Sent::default());
         assert!(send("mail", &mail_to(&port, "a@example.com", "starttls"), "", &text()).is_err(), "the server offers no encryption");
         let heard = server.join().unwrap();
         assert_eq!((heard.matches("RCPT TO").count(), heard.matches("\nDATA").count()), (2, 2), "{heard}");
@@ -437,10 +447,29 @@ mod tests {
     #[test]
     fn one_refused_address_does_not_keep_the_mail_from_the_others() {
         let (port, server) = post_office(4 + 2);
-        let note = send("mail", &mail_to(&port, "a@example.com, gone@example.com, b@example.com", "none"), "", &text()).unwrap().unwrap();
+        let sent = send("mail", &mail_to(&port, "a@example.com, gone@example.com, b@example.com", "none"), "", &text()).unwrap();
+        let note = sent.note.unwrap();
+        assert!(sent.left.is_empty(), "it will never take it");
         assert!(note.starts_with("not taken: gone@example.com (") && note.contains("550"), "{note}");
         assert!(send("mail", &mail_to(&port, "gone@example.com", "none"), "", &text()).is_err(), "nobody got it");
         assert_eq!(server.join().unwrap().matches("\nDATA").count(), 2);
+    }
+
+    #[test]
+    fn an_address_that_may_take_it_later_is_named() {
+        let (port, server) = post_office(4);
+        let sent = send("mail", &mail_to(&port, "a@example.com, later@example.com, gone@example.com", "none"), "", &text()).unwrap();
+        assert_eq!(sent.left, ["later@example.com"]);
+        assert!(sent.note.unwrap().starts_with("not taken: later@example.com, gone@example.com ("));
+        server.join().unwrap();
+        // The server goes away in the middle: whoever did not get it is still to get it.
+        let (port, server) = post_office(3);
+        let sent = send("mail", &mail_to(&port, "a@example.com, break@example.com, b@example.com", "none"), "", &text()).unwrap();
+        assert_eq!(sent.left, ["break@example.com", "b@example.com"]);
+        assert!(sent.note.unwrap().starts_with("not taken: break@example.com, b@example.com ("));
+        server.join().unwrap();
+        let c = mail_to("25", "Night <a@example.com>, ba@example.com", "none");
+        assert!(names(&c, "a@example.com") && !names(&c, "b@example.com"));
     }
 
     #[test]

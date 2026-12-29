@@ -462,6 +462,72 @@ mod tests {
         assert_eq!(faults(&db)[0], (1, T + 60_000, None, false, "x, A".into(), 1), "it is what it was");
     }
 
+    fn told(db: &Connection, kind: &str) -> i64 {
+        db.query_row("SELECT COUNT(*) FROM base_event WHERE kind=?1", [kind], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_device_that_comes_and_goes_does_not_end_and_begin_a_large_fault() {
+        // Ten are dead, and one of them answers for three of every six minutes.
+        let (mut db, ids) = world(&[("A", "x", 10), ("B", "z", 3)]);
+        let (dead, one) = (ids[0].clone(), ids[0][4]);
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + MINUTE, |_, _| false);
+        let on = |at: i64| (at / MINUTE) % 6 >= 3;
+        feed(&mut k, &mut db, T + MINUTE, T + 61 * MINUTE, |id, at| dead.contains(&id) && !(id == one && on(at)));
+        assert_eq!(faults(&db), [(1, T + MINUTE, None, true, "x, A".into(), 10)]);
+        assert_eq!((told(&db, "fault.began"), told(&db, "fault.ended"), told(&db, "fault.major")), (1, 0, 0));
+        // It works for a long time and goes again: one more single device, and not a large fault.
+        feed(&mut k, &mut db, T + 61 * MINUTE, T + 100 * MINUTE, |id, _| dead.contains(&id) && id != one);
+        feed(&mut k, &mut db, T + 100 * MINUTE, T + 110 * MINUTE, |id, _| dead.contains(&id));
+        assert_eq!(faults(&db), [(1, T + MINUTE, None, true, "x, A".into(), 10), (2, T + 100 * MINUTE, None, false, "x, A".into(), 1)]);
+        feed(&mut k, &mut db, T + 110 * MINUTE, T + 111 * MINUTE, |_, _| false);
+        assert!(faults(&db).iter().all(|f| f.2 == Some(T + 110 * MINUTE)));
+    }
+
+    #[test]
+    fn a_large_fault_with_less_than_half_of_it_left_is_over_also_with_an_important_device() {
+        let (mut db, ids) = world(&[("A", "x", 4), ("B", "z", 3)]);
+        let one = ids[0][0];
+        db.execute("UPDATE base_asset SET critical=1 WHERE id=?1", [one]).unwrap();
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + MINUTE, |_, _| false);
+        feed(&mut k, &mut db, T + MINUTE, T + 5 * MINUTE, |_, _| true);
+        feed(&mut k, &mut db, T + 5 * MINUTE, T + 60 * MINUTE, |id, _| id == one);
+        assert_eq!(
+            faults(&db),
+            [(1, T + MINUTE, Some(T + 5 * MINUTE), true, "A, B".into(), 7), (2, T + MINUTE, None, true, "x, A".into(), 1)],
+            "the whole network is back, the important device is not"
+        );
+    }
+
+    #[test]
+    fn a_fault_that_goes_into_another_one_leaves_no_part_behind() {
+        // One device is lost, then a switch with one behind it in the same area and one in another; the switch comes back.
+        let (mut db, ids) = world(&[("A", "x", 3), ("B", "y", 2), ("C", "z", 2)]);
+        let (a, near, c, far, switch) = (ids[0][0], ids[0][1], ids[0][2], ids[1][0], ids[2][0]);
+        db.execute("UPDATE base_asset SET behind=?1 WHERE id IN (?2,?3)", [switch, near, far]).unwrap();
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + MINUTE, |_, _| false);
+        feed(&mut k, &mut db, T + MINUTE, T + 2 * MINUTE, |id, _| id == a);
+        feed(&mut k, &mut db, T + 2 * MINUTE, T + 3 * MINUTE, |id, _| [a, near, far, switch].contains(&id));
+        assert_eq!(faults(&db).len(), 2);
+        feed(&mut k, &mut db, T + 3 * MINUTE, T + 4 * MINUTE, |id, _| [a, near, far].contains(&id));
+        feed(&mut k, &mut db, T + 4 * MINUTE, T + 8 * MINUTE, |id, _| [a, near, c, far].contains(&id));
+        assert_eq!((faults(&db).len(), faults(&db)[0].2, faults(&db)[0].3), (1, None, true));
+        feed(&mut k, &mut db, T + 8 * MINUTE, T + 12 * MINUTE, |id, _| id == far);
+        let left: Vec<(i64, i64)> = db
+            .prepare("SELECT asset,fault FROM monitor_loss WHERE ended IS NULL")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(left, [(far, 2.max(faults(&db).last().unwrap().0))]);
+        feed(&mut k, &mut db, T + 12 * MINUTE, T + 13 * MINUTE, |_, _| false);
+        assert!(faults(&db).iter().all(|f| f.2.is_some()));
+    }
+
     #[test]
     fn what_stays_away_after_a_large_fault_is_a_fault_of_its_own() {
         let (mut db, ids) = world(&[("A", "x", 4), ("B", "z", 3)]);

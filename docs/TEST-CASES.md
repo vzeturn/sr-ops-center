@@ -132,10 +132,14 @@ Written before the code. The name in square brackets is the test that holds the 
 113. A message goes out only when the try could be written down first; if the disk is full it is not repeated every few seconds. [alert: what_cannot_be_written_down_is_not_sent]
 114. A clock that was ahead and is put right holds up no way and no message; a jump gives nothing up that was never tried. [alert: a_clock_that_was_ahead_holds_up_nothing, many_messages_go_out_as_one_and_an_old_one_is_given_up]
 115. A mail address that the server refuses does not keep the mail from the others and is named; a wrong password is one refused sign-in, not one for each address. [alert: one_refused_address_does_not_keep_the_mail_from_the_others, a_message_that_only_some_got_is_not_sent_again]
+125. An address that takes the mail only later, or did not get it because the server went away, gets it later on its own; the others neither wait nor get it twice. [alert: an_address_that_was_put_off_gets_it_later_and_holds_up_nobody, an_address_that_may_take_it_later_is_named]
 
 ## Faults one after the other
 116. A device that has been dead for longer than 15 minutes has no part in a fault of today: every large fault is a new one, is told, and ends by itself. [monitor: a_device_dead_for_days_has_no_part_in_the_fault_of_today]
 117. Two minutes after the last device came back, the few that stay away are a fault of their own, and the large one is over: the TV is not red for days. Also when the service restarts in between. [monitor: what_stays_away_after_a_large_fault_is_a_fault_of_its_own]
+122. A device that comes and goes inside a large fault belongs to it: nothing ends and begins again. The large fault goes on while more than half of it is away; a single later loss in that area is no large fault. [monitor: a_device_that_comes_and_goes_does_not_end_and_begin_a_large_fault]
+123. An important device that stays away does not keep the fault of the whole network open; it is a large fault of its own. [monitor: a_large_fault_with_less_than_half_of_it_left_is_over_also_with_an_important_device]
+124. When two faults become one, no device stays behind in the one that is gone. [monitor: a_fault_that_goes_into_another_one_leaves_no_part_behind]
 
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 86. What is missing is named and nothing is changed: the module, a port in use, a certificate.
