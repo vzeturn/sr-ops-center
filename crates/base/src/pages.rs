@@ -1,7 +1,7 @@
 //! The working pages of the base: overview, devices, screens, who may come in, log, settings and setup.
 
 use crate::{
-    DAY, HOUR, Lang, MINUTE, Result, asset, auditor, brand, copy, db,
+    DAY, HOUR, Lang, MINUTE, Result, arrange, asset, auditor, brand, copy, db,
     desk::*,
     html,
     html::Html,
@@ -10,7 +10,7 @@ use crate::{
     refuse, say, screen,
     text::{self, fold},
     user::{self, Role},
-    wall,
+    wall, work,
 };
 use rusqlite::{OptionalExtension, params};
 use std::collections::{BTreeSet, HashMap};
@@ -22,6 +22,9 @@ pub const DESK: Part = Part {
         View { path: "device", menu: None, need: Role::Reader, build: device },
         View { path: "device-edit", menu: None, need: Role::Operator, build: device_edit },
         View { path: "device-list", menu: None, need: Role::Reader, build: device_list },
+        View { path: "work", menu: Some(("Bảo trì", "Maintenance")), need: Role::Reader, build: work::page },
+        View { path: "work-edit", menu: None, need: Role::Operator, build: work::edit },
+        View { path: "order", menu: None, need: Role::Operator, build: arrange::order },
         View { path: "import", menu: None, need: Role::Operator, build: import },
         View { path: "search", menu: None, need: Role::Reader, build: search },
         View { path: "screens", menu: Some(("Màn hình TV", "TV screens")), need: Role::Admin, build: screens },
@@ -37,6 +40,10 @@ pub const DESK: Part = Part {
         Act { path: "device-out", need: Role::Operator, run: device_out },
         Act { path: "device-back", need: Role::Operator, run: device_back },
         Act { path: "device-rest", need: Role::Operator, run: device_rest },
+        Act { path: "device-pause", need: Role::Operator, run: work::pause },
+        Act { path: "work-save", need: Role::Operator, run: work::save },
+        Act { path: "work-end", need: Role::Operator, run: work::end },
+        Act { path: "order-save", need: Role::Operator, run: arrange::order_save },
         Act { path: "import-look", need: Role::Operator, run: import_look },
         Act { path: "import-run", need: Role::Operator, run: import_run },
         Act { path: "screen-add", need: Role::Admin, run: screen_add },
@@ -85,6 +92,26 @@ pub const DESK: Part = Part {
             help: ("Hiện cạnh tên phần mềm ở mọi trang, dài nhất 60 ký tự.", "It stands next to the name of the software on every page, at most 60 letters."),
             usual: "",
             valid: |t| t.chars().count() <= 60 && !t.chars().any(char::is_control),
+        },
+        Setting {
+            key: arrange::PATTERN,
+            name: ("Mẫu đặt tên thiết bị", "Pattern for device names"),
+            help: (
+                "* là chữ hoặc số, # là đúng một chữ số. Ví dụ *-SW-## khớp với KHO-SW-01. Trang Tài sản cho biết thiết bị nào chưa theo mẫu. Để trống nếu không dùng.",
+                "* stands for letters and digits, # for exactly one digit. For example *-SW-## fits STORE-SW-01. The page Assets tells which devices do not follow it. Leave it empty if there is none.",
+            ),
+            usual: "",
+            valid: arrange::valid_pattern,
+        },
+        Setting {
+            key: arrange::CRITICAL,
+            name: ("Loại thiết bị quan trọng", "Critical kinds of device"),
+            help: (
+                "Cách nhau bằng dấu phẩy, ví dụ: máy chủ, tường lửa. Thiết bị mới thuộc loại này được đánh dấu quan trọng ngay khi thêm; thiết bị đang có không đổi.",
+                "With commas between them, for example: server, firewall. A new device of such a kind is marked critical when it is added; those that are there do not change.",
+            ),
+            usual: "",
+            valid: |t| t.chars().count() <= 200 && !t.chars().any(char::is_control),
         },
     ],
     ..Part::EMPTY
@@ -196,6 +223,7 @@ fn own_todos(v: &Visit) -> Result<Vec<Todo>> {
             who: String::new(),
         });
     }
+    out.extend(work::todo(v)?);
     Ok(out)
 }
 
@@ -219,12 +247,15 @@ struct Device {
     rest: Option<(i64, Option<i64>)>,
     removed: Option<i64>,
     version: i64,
+    paused: Option<i64>,
+    every: Option<i64>,
+    misses: Option<i64>,
 }
 
 fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Device>> {
     let all =
         v.db.prepare_cached(&format!(
-            "SELECT a.id,a.name,a.address,z.name,s.name,a.kind,a.owner,a.note,a.critical,a.behind,a.maint_from,a.maint_until,a.removed,a.version
+            "SELECT a.id,a.name,a.address,z.name,s.name,a.kind,a.owner,a.note,a.critical,a.behind,a.maint_from,a.maint_until,a.removed,a.version,a.paused,a.every,a.misses
              FROM base_asset a JOIN base_zone z ON z.id=a.zone JOIN base_site s ON s.id=z.site WHERE {which} ORDER BY s.pos,s.name,z.pos,z.name,a.name"
         ))?
         .query_map(values, |r| {
@@ -242,6 +273,9 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Dev
                 rest: r.get::<_, Option<i64>>(10)?.map(|f| Ok::<_, rusqlite::Error>((f, r.get(11)?))).transpose()?,
                 removed: r.get(12)?,
                 version: r.get(13)?,
+                paused: r.get(14)?,
+                every: r.get(15)?,
+                misses: r.get(16)?,
             })
         })?
         .collect::<rusqlite::Result<_>>()?;
@@ -284,7 +318,15 @@ fn devices(v: &Visit) -> Result<Answer> {
     let all = load(v, if gone { "a.removed IS NOT NULL" } else { "a.removed IS NULL" }, [])?;
     let total = all.len();
     let marks = if gone { HashMap::new() } else { marks(v) };
-    let mut shown: Vec<&Device> = all.iter().filter(|d| matches(d, &words)).collect();
+    let pattern = db::setting(v.db, arrange::PATTERN)?.unwrap_or_default();
+    let odd = |d: &Device| !pattern.is_empty() && !arrange::follows(&pattern, &d.name);
+    let (site, zone, kind, only_odd) = (v.sent.get("site"), v.sent.get("zone"), v.sent.get("kind"), v.sent.get("odd") == "1");
+    let in_site = |d: &Device| site.is_empty() || d.site == site;
+    let zones: BTreeSet<&str> = all.iter().filter(|d| in_site(d)).map(|d| d.zone.as_str()).collect();
+    // The area of the building that was chosen before is not looked for in the new one.
+    let zone = if zones.contains(zone) { zone } else { "" };
+    let fits = |d: &Device| in_site(d) && (zone.is_empty() || d.zone == zone) && (kind.is_empty() || d.kind == kind) && (!only_odd || odd(d));
+    let mut shown: Vec<&Device> = all.iter().filter(|d| fits(d) && matches(d, &words)).collect();
     // What is wrong stands first; the rest stays as people arranged it.
     shown.sort_by_key(|d| marks.get(&d.id).map_or(Look::Quiet, |m| if m.0 < Look::Good { m.0 } else { Look::Quiet }));
     let n = shown.len();
@@ -306,12 +348,25 @@ fn devices(v: &Visit) -> Result<Answer> {
     let nothing = match (total, gone) {
         (0, true) => say!(v, "Chưa gỡ thiết bị nào.", "No device was taken out."),
         (0, false) => say!(v, "Chưa có thiết bị nào. Thêm từng thiết bị hoặc nhập một danh sách.", "No device yet. Add one or take in a list."),
+        _ if q.is_empty() => say!(v, "Không có thiết bị nào khớp với bộ lọc.", "No device fits the filter."),
         _ => say!(v, "Không tìm thấy thiết bị nào khớp với \"{q}\".", "No device matches \"{q}\"."),
     };
+    let every = say!(v, "Tất cả", "All");
+    let pick = |name: &str, label: String, now: &str, values: Vec<(&str, String)>| {
+        let all = std::iter::once((String::new(), every.as_str())).chain(values.iter().map(|(k, t)| (k.to_string(), t.as_str())));
+        html!("<div>{}</div>", choice(name, &label, now, all))
+    };
+    let mut sites: Vec<&str> = all.iter().map(|d| d.site.as_str()).collect();
+    sites.dedup();
+    let kinds: BTreeSet<&str> = all.iter().map(|d| d.kind.as_str()).collect();
     let find = html!(
-        "<form class=\"inline\" action=\"/base/devices\"><div>{}</div>{}{}</form>",
-        field("q", &say!(v, "Lọc theo tên, địa chỉ hoặc vị trí", "Filter by name, address or place"), q, ""),
+        "<form class=\"inline\" action=\"/base/devices\"><div>{}</div>{}{}{}{}{}{}</form>",
+        field("q", &say!(v, "Tên, địa chỉ hoặc vị trí", "Name, address or place"), q, ""),
+        pick("site", say!(v, "Tòa nhà", "Building"), site, sites.into_iter().map(|s| (s, s.to_string())).collect()),
+        pick("zone", say!(v, "Khu vực", "Area"), zone, zones.iter().map(|z| (*z, z.to_string())).collect()),
+        pick("kind", say!(v, "Loại", "Kind"), kind, kinds.into_iter().map(|k| (k, kind_name(v, k))).collect()),
         if gone { hidden("out", "1") } else { Html::new() },
+        if only_odd { hidden("odd", "1") } else { Html::new() },
         button(&say!(v, "Lọc", "Filter"), false)
     );
     let other = if gone {
@@ -320,13 +375,21 @@ fn devices(v: &Visit) -> Result<Answer> {
         link("/base/devices?out=1", &say!(v, "Thiết bị đã gỡ", "Devices taken out"))
     };
     let sub = if n == total { say!(v, "{total} thiết bị", "{total} devices") } else { say!(v, "{n} trong {total} thiết bị", "{n} of {total} devices") };
-    let mut right = link_button("/base/device-list", &say!(v, "Xuất danh sách", "Export the list"));
+    let strange = if gone { 0 } else { all.iter().filter(|d| odd(d)).count() };
+    let naming = if strange == 0 {
+        Html::new()
+    } else if only_odd {
+        html!(" · {}", link("/base/devices", &say!(v, "Xem tất cả", "Show all")))
+    } else {
+        html!(" · {}", link("/base/devices?odd=1", &say!(v, "{strange} chưa theo mẫu tên {pattern}", "{strange} do not follow the name pattern {pattern}")))
+    };
+    let mut right = html!("{}{}", link_button("/base/device-list", &say!(v, "Xuất danh sách", "Export the list")), arrange::order_button(v));
     if v.may(Role::Operator) {
         right.push(add_buttons(v));
     }
     Ok(Answer::Page(Page {
         title: if gone { say!(v, "Thiết bị đã gỡ", "Devices taken out") } else { say!(v, "Tài sản", "Assets") },
-        sub: html!("{} · {}", sub, other),
+        sub: html!("{} · {}{}", sub, other, naming),
         right,
         body: html!(
             "<section class=\"card\">{}</section><section class=\"card\">{}</section>",
@@ -339,7 +402,11 @@ fn devices(v: &Visit) -> Result<Answer> {
 
 fn device_list(v: &Visit) -> Result<Answer> {
     let day = text::day(v.now);
-    Ok(Answer::File { name: format!("thiet-bi-{day}.csv"), kind: "text/csv; charset=utf-8", bytes: park::write(v.db)?.into_bytes() })
+    Ok(Answer::File {
+        name: format!("{}-{day}.csv", say!(v, "thiet-bi", "devices")),
+        kind: "text/csv; charset=utf-8",
+        bytes: park::write(v.db, v.lang)?.into_bytes(),
+    })
 }
 
 /// Maintenance that is on or will come.
@@ -401,6 +468,27 @@ fn device(v: &Visit) -> Result<Answer> {
         let rest = if more > 0 { plain(&say!(v, "và {more} thiết bị khác", "and {more} more")) } else { Html::new() };
         info.push(html!("<dt>{}</dt><dd>{}{}</dd>", say!(v, "Phía sau", "Devices behind"), list(&behind), rest));
     }
+    if let Some(at) = d.paused {
+        let at = moment(v, at);
+        info.push(html!(
+            "<dt>{}</dt><dd>{}</dd>",
+            say!(v, "Tạm dừng", "Paused"),
+            say!(v, "từ {at}, không hỏi và không báo", "since {at}, it is not asked and raises no fault")
+        ));
+    }
+    if let Some(n) = d.every {
+        info.push(html!("<dt>{}</dt><dd>{}</dd>", say!(v, "Nhịp hỏi riêng", "Interval of its own"), say!(v, "{n} giây", "{n} seconds")));
+    }
+    if let Some(n) = d.misses {
+        info.push(html!(
+            "<dt>{}</dt><dd>{}</dd>",
+            say!(v, "Tính là mất sau", "Counts as lost after"),
+            say!(v, "{n} lần không trả lời", "{n} questions without an answer")
+        ));
+    }
+    for (work, text) in work::ahead(v, d.id)? {
+        info.push(html!("<dt>{}</dt><dd>{}</dd>", say!(v, "Sắp bảo trì", "Maintenance to come"), link(&format!("/base/work/{work}"), &text)));
+    }
     if let Some(t) = rest_text(v, &d) {
         info.push(html!("<dt>{}</dt><dd>{}</dd>", say!(v, "Bảo trì", "Maintenance"), t));
     }
@@ -409,7 +497,8 @@ fn device(v: &Visit) -> Result<Answer> {
     }
     let mut side = card(&say!(v, "Thông tin", "Details"), html!("<dl>{}</dl>", info));
     if v.may(Role::Operator) && d.removed.is_none() {
-        side.push(card(&say!(v, "Báo bảo trì", "Announce maintenance"), rest_form(v, &d)));
+        let plan = link(&format!("/base/work-edit?device={}", d.id), &say!(v, "Lập kế hoạch cho một lúc khác", "Plan it for another time"));
+        side.push(card(&say!(v, "Báo bảo trì", "Announce maintenance"), html!("{}<p>{}</p>", rest_form(v, &d), plan)));
     }
     let history: Html =
         v.db.prepare("SELECT at,who,action,detail FROM base_audit WHERE ref=?1 ORDER BY id DESC LIMIT 20")?
@@ -438,8 +527,18 @@ fn device(v: &Visit) -> Result<Answer> {
                     "Take this device out? {n} devices behind it will stand alone. Its history stays."
                 ),
             };
+            let pause = form(
+                "base/device-pause",
+                html!(
+                    "{}{}{}",
+                    hidden("id", d.id),
+                    hidden("on", if d.paused.is_some() { "0" } else { "1" }),
+                    button(&if d.paused.is_some() { say!(v, "Hỏi lại", "Ask again") } else { say!(v, "Tạm dừng", "Pause") }, d.paused.is_some())
+                ),
+            );
             right = html!(
-                "<form method=\"post\" action=\"/base/device-out\" data-ask=\"{}\">{}{}</form>{}",
+                "{}<form method=\"post\" action=\"/base/device-out\" data-ask=\"{}\">{}{}</form>{}",
+                pause,
                 ask,
                 id,
                 button(&say!(v, "Gỡ", "Take out"), false),
@@ -517,8 +616,9 @@ fn device_edit(v: &Visit) -> Result<Answer> {
     };
     let front = d.as_ref().and_then(|d| d.behind).and_then(|b| all.iter().find(|x| x.id == b)).map_or("", |x| &x.name).to_string();
     let critical = d.as_ref().is_some_and(|d| d.critical);
+    let number = |n: Option<i64>| n.map(|n| n.to_string()).unwrap_or_default();
     let fields = html!(
-        "{}{}{}{}<div class=\"grid g2\"><div>{}</div><div>{}</div></div>{}{}<label class=\"tick\"><input type=\"checkbox\" name=\"critical\" value=\"1\"{}>{}</label>{}{}<div class=\"row\">{}{}</div>",
+        "{}{}{}{}<div class=\"grid g2\"><div>{}</div><div>{}</div></div>{}{}<label class=\"tick\"><input type=\"checkbox\" name=\"critical\" value=\"1\"{}>{}</label>{}{}<div class=\"grid g2\"><div>{}</div><div>{}</div></div><div class=\"row\">{}{}</div>",
         d.as_ref().map(|d| html!("{}{}", hidden("id", d.id), hidden("version", d.version))),
         field("name", &say!(v, "Tên", "Name"), &of(|d| &d.name), &say!(v, "Tên mà mọi người trong phòng IT đang gọi.", "The name everybody in IT uses.")),
         field(
@@ -556,6 +656,18 @@ fn device_edit(v: &Visit) -> Result<Answer> {
         say!(v, "Quan trọng: mất kết nối là sự cố lớn", "Critical: its loss is a large fault"),
         field("owner", &say!(v, "Người quản lý", "Managed by"), &of(|d| &d.owner), ""),
         field("note", &say!(v, "Ghi chú", "Note"), &of(|d| &d.note), ""),
+        field(
+            "every",
+            &say!(v, "Nhịp hỏi riêng, giây", "Interval of its own, in seconds"),
+            &number(d.as_ref().and_then(|d| d.every)),
+            &say!(v, "5 đến 3600. Để trống thì theo nhịp chung.", "5 to 3600. Empty: the general one.")
+        ),
+        field(
+            "misses",
+            &say!(v, "Tính là mất sau số lần", "Counts as lost after"),
+            &number(d.as_ref().and_then(|d| d.misses)),
+            &say!(v, "1 đến 20 lần không trả lời. Để trống thì theo mức chung.", "1 to 20 questions without an answer. Empty: the general value.")
+        ),
         link_button(&d.as_ref().map_or("/base/devices".into(), |d| format!("/base/device/{}", d.id)), &say!(v, "Bỏ qua", "Cancel")),
         button(&say!(v, "Lưu", "Save"), true)
     );
@@ -576,6 +688,12 @@ fn device_save(v: &Visit) -> Result<Done> {
     let s = v.sent;
     let (name, address) = (s.get("name"), s.get("address"));
     asset::check(name, address)?;
+    let number = |field: &str, range: std::ops::RangeInclusive<i64>, vi: &str, en: &str| match s.get(field) {
+        "" => Ok(None),
+        t => t.parse::<i64>().ok().filter(|n| range.contains(n)).map(Some).ok_or_else(|| refuse(vi, en)),
+    };
+    let every = number("every", asset::EVERY, "Nhịp hỏi riêng phải từ 5 đến 3600 giây.", "The interval must be 5 to 3600 seconds.")?;
+    let misses = number("misses", asset::MISSES, "Số lần không trả lời phải từ 1 đến 20.", "The number of questions without an answer must be 1 to 20.")?;
     let or = |given: &str, usual: &str| if given.is_empty() { usual.to_string() } else { given.to_string() };
     let zone = asset::zone(v.db, asset::site(v.db, &or(s.get("site"), park::NOWHERE.0))?, &or(s.get("zone"), park::NOWHERE.1))?;
     let old = if s.get("id").is_empty() { None } else { Some(wanted(v)?) };
@@ -599,9 +717,11 @@ fn device_save(v: &Visit) -> Result<Done> {
         Some(d) => d.id,
         None => asset::add(v.db, v.now, zone, name, address)?,
     };
+    let kind = or(s.get("kind"), "device");
+    let critical = s.get("critical") == "1" || old.is_none() && arrange::critical_kinds(v.db)?.contains(&fold(&kind));
     v.db.execute(
-        "UPDATE base_asset SET zone=?2,name=?3,address=?4,kind=?5,owner=?6,note=?7,critical=?8,version=version+1 WHERE id=?1",
-        params![id, zone, name, address, or(s.get("kind"), "device"), s.get("owner"), s.get("note"), s.get("critical") == "1"],
+        "UPDATE base_asset SET zone=?2,name=?3,address=?4,kind=?5,owner=?6,note=?7,critical=?8,every=?9,misses=?10,version=version+1 WHERE id=?1",
+        params![id, zone, name, address, kind, s.get("owner"), s.get("note"), critical, every, misses],
     )?;
     let front = match s.get("behind") {
         "" => None,
@@ -637,6 +757,12 @@ fn device_save(v: &Visit) -> Result<Done> {
             let mut all: Vec<String> = pairs.iter().filter(|(_, a, b)| a != b).map(|(n, a, b)| format!("{n}: {a} → {b}")).collect();
             if d.critical != new.critical {
                 all.push(format!("critical: {}", new.critical));
+            }
+            for (what, a, b) in [("every", d.every, new.every), ("misses", d.misses, new.misses)] {
+                if a != b {
+                    let text = |n: Option<i64>| n.map_or("–".into(), |n| n.to_string());
+                    all.push(format!("{what}: {} → {}", text(a), text(b)));
+                }
             }
             if d.behind != new.behind {
                 all.push(format!("behind: {}", s.get("behind")));
@@ -1214,6 +1340,10 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "device.back" => ("dùng lại thiết bị", "used the device again"),
         "device.rest" => ("báo bảo trì", "announced maintenance"),
         "device.rest-end" => ("kết thúc bảo trì", "ended maintenance"),
+        "device.pause" => ("tạm dừng thiết bị", "paused the device"),
+        "device.resume" => ("cho hỏi lại thiết bị", "had the device asked again"),
+        "work.plan" => ("lập kế hoạch bảo trì", "planned maintenance"),
+        "work.end" => ("kết thúc hoặc hủy bảo trì", "ended or called off maintenance"),
         "device.import" => ("nhập danh sách thiết bị", "took in a list of devices"),
         "alert.add" => ("thêm cách báo", "added a way to alert"),
         "alert.change" => ("sửa cách báo", "changed a way to alert"),
@@ -1340,7 +1470,8 @@ fn settings(v: &Visit) -> Result<Answer> {
         &say!(v, "Sao lưu dữ liệu", "Copies of the data"),
         html!("<p>{}</p>{}", Mark(look, text).html(), DESK.settings[1..3].iter().map(one).collect::<Result<Html>>()?),
     ));
-    body.push(card(&say!(v, "Tổ chức", "Organisation"), html!("{}{}", DESK.settings[3..].iter().map(one).collect::<Result<Html>>()?, brand::form_of(v)?)));
+    body.push(card(&say!(v, "Tổ chức", "Organisation"), html!("{}{}", DESK.settings[3..4].iter().map(one).collect::<Result<Html>>()?, brand::form_of(v)?)));
+    body.push(card(&say!(v, "Thiết bị", "Devices"), DESK.settings[4..].iter().map(one).collect::<Result<Html>>()?));
     let rows = v
         .every
         .iter()
@@ -1372,9 +1503,10 @@ fn settings(v: &Visit) -> Result<Answer> {
         ),
     ));
     let version = env!("CARGO_PKG_VERSION");
+    let zone = text::local(v.now).format("%H:%M, UTC%:z").to_string();
     Ok(Answer::Page(Page {
         title: say!(v, "Thiết lập", "Settings"),
-        sub: plain(&say!(v, "Phiên bản {version}", "Version {version}")),
+        sub: plain(&say!(v, "Phiên bản {version} · giờ của máy chủ: {zone}", "Version {version} · time of the server: {zone}")),
         body,
         ..Page::default()
     }))

@@ -58,7 +58,10 @@ impl Now {
             .assets
             .iter()
             .map(|a| {
-                let (up, ms, slow_since, _, why) = rows.remove(&a.id).filter(|r| r.0 == Some(false) || r.3.is_none_or(|at| at >= since)).unwrap_or_default();
+                let (up, ms, slow_since, _, why) = rows
+                    .remove(&a.id)
+                    .filter(|r| r.0 == Some(false) || r.3.is_none_or(|at| at >= since - a.every.map_or(0, |s| 3 * s * SECOND)))
+                    .unwrap_or_default();
                 let mark = match up {
                     _ if a.in_maintenance(c.now) => Mark::Maint,
                     None => Mark::Wait,
@@ -175,6 +178,16 @@ pub fn reach(db: &Connection, from: i64, until: i64) -> Result<HashMap<i64, Reac
         let (id, a, b) = row?;
         if let Some(r) = out.get_mut(&id) {
             r.lost = (r.lost + common(&runs, a.max(from), b.min(until))).min(r.measured);
+        }
+    }
+    let mut rests = db.prepare_cached(
+        "SELECT r.asset,MAX(r.began,s.first_up),COALESCE(r.ended,?2) FROM monitor_rest r JOIN monitor_state s ON s.asset=r.asset WHERE r.began<?2 AND (r.ended IS NULL OR r.ended>?1)",
+    )?;
+    for row in rests.query_map([from, until], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<i64>>(1)?, r.get::<_, i64>(2)?)))? {
+        let (id, a, b) = row?;
+        if let (Some(r), Some(a)) = (out.get_mut(&id), a) {
+            r.measured = (r.measured - common(&runs, a.max(from), b.min(until))).max(0);
+            r.lost = r.lost.min(r.measured);
         }
     }
     Ok(out)

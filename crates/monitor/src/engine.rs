@@ -36,6 +36,10 @@ struct Device {
     address: String,
     ip: Option<Found>,
     next: i64,
+    /// Time between two questions.
+    every: i64,
+    /// Nobody asks it now.
+    paused: bool,
     asked: bool,
     /// Why the last look brought no answer.
     why: String,
@@ -57,6 +61,8 @@ pub struct Keeper {
     recheck: bool,
     /// When to look at the faults again although no answer changes.
     look: Option<i64>,
+    /// Devices whose time is not measured now, because of maintenance or a pause.
+    resting: HashSet<i64>,
 }
 
 impl Keeper {
@@ -67,9 +73,11 @@ impl Keeper {
              UPDATE monitor_state SET since=MIN(since,{now}),first_up=MIN(first_up,{now}),slow_since=MIN(slow_since,{now}) WHERE MAX(COALESCE(since,0),COALESCE(first_up,0),COALESCE(slow_since,0))>{now};
              UPDATE monitor_fault SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
              UPDATE monitor_loss SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
+             UPDATE OR REPLACE monitor_rest SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
              RELEASE cut;"
         ))?;
-        let mut k = Keeper { park: Park::default(), devices: HashMap::new(), every: 0, run: 0, alive: 0, recheck: true, look: None };
+        let mut k = Keeper { park: Park::default(), devices: HashMap::new(), every: 0, run: 0, alive: 0, recheck: true, look: None, resting: HashSet::new() };
+        k.resting = db.prepare("SELECT asset FROM monitor_rest WHERE ended IS NULL")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         k.reread(db, now)?;
         Ok(k)
     }
@@ -78,7 +86,7 @@ impl Keeper {
     pub fn reread(&mut self, db: &Connection, now: i64) -> Result<()> {
         self.every = db::setting_or(db, EVERY.0, EVERY.1)?.clamp(5, 300) * SECOND;
         // What a device stands behind, where it is and its maintenance decide about faults, without any answer changing.
-        let order = |p: &Park| p.assets.iter().map(|a| (a.id, a.zone, a.behind, a.critical, a.maint)).collect::<Vec<_>>();
+        let order = |p: &Park| p.assets.iter().map(|a| (a.id, a.zone, a.behind, a.critical, a.maint, a.paused)).collect::<Vec<_>>();
         let park = Park::load(db)?;
         self.recheck |= order(&park) != order(&self.park);
         self.park = park;
@@ -87,19 +95,31 @@ impl Keeper {
         self.devices.retain(|id, _| ids.contains(id));
         self.recheck |= self.devices.len() != before;
         for (i, a) in self.park.assets.iter().enumerate() {
-            if self.devices.get(&a.id).is_some_and(|d| d.address == a.address) {
+            let every = a.every.map_or(self.every, |s| s.clamp(5, 3600) * SECOND);
+            if let Some(d) = self.devices.get_mut(&a.id).filter(|d| d.address == a.address) {
+                if d.paused && a.paused.is_none() {
+                    d.track.resume(now);
+                    (d.dirty, d.next) = (true, now);
+                }
+                (d.every, d.paused, d.track.misses) = (every, a.paused.is_some(), a.misses);
                 continue;
             }
             // Another address is another device to ask: what was known about the old one does not hold.
-            let track = db
+            let mut track = db
                 .prepare_cached("SELECT up,since,first_up,usual_ms,slow_since FROM monitor_state WHERE asset=?1 AND address=?2")?
                 .query_row(params![a.id, a.address], |r| {
                     Ok(Track::restored(r.get(0)?, r.get::<_, Option<i64>>(1)?.unwrap_or(0), r.get(2)?, r.get(3)?, r.get(4)?))
                 })
                 .unwrap_or_default();
+            track.misses = a.misses;
+            // Its rest ended while the program did not run.
+            if self.resting.contains(&a.id) && !a.in_maintenance(now) {
+                track.resume(now);
+            }
             // Spread over the round, so that not all are asked in the same moment.
             let next = now + self.every * (i as i64 % 50) / 50;
-            self.devices.insert(a.id, Device { track, address: a.address.clone(), ip: None, next, asked: false, why: String::new(), dirty: true });
+            let (address, paused) = (a.address.clone(), a.paused.is_some());
+            self.devices.insert(a.id, Device { track, address, ip: None, next, every, paused, asked: false, why: String::new(), dirty: true });
             self.recheck = true;
         }
         for (id, usual) in db
@@ -118,7 +138,7 @@ impl Keeper {
     fn due(&mut self, now: i64) -> Vec<Ask> {
         self.devices
             .iter_mut()
-            .filter(|(_, d)| !d.asked && (d.next <= now || d.next > now + self.every))
+            .filter(|(_, d)| !d.asked && !d.paused && (d.next <= now || d.next > now + d.every))
             .map(|(id, d)| {
                 d.asked = true;
                 (*id, d.address.clone(), d.ip.clone())
@@ -128,11 +148,15 @@ impl Keeper {
 
     pub fn answer(&mut self, id: i64, address: &str, at: i64, heard: Heard) {
         let Some(d) = self.devices.get_mut(&id).filter(|d| d.address == address) else { return };
+        if d.paused {
+            d.asked = false;
+            return;
+        }
         self.recheck |= d.track.answer(at, heard.as_ref().ok().copied());
         d.why = heard.err().unwrap_or_default();
         d.asked = false;
         d.dirty = true;
-        d.next = at + if d.track.in_doubt() { DOUBT.min(self.every) } else { self.every };
+        d.next = at + if d.track.in_doubt() { DOUBT.min(d.every) } else { d.every };
     }
 
     /// Writes everything that changed, in one piece.
@@ -146,6 +170,13 @@ impl Keeper {
             self.recheck = true;
         } else {
             tx.execute("UPDATE monitor_run SET ended=?2 WHERE id=?1", [self.run, now])?;
+        }
+        let resting: HashSet<i64> = self.park.assets.iter().filter(|a| a.in_maintenance(now)).map(|a| a.id).collect();
+        for id in self.resting.difference(&resting) {
+            tx.execute("UPDATE monitor_rest SET ended=MAX(began,?2) WHERE asset=?1 AND ended IS NULL", [*id, now])?;
+        }
+        for id in resting.difference(&self.resting) {
+            tx.execute("INSERT OR REPLACE INTO monitor_rest(asset,began) VALUES(?1,?2)", [*id, now])?;
         }
         for (id, d) in &mut self.devices {
             if let Some(m) = d.track.minute_over(now) {
@@ -166,6 +197,7 @@ impl Keeper {
         }
         tx.commit()?;
         self.devices.values_mut().for_each(|d| d.dirty = false);
+        self.resting = resting;
         (self.recheck, self.alive) = (false, now);
         Ok(())
     }
@@ -472,6 +504,75 @@ mod tests {
         db.execute("UPDATE base_asset SET maint_from=?2, maint_until=NULL WHERE id=?1", params![one, T + 160_000]).unwrap();
         feed(&mut k, &mut db, T + 150_000, T + 200_000, |id, _| id == one);
         assert_eq!(faults(&db)[0].2, Some(T + 160_000));
+    }
+
+    #[test]
+    fn time_in_maintenance_or_pause_is_not_measured() {
+        let (mut db, ids) = world(&[("A", "x", 3), ("B", "z", 3)]);
+        let (rests, paused) = (ids[0][0], ids[1][0]);
+        db.execute("UPDATE base_asset SET maint_from=?2, maint_until=?3 WHERE id=?1", params![rests, T + 60_000, T + 120_000]).unwrap();
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        db.execute("UPDATE base_asset SET paused=?2 WHERE id=?1", params![paused, T + 60_000]).unwrap();
+        k.reread(&db, T + 60_000).unwrap();
+        assert!(!k.due(T + 90_000).iter().any(|a| a.0 == paused), "nobody asks it");
+        k.devices.values_mut().for_each(|d| d.asked = false);
+        feed(&mut k, &mut db, T + 60_000, T + 180_000, |id, _| id == paused);
+        assert!(faults(&db).is_empty());
+        // The program is started again: what rested goes on resting, once.
+        let mut k = Keeper::start(&db, T + 180_000).unwrap();
+        db.execute("UPDATE base_asset SET paused=NULL WHERE id=?1", [paused]).unwrap();
+        k.reread(&db, T + 180_000).unwrap();
+        feed(&mut k, &mut db, T + 180_000, T + 240_000, |_, _| false);
+        let r = crate::figures::reach(&db, T, T + 240_000).unwrap();
+        let near = |id: i64, want: i64| assert!((r[&id].measured - want).abs() <= 2_000, "{id}: {:?}", r[&id]);
+        let whole = r[&ids[0][1]].measured;
+        near(rests, whole - 60_000);
+        // The ten seconds between the two runs were not measured for anybody.
+        near(paused, whole - 110_000);
+        assert_eq!((r[&rests].lost, r[&paused].lost), (0, 0));
+        assert_eq!(db.query_row("SELECT COUNT(*) FROM monitor_rest WHERE ended IS NULL", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_loss_before_a_pause_does_not_go_on_after_it() {
+        for stopped in [false, true] {
+            let (mut db, ids) = world(&[("A", "x", 3), ("B", "z", 3)]);
+            let one = ids[0][0];
+            let mut k = Keeper::start(&db, T).unwrap();
+            feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+            feed(&mut k, &mut db, T + 60_000, T + 120_000, |id, _| id == one);
+            assert_eq!(faults(&db).len(), 1);
+            db.execute("UPDATE base_asset SET paused=?2 WHERE id=?1", params![one, T + 120_000]).unwrap();
+            feed(&mut k, &mut db, T + 120_000, T + 180_000, |id, _| id == one);
+            assert_eq!(faults(&db)[0].2, Some(T + 120_000), "a pause ends the fault");
+            db.execute("UPDATE base_asset SET paused=NULL WHERE id=?1", [one]).unwrap();
+            if stopped {
+                k = Keeper::start(&db, T + 180_000).unwrap();
+            }
+            // It has come back in the meantime.
+            feed(&mut k, &mut db, T + 180_000, T + 240_000, |_, _| false);
+            assert_eq!(faults(&db).len(), 1, "stopped {stopped}");
+            // And one that has not is lost from now on, not from before the pause.
+            feed(&mut k, &mut db, T + 240_000, T + 300_000, |id, _| id == one);
+            assert_eq!(faults(&db)[1].1, T + 240_000);
+        }
+    }
+
+    #[test]
+    fn a_device_with_its_own_pace_and_patience() {
+        let (mut db, ids) = world(&[("A", "x", 2)]);
+        let own = ids[0][0];
+        db.execute("UPDATE base_asset SET every=60, misses=5 WHERE id=?1", [own]).unwrap();
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 5_000, |_, _| false);
+        let d = &k.devices[&own];
+        assert_eq!((d.every, d.track.misses), (60 * SECOND, Some(5)));
+        assert!(!k.due(T + 30_000).iter().any(|a| a.0 == own), "its next question is a minute later");
+        let mut t = Track::default();
+        t.misses = Some(5);
+        t.answer(1, Some(1.0));
+        assert_eq!((2..=6).map(|at| t.answer(at, None)).collect::<Vec<_>>(), [false, false, false, false, true]);
     }
 
     #[test]

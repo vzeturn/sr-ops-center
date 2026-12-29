@@ -589,6 +589,138 @@ async fn a_strange_map_does_no_harm() {
     assert!(begin.elapsed().as_secs() < 5, "{:?}", begin.elapsed());
 }
 
+/// The change was made: the page goes on to another one.
+fn done(r: &Reply) -> bool {
+    r.status == 200 && r.body.starts_with("{\"go\"")
+}
+
+fn typed(at: i64) -> String {
+    base::text::local(at).format("%Y-%m-%dT%H:%M").to_string().replace(':', "%3A")
+}
+
+#[tokio::test]
+async fn maintenance_is_planned_changed_and_called_off() {
+    let s = small_network().await;
+    let hour = base::HOUR;
+    let t = now();
+    let page = get(&s, "operator", "/base/work-edit?device=2").await.body;
+    assert_eq!(page.matches(" checked").count(), 1, "the device it was opened from is ticked");
+    // Zone 2 as a whole and one device of zone 1, from tomorrow on.
+    let plan = |title: &str, from: i64, until: i64| format!("title={title}&from={}&until={}&zone=2&asset=2", typed(from), typed(until));
+    let r = post(&s, "operator", "/base/work-save", &plan("Switches", t + 24 * hour, t + 26 * hour)).await;
+    assert!(done(&r), "{}", r.body);
+    assert_eq!((s.one("SELECT COUNT(*) FROM base_work_asset"), s.one("SELECT COUNT(*) FROM base_asset WHERE maint_from IS NOT NULL")), (3, 0));
+    assert!(get(&s, "reader", "/base/work").await.body.contains("Switches"));
+    assert!(get(&s, "reader", "/base/device/3").await.body.contains("Switches"), "the device tells what will come");
+    // What cannot be.
+    for (from, until) in [(t + 2 * hour, t + hour), (t - 5 * hour, t - 3 * hour)] {
+        assert!(!done(&post(&s, "operator", "/base/work-save", &plan("X", from, until)).await));
+    }
+    assert!(!done(&post(&s, "operator", "/base/work-save", &format!("title=X&from={}&until={}", typed(t + hour), typed(t + 2 * hour))).await));
+    // Changed so that it is on already: given at once. Then ended.
+    let r = post(&s, "operator", "/base/work-save", &format!("id=1&{}", plan("Switches", t - 60_000, t + hour))).await;
+    assert!(done(&r), "{}", r.body);
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_asset WHERE maint_from IS NOT NULL"), 3);
+    assert!(get(&s, "reader", "/monitor/now").await.body.contains("Bảo trì"));
+    assert!(done(&post(&s, "operator", "/base/work-end", "id=1").await));
+    assert_eq!(s.one(&format!("SELECT COUNT(*) FROM base_asset WHERE maint_until>{}", now())), 0);
+    assert!(!done(&post(&s, "operator", "/base/work-end", "id=1").await), "over is over");
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_audit WHERE action IN ('work.plan','work.end')"), 3);
+}
+
+#[tokio::test]
+async fn a_device_can_be_paused_and_have_its_own_pace() {
+    let s = small_network().await;
+    assert!(done(&post(&s, "operator", "/base/device-pause", "id=2&on=1").await));
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_asset WHERE paused IS NOT NULL"), 1);
+    assert!(get(&s, "reader", "/monitor/now").await.body.contains("Tạm dừng"));
+    assert!(get(&s, "operator", "/base/device/2").await.body.contains("Hỏi lại"));
+    assert!(done(&post(&s, "operator", "/base/device-pause", "id=2&on=0").await));
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_asset WHERE paused IS NOT NULL"), 0);
+    let save = |more: &str| {
+        format!("id=5&version={}&name=alone-x&address=10.0.0.5&site=House+One&zone=Cellar{more}", s.one("SELECT version FROM base_asset WHERE id=5"))
+    };
+    for wrong in ["&every=4", "&every=3601", "&every=x", "&misses=0", "&misses=21"] {
+        assert!(!done(&post(&s, "operator", "/base/device-save", &save(wrong)).await), "{wrong}");
+    }
+    assert!(done(&post(&s, "operator", "/base/device-save", &save("&every=60&misses=5")).await));
+    assert_eq!(s.one("SELECT every*100+misses FROM base_asset WHERE id=5"), 6005);
+    assert!(get(&s, "reader", "/base/device-list").await.body.contains("không,60,5"));
+    assert!(done(&post(&s, "operator", "/base/device-save", &save("")).await));
+    assert_eq!(s.one("SELECT COUNT(*) FROM base_asset WHERE every IS NULL AND misses IS NULL AND id=5"), 1);
+}
+
+#[tokio::test]
+async fn the_order_of_a_building_is_entered_in_one_table() {
+    let s = small_network().await;
+    let front = |id: i64| s.one(&format!("SELECT COALESCE(behind,0) FROM base_asset WHERE id={id}"));
+    let page = get(&s, "operator", "/base/order?site=1").await.body;
+    assert!(page.contains("name=\"to2\" value=\"core-x\"") && !page.contains("name=\"to3\""), "{page}");
+    let row = |id: i64, was: &str, to: &str| format!("&ids={id}&was{id}={was}&to{id}={to}");
+    let save = async |rows: String| post(&s, "operator", "/base/order-save", &format!("site=1{rows}")).await;
+    // The two change places, and one gets a place.
+    let r = save(row(1, "", "switch-x") + &row(2, "core-x", "") + &row(5, "", "Core-X")).await;
+    assert!(done(&r), "{}", r.body);
+    assert_eq!((front(1), front(2), front(5)), (2, 0, 1));
+    // A circle, a strange name and an old page change nothing at all.
+    for rows in [row(5, "core-x", "") + &row(2, "", "core-x"), row(5, "core-x", "") + &row(2, "", "nobody"), row(5, "", "switch-x")] {
+        assert!(!done(&save(rows).await));
+        assert_eq!((front(1), front(2), front(5)), (2, 0, 1));
+    }
+}
+
+#[tokio::test]
+async fn the_list_of_devices_is_filtered_and_names_are_checked() {
+    let s = small_network().await;
+    let list = async |q: &str| get(&s, "reader", &format!("/base/devices?{q}")).await.body;
+    let has = |page: &str| ["core-x", "switch-x", "printer-a", "printer-b", "alone-x"].map(|n| page.contains(&format!(">{n}</a>")));
+    assert_eq!(has(&list("site=House+Two").await), [false, false, true, true, false]);
+    assert_eq!(has(&list("site=House+Two&zone=Cellar").await), [false, false, true, true, false], "an area of another building is forgotten");
+    assert_eq!(has(&list("zone=Cellar&q=x").await), [true, true, false, false, true]);
+    assert_eq!(has(&list("kind=nothing").await), [false; 5]);
+    assert!(!list("").await.contains("odd=1"));
+    assert!(done(&post(&s, "admin", "/base/setting-save", "key=base.name_pattern&value=*-x").await));
+    assert!(list("").await.contains("2 chưa theo mẫu tên *-x"));
+    assert_eq!(has(&list("odd=1").await), [false, false, true, true, false]);
+    // A new device of a critical kind is critical; one that is there stays as it is.
+    assert!(done(&post(&s, "admin", "/base/setting-save", "key=base.critical_kinds&value=Server%2C+firewall").await));
+    let new = |name: &str, kind: &str| format!("name={name}&address=10.1.0.{}&kind={kind}", name.len());
+    assert!(done(&post(&s, "operator", "/base/device-save", &new("one", "SERVER")).await));
+    assert!(done(&post(&s, "operator", "/base/device-save", &new("three", "printer")).await));
+    post(&s, "operator", "/base/import-run", "text=name%2Cip_address%2Ckind%2Ccritical%0Aa%2C10.2.0.1%2Cfirewall%2C%0Ab%2C10.2.0.2%2Cserver%2Cno%0A").await;
+    let critical = |name: &str| s.one(&format!("SELECT critical FROM base_asset WHERE name='{name}'"));
+    assert_eq!([critical("one"), critical("three"), critical("a"), critical("b")], [1, 0, 1, 0]);
+}
+
+#[tokio::test]
+async fn the_page_of_one_device_shows_its_losses() {
+    let s = small_network().await;
+    assert_eq!(get(&s, "reader", "/monitor/device/99").await.status, 404);
+    let page = get(&s, "reader", "/monitor/device/3").await.body;
+    assert!(page.contains("Không lần nào trong khoảng này."), "{page}");
+    let (t, minute) = (now(), base::MINUTE);
+    let db = s.db();
+    db.execute("INSERT INTO monitor_run(began,ended) VALUES(?1,?2)", [t - 600 * minute, t + minute]).unwrap();
+    db.execute("UPDATE monitor_state SET up=1,first_up=?1,since=?1", [t - 600 * minute]).unwrap();
+    db.execute("INSERT INTO monitor_fault(id,began,ended,place,devices) VALUES(1,?1,?2,'Office',1)", [t - 40 * minute, t - 34 * minute]).unwrap();
+    db.execute("INSERT INTO monitor_loss(asset,fault,began,ended) VALUES(3,1,?1,?2)", [t - 40 * minute, t - 34 * minute]).unwrap();
+    db.execute("INSERT INTO monitor_fault_zone VALUES(1,2)", []).unwrap();
+    for (id, ms) in [(1, 10.0), (3, 80.0), (4, 40.0)] {
+        db.execute("INSERT INTO monitor_minute VALUES(?1,?2,6,0,?3,?3)", base::rusqlite::params![(t - 20 * minute).div_euclid(minute) * minute, id, ms])
+            .unwrap();
+    }
+    let page = get(&s, "reader", "/monitor/device/3?days=hour").await.body.replace('\u{a0}', " ");
+    assert!(page.contains("<strong>90,00%</strong>") && page.contains("/monitor/fault/1") && page.contains("Thường là 80 ms"), "{page}");
+    // The hour of all, and of one building by its areas: the slowest first, the fault only where it was.
+    let page = get(&s, "reader", "/monitor/trend?days=hour").await.body;
+    let at = |name: &str| page.find(name).unwrap();
+    let slow = at("Phản hồi chậm nhất");
+    assert!(page[slow..].find("printer-a").unwrap() < page[slow..].find("printer-b").unwrap(), "{page}");
+    assert!(page.contains("/monitor/trend?days=hour&amp;site=2"), "{page}");
+    let one = get(&s, "reader", "/monitor/trend?days=hour&site=1").await.body;
+    assert!(one.contains("Theo khu vực") && one.contains("<strong>0</strong>") && !one.contains("printer-a"), "{one}");
+}
+
 #[tokio::test]
 async fn trends_show_the_loss_and_what_was_before() {
     let s = small_network().await;

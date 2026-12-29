@@ -28,7 +28,7 @@ const LONGEST_PAUSE: i64 = 60 * SECOND;
 /// Runs the jobs of all modules until `stop` changes to true.
 pub async fn run_all(path: PathBuf, modules: Arc<Vec<Module>>, stop: watch::Receiver<bool>) -> Result<()> {
     let mut all = Vec::new();
-    let own = std::iter::once(("base", &crate::copy::JOB));
+    let own = [&crate::copy::JOB, &crate::work::JOB].map(|job| ("base", job));
     for (id, job) in modules.iter().flat_map(|m| m.jobs.iter().map(|j| (m.id, j))).chain(own) {
         all.push(tokio::spawn(keep(path.clone(), id, job, stop.clone())));
     }

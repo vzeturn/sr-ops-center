@@ -35,6 +35,13 @@ CREATE TABLE base_session(digest BLOB PRIMARY KEY, kind TEXT NOT NULL, began INT
 CREATE TABLE base_taken(product TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL COLLATE NOCASE, item INTEGER NOT NULL, content BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(product, kind, key)) STRICT, WITHOUT ROWID;
 ", "
 CREATE TABLE base_key_next(id INTEGER PRIMARY KEY CHECK(id=1), digest BLOB NOT NULL, made INTEGER NOT NULL) STRICT;
+", "
+ALTER TABLE base_asset ADD COLUMN paused INTEGER;
+ALTER TABLE base_asset ADD COLUMN every INTEGER;
+ALTER TABLE base_asset ADD COLUMN misses INTEGER;
+CREATE TABLE base_work(id INTEGER PRIMARY KEY, title TEXT NOT NULL, began INTEGER NOT NULL, until INTEGER NOT NULL, by TEXT NOT NULL, made INTEGER NOT NULL, state INTEGER NOT NULL DEFAULT 0) STRICT;
+CREATE INDEX base_work_until ON base_work(until);
+CREATE TABLE base_work_asset(work INTEGER NOT NULL REFERENCES base_work(id) ON DELETE CASCADE, asset INTEGER NOT NULL, PRIMARY KEY(work, asset)) STRICT, WITHOUT ROWID;
 "];
 
 /// Opens the file, or creates it, without changing its structure.
