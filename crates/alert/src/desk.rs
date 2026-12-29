@@ -123,7 +123,11 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
         .optional()?;
     Ok(match last {
         None => (Mark(Look::Info, say!(v, "Chưa gửi tin nào", "Nothing sent yet")), String::new()),
-        Some((Some(at), _)) => {
+        Some((Some(at), Some(why))) => {
+            let at = moment(v, at);
+            (Mark(Look::Warn, say!(v, "Gửi được một phần, lần cuối {at}", "Works in part, last at {at}")), reason(v, &why))
+        }
+        Some((Some(at), None)) => {
             let at = moment(v, at);
             (Mark(Look::Good, say!(v, "Gửi được, lần cuối {at}", "Works, last at {at}")), String::new())
         }
@@ -133,7 +137,8 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
 
 /// The reason as it is stored, in the language of the reader. What a server says itself stays as it is.
 fn reason(v: &Visit, why: &str) -> String {
-    const SAID: [(&str, &str); 8] = [
+    const SAID: [(&str, &str); 9] = [
+        ("not taken:", "không nhận:"),
         ("this server cannot read what was typed in: type it in again", "máy chủ này không đọc được thông tin đã lưu: hãy nhập lại"),
         ("the other side answers", "nơi nhận trả lời"),
         ("no answer within", "không có trả lời sau"),
@@ -202,7 +207,7 @@ fn ways(v: &Visit) -> Result<Answer> {
             let mark = match (sent, given_up) {
                 (Some(at), _) => {
                     let at = moment(v, *at);
-                    Mark(Look::Good, say!(v, "Đã gửi {at}", "Sent {at}"))
+                    Mark(if why.is_some() { Look::Warn } else { Look::Good }, say!(v, "Đã gửi {at}", "Sent {at}"))
                 }
                 (None, Some(_)) => Mark(Look::Bad, say!(v, "Bỏ sau một ngày", "Given up after a day")),
                 (None, None) if why.is_some() => {

@@ -55,6 +55,15 @@ fn main() -> Result<()> {
     if words.first().is_some_and(|w| w == "old") && !place::folder().join("sr-ops-center.db").is_file() {
         bail!("there is no data of SR Ops Center in {} yet. Install it first", place::folder().display());
     }
+    // Before anything reads the data: they may be damaged.
+    if let ["back", path] = words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+        let at = place::folder().join("sr-ops-center.db");
+        let hint = || format!("{} cannot be opened. Stop the service and the application pool, give the file another name and start this again", at.display());
+        let mut file = db::open(&at).map_err(|e| base::anyhow!("{}: {e:#}", hint()))?;
+        let before = copy::back(&mut file, &modules(), Path::new(path), now())?;
+        println!("The data is that of {path} again.\nWhat was there before: {}\nNow restart the service: Restart-Service SROpsCenter", before.display());
+        return Ok(());
+    }
     let mut file = data(&place::folder())?;
     match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["screen", "add", name, ref more @ ..] => {
@@ -82,11 +91,6 @@ fn main() -> Result<()> {
         }
         ["copy"] => {
             println!("{}", copy::make(&file, &place::folder().join("copies"), now())?.display());
-            Ok(())
-        }
-        ["back", path] => {
-            let before = copy::back(&mut file, &modules(), Path::new(path), now())?;
-            println!("The data is that of {path} again.\nWhat was there before: {}\nNow restart the service: Restart-Service SROpsCenter", before.display());
             Ok(())
         }
         // Whoever can write the data on the server may always come in: nobody is locked out for good.

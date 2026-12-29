@@ -122,6 +122,68 @@ fn a_new_way_does_not_hear_about_what_was_before() {
 }
 
 #[test]
+fn a_new_way_hears_when_an_old_fault_grows() {
+    let mut db = data();
+    began(&db, T - HOUR, 1, false, &[1]);
+    let w = way(&db, "a", false, false);
+    read(&mut db, T).unwrap();
+    assert!(said(&db).is_empty());
+    tell(&db, T + MINUTE, "fault.major", 1, json!({"place": "House", "everything": true}));
+    read(&mut db, T + MINUTE).unwrap();
+    assert_eq!(said(&db), [format!("{w} major Major fault: the whole network")]);
+}
+
+#[test]
+fn a_clock_that_was_ahead_holds_up_nothing() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut db = data();
+    let w = way(&db, "clock", false, false);
+    // All of this was written down 60 days ahead.
+    db.execute("UPDATE alert_way SET since=?1", [T + 60 * DAY]).unwrap();
+    queue(&db, T + 60 * DAY, w, "began", "ahead", "x").unwrap();
+    began(&db, T + 60 * DAY, 1, false, &[1]);
+    deliver(&mut db, T, pretend).unwrap();
+    assert_eq!(out(), ["clock: ahead"]);
+    read(&mut db, T).unwrap();
+    began(&db, T + MINUTE, 2, false, &[2]);
+    read(&mut db, T + 2 * MINUTE).unwrap();
+    assert_eq!(said(&db).len(), 3, "{:?}", said(&db));
+}
+
+#[test]
+fn what_cannot_be_written_down_is_not_sent() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut db = data();
+    let w = way(&db, "full", false, false);
+    queue(&db, T, w, "began", "a", "x").unwrap();
+    // The disk is full from now on.
+    db.execute_batch("CREATE TRIGGER full BEFORE UPDATE ON alert_message BEGIN SELECT RAISE(FAIL,'database or disk is full'); END").unwrap();
+    for s in 0..5 {
+        assert!(deliver(&mut db, T + s * MINUTE, pretend).is_err());
+    }
+    assert!(out().is_empty());
+    // Only the word that it went out cannot be written: it is not repeated every five seconds.
+    db.execute_batch("DROP TRIGGER full; CREATE TRIGGER full BEFORE UPDATE OF sent ON alert_message BEGIN SELECT RAISE(FAIL,'database or disk is full'); END")
+        .unwrap();
+    for s in 0..60 {
+        let _ = deliver(&mut db, T + s * SECOND, pretend);
+    }
+    assert_eq!(out().len(), 3, "after 0, 10 and 30 seconds");
+}
+
+#[test]
+fn a_message_that_only_some_got_is_not_sent_again() {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut db = data();
+    let w = way(&db, "part", false, false);
+    queue(&db, T, w, "began", "a", "x").unwrap();
+    deliver(&mut db, T, pretend).unwrap();
+    deliver(&mut db, T + HOUR, pretend).unwrap();
+    assert_eq!(out(), ["part: a"]);
+    assert_eq!(one::<String>(&db, "SELECT why FROM alert_message WHERE sent IS NOT NULL"), "not taken: a@example");
+}
+
+#[test]
 fn devices_are_named_only_if_it_was_chosen_and_not_without_end() {
     let mut db = data();
     devices(&db, 12);
@@ -139,12 +201,12 @@ fn devices_are_named_only_if_it_was_chosen_and_not_without_end() {
 static OUT: Mutex<Vec<String>> = Mutex::new(Vec::new());
 static ONE: Mutex<()> = Mutex::new(());
 
-fn pretend(_: &str, c: &Config, _: &str, t: &Text) -> Result<()> {
+fn pretend(_: &str, c: &Config, _: &str, t: &Text) -> Result<Option<String>> {
     if c["url"].starts_with("dead") {
         base::bail!("no answer");
     }
     OUT.lock().unwrap().push(format!("{}: {}", c["url"], t.subject));
-    Ok(())
+    Ok(c["url"].starts_with("part").then(|| "not taken: a@example".into()))
 }
 
 fn out() -> Vec<String> {
@@ -164,9 +226,9 @@ fn a_way_that_fails_is_tried_again_and_holds_up_no_other() {
     assert_eq!(out(), ["good: first", "good: second"], "in order");
     let next = |db: &Connection| one::<i64>(db, "SELECT MIN(next) FROM alert_message WHERE sent IS NULL");
     assert_eq!(next(&db), T + 10 * SECOND);
-    assert_eq!(one::<i64>(&db, "SELECT SUM(tries) FROM alert_message"), 1, "the second waits for the first");
+    assert_eq!(one::<i64>(&db, "SELECT SUM(tries) FROM alert_message WHERE sent IS NULL"), 1, "the second waits for the first");
     deliver(&mut db, T + 9 * SECOND, pretend).unwrap();
-    assert_eq!(one::<i64>(&db, "SELECT SUM(tries) FROM alert_message"), 1, "not yet");
+    assert_eq!(one::<i64>(&db, "SELECT SUM(tries) FROM alert_message WHERE sent IS NULL"), 1, "not yet");
     let mut at = T;
     for _ in 0..12 {
         at = next(&db);
@@ -192,7 +254,13 @@ fn many_messages_go_out_as_one_and_an_old_one_is_given_up() {
     deliver(&mut db, T, pretend).unwrap();
     assert_eq!(out(), ["many: 40 alerts"]);
     assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM alert_message WHERE sent IS NULL"), 0);
+    // A jump of the clock gives nothing up that was never tried.
     queue(&db, T, w, "began", "yesterday", "x").unwrap();
+    deliver(&mut db, T + DAY + 1, pretend).unwrap();
+    assert_eq!(out(), ["many: yesterday"]);
+    db.execute("UPDATE alert_way SET config=?1", [secret::seal("{\"url\":\"dead\"}").unwrap()]).unwrap();
+    queue(&db, T, w, "began", "lost", "x").unwrap();
+    deliver(&mut db, T, pretend).unwrap();
     deliver(&mut db, T + DAY + 1, pretend).unwrap();
     assert!(out().is_empty());
     assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM alert_message WHERE given_up IS NOT NULL"), 1);

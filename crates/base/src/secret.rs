@@ -23,6 +23,9 @@ mod way {
         if call(&blob(from), &blob(PRODUCT), &mut out) == 0 {
             return Err(std::io::Error::last_os_error().into());
         }
+        if out.pbData.is_null() {
+            return Ok(Vec::new());
+        }
         // SAFETY: Windows filled `out` with memory of that length; it is copied before it is given back.
         unsafe {
             let bytes = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();

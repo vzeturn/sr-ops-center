@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "alert"
-version = "1.2612.0"
+version = "1.2612.1"
 dependencies = [
  "base",
  "lettre",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "base"
-version = "1.2612.0"
+version = "1.2612.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "incidents"
-version = "1.2612.0"
+version = "1.2612.1"
 dependencies = [
  "base",
 ]
@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "monitor"
-version = "1.2612.0"
+version = "1.2612.1"
 dependencies = [
  "base",
  "socket2",
@@ -1050,7 +1050,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "risk"
-version = "1.2612.0"
+version = "1.2612.1"
 dependencies = [
  "base",
  "sheet",
@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "sheet"
-version = "1.2612.0"
+version = "1.2612.1"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "sr-ops-service"
-version = "1.2612.0"
+version = "1.2612.1"
 dependencies = [
  "alert",
  "base",
@@ -1319,7 +1319,7 @@ dependencies = [
 
 [[package]]
 name = "sr-ops-web"
-version = "1.2612.0"
+version = "1.2612.1"
 dependencies = [
  "alert",
  "axum",

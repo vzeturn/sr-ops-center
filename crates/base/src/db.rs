@@ -61,6 +61,11 @@ pub fn migrate(db: &mut Connection, modules: &[Module]) -> Result<()> {
     Ok(())
 }
 
+/// How far this program knows the structure of the base and of every module.
+pub fn known(modules: &[Module]) -> Vec<(&str, i64)> {
+    std::iter::once(("base", BASE.len() as i64)).chain(modules.iter().map(|m| (m.id, m.migrations.len() as i64))).collect()
+}
+
 fn steps(db: &mut Connection, module: &str, all: &[&str]) -> Result<()> {
     // Both programs may start together: the write lock is taken before the step is read.
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
