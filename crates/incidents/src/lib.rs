@@ -136,6 +136,13 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                 params![e.reference, by_hand(&e.reference)],
             )?;
         }
+        // Nobody knows whether the ticket was made: the page asks to look first, as after the button.
+        "ticket.unsure" => {
+            db.execute(
+                "UPDATE incidents_case SET ticket_asked=?3 WHERE (ref=?1 OR id=?2 AND ref IS NULL) AND ticket=''",
+                params![e.reference, by_hand(&e.reference), e.at],
+            )?;
+        }
         "ticket.seen" => {
             let part = |key: &str| e.data[key].as_str().unwrap_or("");
             // A number that a person typed in stays.

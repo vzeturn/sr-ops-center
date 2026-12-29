@@ -364,6 +364,7 @@ fn the_first_ticket_without_an_answer_is_not_made_twice() {
             round(&mut db, T + m * MINUTE);
         }
         assert_eq!((rows(&table), news(&db).len()), (1, usize::from(!(drop && lost))));
+        assert_eq!(one::<i64>(&db, "SELECT COUNT(*) FROM base_event WHERE kind='ticket.unsure'"), i64::from(drop && lost));
     }
 }
 
@@ -410,6 +411,13 @@ fn a_ticket_that_is_refused_holds_up_no_other() {
     assert!((24..110).contains(&all), "{all}");
     table.lock().unwrap().refuse = None;
     look(&mut db, T + 30 * HOUR, send::tickets).unwrap();
+    // An answer that cannot be read is no reason to hold up new tickets, and what somebody put right meanwhile stays.
+    let held = |db: &Connection| one::<i64>(db, "SELECT next FROM alert_way") > T + 30 * HOUR;
+    look(&mut db, T + 30 * HOUR, |_, _, _| Err(base::anyhow!("the other side does not answer as ServiceNow does"))).unwrap();
+    assert!(!held(&db));
+    look(&mut db, T + 30 * HOUR, |_, _, _| Err(base::anyhow!("ServiceNow does not take the account or its password"))).unwrap();
+    assert!(held(&db));
+    db.execute("UPDATE alert_way SET tries=0,next=0", []).unwrap();
     // A change that does not go through is a matter of its ticket as well.
     table.lock().unwrap().refuse = Some(("PATCH", 409));
     tell(&db, T + 30 * HOUR, "fault.ended", 2, json!({"ended": T + 30 * HOUR}));

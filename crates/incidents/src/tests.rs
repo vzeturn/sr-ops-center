@@ -128,6 +128,10 @@ fn a_ticket_that_nobody_keeps_any_more_leaves_its_number() {
         db.query_row("SELECT ticket||' '||ticket_link||' '||ticket_closed FROM incidents_case", [], |r| r.get::<_, String>(0)).unwrap()
     };
     assert_eq!(how(&db), "INC1 https://sn.example/1 1");
+    let asked = |db: &base::rusqlite::Connection| db.query_row("SELECT ticket_asked FROM incidents_case", [], |r| r.get::<_, Option<i64>>(0)).unwrap();
+    db::event(&db, NOW, "ticket.unsure", "fault:1", &json!({})).unwrap();
+    read(&mut db, NOW).unwrap();
+    assert_eq!(asked(&db), None, "this one has a ticket");
     db::event(&db, NOW, "ticket.gone", "fault:1", &json!({})).unwrap();
     db::event(&db, NOW, "ticket.seen", "fault:1", &json!({"number": "INC2", "link": "https://sn.example/2"})).unwrap();
     read(&mut db, NOW).unwrap();

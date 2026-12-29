@@ -7,7 +7,7 @@ use crate::{
     turn,
 };
 use base::{
-    Lang, Result, db,
+    DAY, Lang, Result, db,
     desk::{
         Act, Answer, Done, Fact, Look, Mark, Page, Part, Setting, Todo, View, Visit, button, card, choice, field, form, hidden, link, link_button, moment,
         plain, refuse, row, table, two,
@@ -154,20 +154,22 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
     })
 }
 
-/// Why a ticket waits while others go through.
+/// Why a ticket waits while others go through, or why there is none since yesterday.
 fn one_waits(v: &Visit, way: i64) -> Result<Option<String>> {
-    let ask = "SELECT why FROM alert_message WHERE way=?1 AND mark IS NOT NULL AND why IS NOT NULL AND sent IS NULL AND given_up IS NULL ORDER BY id LIMIT 1";
-    Ok(v.db.query_row(ask, [way], |r| r.get(0)).optional()?)
+    let ask = "SELECT m.why FROM alert_message m LEFT JOIN alert_ticket t ON t.mark=m.mark
+               WHERE m.way=?1 AND m.mark IS NOT NULL AND m.why IS NOT NULL AND m.sent IS NULL AND (m.given_up IS NULL OR m.given_up>?2 AND t.number='') ORDER BY m.id LIMIT 1";
+    Ok(v.db.query_row(ask, params![way, v.now - DAY], |r| r.get(0)).optional()?)
 }
 
 /// The reason as it is stored, in the language of the reader. What a server says itself stays as it is.
 fn reason(v: &Visit, why: &str) -> String {
-    const SAID: [(&str, &str); 17] = [
+    const SAID: [(&str, &str); 18] = [
         ("ServiceNow does not take the account or its password", "ServiceNow không nhận tài khoản hoặc mật khẩu này"),
         (NO_MARK, "ServiceNow không lưu hoặc không cho xem correlation_id của phiếu: tài khoản cần quyền ghi và đọc trường này"),
         (NOT_KNOWN, "chưa rõ ServiceNow đã tạo phiếu này chưa: hãy xem bên đó trước, rồi bấm lại nút ở trang sự cố"),
         ("it is not known whether ServiceNow made this ticket: it is being looked for", "chưa rõ ServiceNow đã tạo phiếu này chưa: đang tìm lại"),
         ("the ticket is closed: nothing was written into it", "phiếu đã đóng: không ghi thêm được"),
+        ("ServiceNow answers 429: too many questions", "ServiceNow trả lời 429: hỏi quá nhiều lần"),
         ("ServiceNow answers", "ServiceNow trả lời"),
         ("the ticket is not there any more", "không còn thấy phiếu này trong ServiceNow"),
         ("the other side does not answer as ServiceNow does", "địa chỉ này không trả lời như ServiceNow"),
