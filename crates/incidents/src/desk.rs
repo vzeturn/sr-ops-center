@@ -71,6 +71,8 @@ struct Full {
     ticket_state: String,
     ticket_who: String,
     ticket_asked: bool,
+    /// Nothing can be written into it any more.
+    ticket_closed: bool,
     solution: String,
     devices: i64,
     due: i64,
@@ -135,7 +137,7 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Ful
     let all =
         v.db.prepare_cached(&format!(
             "SELECT id,ref,place,title,severity,began,taken,taken_by,told,told_by,ended,ended_by,opened_by,ticket,solution,
-               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id),ticket_link,ticket_state,ticket_who,ticket_asked IS NOT NULL
+               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id),ticket_link,ticket_state,ticket_who,ticket_asked IS NOT NULL,ticket_closed
              FROM incidents_case k WHERE joined IS NULL AND {which}"
         ))?
         .query_map(values, |r| {
@@ -160,6 +162,7 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Ful
                 ticket_state: r.get(17)?,
                 ticket_who: r.get(18)?,
                 ticket_asked: r.get(19)?,
+                ticket_closed: r.get(20)?,
                 due: began + end_in[n],
                 take_by: began + take_in[n],
             })
@@ -500,7 +503,7 @@ fn tickets(v: &Visit) -> Result<bool> {
 
 /// Whether something can be written into the ticket.
 fn linked(v: &Visit, k: &Full) -> Result<bool> {
-    Ok(!k.ticket_link.is_empty() && tickets(v)?)
+    Ok(!k.ticket_link.is_empty() && !k.ticket_closed && tickets(v)?)
 }
 
 fn too(on: bool, text: String) -> Html {

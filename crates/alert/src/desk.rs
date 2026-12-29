@@ -1,8 +1,10 @@
 //! The pages where an administrator says who is told, and sees whether it works.
 
 use crate::{
-    EVERY, NEVER, ON, ONLY_MAJOR, PROXY, SITE, SNOW, WAIT, open, queue,
+    EVERY, NEVER, ON, ONLY_MAJOR, PROXY, SITE, SNOW, WAIT, forget_tickets, open, queue,
     send::{Config, KINDS, Kind, Text, check, kind, names},
+    snow::NO_MARK,
+    turn, unmarked,
 };
 use base::{
     Lang, Result, db,
@@ -134,6 +136,11 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
             let at = moment(v, at);
             (Mark(Look::Warn, say!(v, "Gửi được một phần, lần cuối {at}", "Works in part, last at {at}")), reason(v, &why))
         }
+        Some((Some(_), None)) if one_waits(v, w.id)?.is_some() => {
+            let why = one_waits(v, w.id)?.unwrap_or_default();
+            (Mark(Look::Warn, say!(v, "Có phiếu chưa tạo hoặc chưa ghi được", "A ticket could not be made or changed yet")), reason(v, &why))
+        }
+        Some((Some(_), None)) if unmarked(v.db, w.id)? => (Mark(Look::Warn, say!(v, "Tài khoản thiếu quyền", "The account lacks a right")), reason(v, NO_MARK)),
         Some((Some(_), None)) if w.unread.is_some() => {
             (Mark(Look::Warn, say!(v, "Không đọc được trạng thái phiếu", "The state of tickets cannot be read")), reason(v, w.unread.as_deref().unwrap_or("")))
         }
@@ -145,14 +152,19 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
     })
 }
 
+/// Why a ticket waits while others go through.
+fn one_waits(v: &Visit, way: i64) -> Result<Option<String>> {
+    let ask = "SELECT why FROM alert_message WHERE way=?1 AND mark IS NOT NULL AND why IS NOT NULL AND sent IS NULL AND given_up IS NULL ORDER BY id LIMIT 1";
+    Ok(v.db.query_row(ask, [way], |r| r.get(0)).optional()?)
+}
+
 /// The reason as it is stored, in the language of the reader. What a server says itself stays as it is.
 fn reason(v: &Visit, why: &str) -> String {
-    const SAID: [(&str, &str); 14] = [
+    const SAID: [(&str, &str); 16] = [
         ("ServiceNow does not take the account or its password", "ServiceNow không nhận tài khoản hoặc mật khẩu này"),
-        (
-            "ServiceNow does not show the correlation_id of a ticket: the account needs the right to read it",
-            "ServiceNow không cho xem correlation_id của phiếu: tài khoản cần quyền đọc trường này",
-        ),
+        (NO_MARK, "ServiceNow không lưu hoặc không cho xem correlation_id của phiếu: tài khoản cần quyền ghi và đọc trường này"),
+        ("it is not known whether ServiceNow made this ticket: it is being looked for", "chưa rõ ServiceNow đã tạo phiếu này chưa: đang tìm lại"),
+        ("the ticket is closed: nothing was written into it", "phiếu đã đóng: không ghi thêm được"),
         ("ServiceNow answers", "ServiceNow trả lời"),
         ("the ticket is not there any more", "không còn thấy phiếu này trong ServiceNow"),
         ("the other side does not answer as ServiceNow does", "địa chỉ này không trả lời như ServiceNow"),
@@ -523,6 +535,7 @@ fn offer(v: &Visit) -> Result<()> {
 
 fn try_now(v: &Visit, id: i64) -> Result<()> {
     v.db.execute("UPDATE alert_message SET next=?2 WHERE way=?1 AND sent IS NULL AND given_up IS NULL", [id, v.now])?;
+    v.db.execute("UPDATE alert_way SET tries=0,next=0 WHERE id=?1", [id])?;
     Ok(())
 }
 
@@ -532,7 +545,7 @@ fn greet(v: &Visit, id: i64, lang: &str) -> Result<()> {
         (format!("Tin thử do {who} gửi. Khi có sự cố, tin cũng đến đây."), format!("A test sent by {who}. When something fails, the message comes here too."));
     let lang = Lang::parse(lang);
     let subject = lang.pick(("SR Ops Center: tin thử", "SR Ops Center: a test")).to_string();
-    queue(v.db, id, &Text { kind: "test".into(), subject, body: lang.pick((&both.0, &both.1)).to_string(), at: v.now, mark: None, level: 3 })
+    queue(v.db, id, &Text { kind: "test".into(), subject, body: lang.pick((&both.0, &both.1)).to_string(), at: v.now, level: 3, ..Text::default() })
 }
 
 fn known(v: &Visit) -> Result<Row> {
@@ -559,10 +572,7 @@ fn switch(v: &Visit) -> Result<Done> {
     let w = known(v)?;
     let on = v.sent.get("to") == "on";
     if on != w.active {
-        // Nobody hears now about what happened while it was off.
-        v.db.execute("UPDATE alert_way SET active=?2,since=CASE WHEN ?2 THEN ?3 ELSE since END WHERE id=?1", params![w.id, on, v.now])?;
-        v.db.execute("DELETE FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL", [w.id])?;
-        v.db.execute("DELETE FROM alert_told WHERE way=?1", [w.id])?;
+        turn(v.db, v.now, w.id, on)?;
         db::audit(v.db, v.now, &v.who.name, if on { "alert.on" } else { "alert.off" }, &format!("alert:{}", w.id), &w.name)?;
         offer(v)?;
     }
@@ -571,6 +581,7 @@ fn switch(v: &Visit) -> Result<Done> {
 
 fn remove(v: &Visit) -> Result<Done> {
     let w = known(v)?;
+    forget_tickets(v.db, v.now, w.id)?;
     v.db.execute("DELETE FROM alert_way WHERE id=?1", [w.id])?;
     offer(v)?;
     db::audit(v.db, v.now, &v.who.name, "alert.remove", &format!("alert:{}", w.id), &w.name)?;

@@ -116,3 +116,20 @@ fn steps_show_what_is_missing() {
     assert_eq!(states(), ["done", "done"]);
     assert_eq!(db.query_row("SELECT COUNT(*) FROM base_audit", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
 }
+
+#[test]
+fn a_ticket_that_nobody_keeps_any_more_leaves_its_number() {
+    let mut db = db::for_test(&[MODULE]);
+    began(&db, 1, NOW, true, false);
+    let seen = json!({"number": "INC1", "link": "https://sn.example/1", "state": "Closed", "who": "", "closed": true});
+    db::event(&db, NOW, "ticket.seen", "fault:1", &seen).unwrap();
+    read(&mut db, NOW).unwrap();
+    let how = |db: &base::rusqlite::Connection| {
+        db.query_row("SELECT ticket||' '||ticket_link||' '||ticket_closed FROM incidents_case", [], |r| r.get::<_, String>(0)).unwrap()
+    };
+    assert_eq!(how(&db), "INC1 https://sn.example/1 1");
+    db::event(&db, NOW, "ticket.gone", "fault:1", &json!({})).unwrap();
+    db::event(&db, NOW, "ticket.seen", "fault:1", &json!({"number": "INC2", "link": "https://sn.example/2"})).unwrap();
+    read(&mut db, NOW).unwrap();
+    assert_eq!(how(&db), "INC1  0", "now it is as if a person had typed it in");
+}

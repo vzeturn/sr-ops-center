@@ -101,10 +101,10 @@ Every module is a crate that hands the base one description: name, menu entry, p
 - **Proof:** the tests contain a third, tiny module. If adding it needs a change in the base, the test fails.
 
 ## Tickets in ServiceNow
-- One way to alert is ServiceNow, by its Table API (`incident`), with an account or OAuth client credentials. It uses the same queue as the others, so a ticket waits while ServiceNow is away.
-- One incident is one ticket. It is made with a mark in `correlation_id` and looked for by that mark before anything is made, so a lost answer makes no second one. The mark never changes, also when faults are joined.
+- One way to alert is ServiceNow, by its Table API (`incident`), with an account or OAuth client credentials. Its messages wait in the same list as the others and go out by a job of their own, so a ticket waits while ServiceNow is away and no mail waits for ServiceNow. Each ticket waits on its own; only a server that does not answer or a refused sign-in stops them all.
+- One incident is one ticket. It is made with a mark in `correlation_id` and looked for by that mark before anything is made, so a lost answer makes no second one. After an answer that did not come it is only looked for during three minutes, because ServiceNow may still be making it. Once its id is known, the ticket is found by that. The mark never changes, also when faults are joined. A note may stand twice in a ticket when the answer to it was lost.
 - The module of incidents and this one know each other only by events: `incident.ticket`, `incident.note`, `incident.resolve` go there, `ticket.seen` with number, state and assignee comes back.
-- The account needs to read, create and change `incident`, with `correlation_id` readable. A test only reads.
+- The account needs to read, create and change `incident`, with `correlation_id` writable and readable; if ServiceNow drops it, the page Alerts says so. A test only reads, so it cannot see that.
 
 ## Sign-in and rights
 - Windows sign-in through IIS. A role (administrator, operator, reader) is given to existing Windows groups, local groups of the server or single accounts, so no new group is needed; every page and call is checked at the server.

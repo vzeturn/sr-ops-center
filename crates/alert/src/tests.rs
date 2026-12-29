@@ -34,7 +34,7 @@ pub fn began(db: &Connection, at: i64, n: i64, major: bool, assets: &[i64]) {
 }
 
 fn say(db: &Connection, at: i64, way: i64, kind: &str, subject: &str, body: &str) -> Result<()> {
-    queue(db, way, &Text { kind: kind.into(), subject: subject.into(), body: body.into(), at, mark: None, level: 3 })
+    queue(db, way, &Text { kind: kind.into(), subject: subject.into(), body: body.into(), at, level: 3, ..Text::default() })
 }
 
 pub fn one<R: FromSql>(db: &Connection, sql: &str) -> R {
