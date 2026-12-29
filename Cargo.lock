@@ -94,6 +94,7 @@ dependencies = [
  "sha2",
  "subtle",
  "tokio",
+ "windows-sys",
 ]
 
 [[package]]
@@ -714,6 +715,7 @@ dependencies = [
  "monitor",
  "risk",
  "tokio",
+ "windows-sys",
 ]
 
 [[package]]

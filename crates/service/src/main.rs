@@ -1,37 +1,56 @@
 //! The service: everything that must go on while nobody looks. Also the commands an administrator can use on the server.
 
-use base::{Lang, Result, bail, db, job, now, screen, user};
-use std::{env, path::PathBuf, sync::Arc};
+use base::{Lang, Result, bail, db, job, now, place, screen, user};
+use std::{env, path::Path, sync::Arc};
+use tokio::sync::watch;
+
+#[cfg(windows)]
+mod windows;
 
 fn modules() -> Vec<base::Module> {
     vec![monitor::MODULE, incidents::MODULE, risk::MODULE]
 }
 
-const HELP: &str = "sr-ops-service run
+const HELP: &str = "sr-ops-service run                                 works until Ctrl+C
 sr-ops-service screen add NAME [vi|en] [SECONDS]   makes a TV screen and shows its address once
 sr-ops-service screen withdraw NUMBER              closes the address of a screen
 sr-ops-service screen list
 sr-ops-service setup-code                          makes the code that opens the setup
 sr-ops-service emergency-key                       makes a new emergency key; the old one ends at once";
 
-#[tokio::main]
-async fn main() -> Result<()> {
-    let folder = PathBuf::from(env::var("SR_OPS_DATA").unwrap_or_else(|_| "data".into()));
-    std::fs::create_dir_all(&folder)?;
-    let path = folder.join("sr-ops-center.db");
-    let mut file = db::open(&path)?;
+fn data(folder: &Path) -> Result<base::rusqlite::Connection> {
+    std::fs::create_dir_all(folder)?;
+    let mut file = db::open(&folder.join("sr-ops-center.db"))?;
     db::migrate(&mut file, &modules())?;
+    Ok(file)
+}
+
+/// Everything the service does, until it is told to stop.
+fn work(stop: watch::Receiver<bool>) -> Result<()> {
+    let folder = place::folder();
+    drop(data(&folder)?);
+    tokio::runtime::Runtime::new()?.block_on(job::run_all(folder.join("sr-ops-center.db"), Arc::new(modules()), stop))
+}
+
+fn main() -> Result<()> {
     let words: Vec<String> = env::args().skip(1).collect();
-    match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
-        ["run"] => {
-            drop(file);
-            let (tell, stop) = tokio::sync::watch::channel(false);
-            tokio::spawn(async move {
-                let _ = tokio::signal::ctrl_c().await;
+    #[cfg(windows)]
+    if words == ["service"] {
+        place::log_to(&place::folder(), "service")?;
+        return windows::serve(work);
+    }
+    if words == ["run"] {
+        let (tell, stop) = watch::channel(false);
+        std::thread::spawn(move || {
+            let wait = tokio::runtime::Builder::new_current_thread().enable_all().build();
+            if wait.is_ok_and(|w| w.block_on(tokio::signal::ctrl_c()).is_ok()) {
                 let _ = tell.send(true);
-            });
-            job::run_all(path, Arc::new(modules()), stop).await
-        }
+            }
+        });
+        return work(stop);
+    }
+    let file = data(&place::folder())?;
+    match words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["screen", "add", name, ref more @ ..] => {
             let seconds = more.get(1).map_or(Ok(20), |s| s.parse())?;
             let (id, address) = screen::create(

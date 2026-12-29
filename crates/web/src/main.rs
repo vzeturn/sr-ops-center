@@ -3,8 +3,8 @@
 #[cfg(windows)]
 mod windows;
 
-use base::{Result, db, user::Directory, web};
-use std::{env, net::SocketAddr, path::PathBuf};
+use base::{Result, db, place, user::Directory, web};
+use std::{env, net::SocketAddr};
 
 /// The list of modules; this and the same list in the service are the only places that name them.
 fn modules() -> Vec<base::Module> {
@@ -24,8 +24,11 @@ fn directory() -> Box<dyn Directory> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let folder = PathBuf::from(env::var("SR_OPS_DATA").unwrap_or_else(|_| "data".into()));
+    let folder = place::folder();
     std::fs::create_dir_all(&folder)?;
+    if cfg!(windows) && env::var_os("ASPNETCORE_TOKEN").is_some() {
+        place::log_to(&folder, "web")?;
+    }
     let path = folder.join("sr-ops-center.db");
     let mut file = db::open(&path)?;
     db::migrate(&mut file, &modules())?;

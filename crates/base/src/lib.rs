@@ -9,6 +9,7 @@ pub mod job;
 pub mod net;
 mod pages;
 pub mod park;
+pub mod place;
 pub mod screen;
 pub mod text;
 pub mod user;

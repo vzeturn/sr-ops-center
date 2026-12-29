@@ -1,0 +1,63 @@
+# Builds the package for Windows Server and walks the installer on a real IIS.
+name: windows
+on:
+  workflow_dispatch:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run: { shell: powershell }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Tests on Windows
+        run: cargo test --release --locked --workspace
+      - name: Programs
+        # The C runtime is built in: nothing has to be installed on the server for it.
+        env: { RUSTFLAGS: -C target-feature=+crt-static }
+        run: cargo build --release --locked -p sr-ops-web -p sr-ops-service --target x86_64-pc-windows-msvc
+      - name: Package
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          New-Item -ItemType Directory package\bin | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\sr-ops-web.exe, target\x86_64-pc-windows-msvc\release\sr-ops-service.exe package\bin
+          Copy-Item install\install.ps1, install\uninstall.ps1, install\site package -Recurse
+          Set-Content package\version.txt $v
+          Compress-Archive package\* "sr-ops-center-$v-x64.zip"
+          Get-ChildItem package -Recurse -File | Select-Object FullName, Length | Format-Table -Auto
+          Get-FileHash *.zip | Format-List
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: package, path: 'sr-ops-center-*-x64.zip', retention-days: 14 }
+  installer:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run: { shell: powershell }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: package }
+      - run: Install-WindowsFeature Web-Server, Web-Windows-Auth, Web-Scripting-Tools | Format-Table -Auto
+      - name: Walk
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Expand-Archive sr-ops-center-*-x64.zip C:\package
+          New-Item -ItemType Directory C:\module | Out-Null
+          Invoke-WebRequest -UseBasicParsing https://aka.ms/dotnet/10.0/dotnet-hosting-win.exe -OutFile C:\module\dotnet-hosting-10-win.exe
+          .\install\proof.ps1 -Package C:\package -Module C:\module
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: 'pages-${{ matrix.os }}', path: first-page.html, if-no-files-found: ignore }
