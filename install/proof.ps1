@@ -107,8 +107,6 @@ Check 'a role is given to a group of Windows' ($a.Code -eq 200) "$group $($a.Cod
 
 '== Watching'
 foreach ($d in 'name=here&address=127.0.0.1&site=A&zone=Rack', 'name=gone&address=192.0.2.1&site=A&zone=Rack') { $a = Send '/base/device-save' $d; Check 'a device is added' ($a.Code -eq 200) "$($a.Code) $($a.Body)" }
-$env:SR_OPS_DATA = ''
-Remove-Item Env:SR_OPS_DATA
 $tv = ((& "$bin\sr-ops-service.exe" screen add TV en | Out-String) -replace '(?s).*(/tv/\S+).*', '$1').Trim()
 $a = Ask $tv
 Check 'the page of a TV opens without sign-in' ($a.Code -eq 200) $a.Code
