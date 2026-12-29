@@ -176,7 +176,11 @@ fn map(v: &Visit, r: &Register) -> Html {
         "<table class=\"map\"><tbody>{}</tbody><tfoot><tr><td></td>{}</tr></tfoot></table><p class=\"sub\">{}</p>",
         body,
         foot,
-        say!(v, "Dọc: khả năng xảy ra. Ngang: tác động. Bấm vào số để xem các rủi ro đó.", "Up: likelihood. Across: impact. Choose a number to see those risks.")
+        say!(
+            v,
+            "Dọc: khả năng xảy ra. Ngang: tác động. Bấm vào số để xem các rủi ro đó.",
+            "Up: likelihood. Across: impact. Choose a number to see those risks."
+        )
     )
 }
 
@@ -216,7 +220,13 @@ fn list(v: &Visit) -> Result<Answer> {
     .iter()
     .map(|(n, t)| html!("<div><strong>{}</strong>{}</div>", n.to_string(), t))
     .collect();
-    let heads = [say!(v, "Mức hiện nay", "Level today"), say!(v, "Rủi ro", "Risk"), say!(v, "Người chịu trách nhiệm", "Owner"), say!(v, "Trạng thái", "State"), say!(v, "Soát lại", "Review")];
+    let heads = [
+        say!(v, "Mức hiện nay", "Level today"),
+        say!(v, "Rủi ro", "Risk"),
+        say!(v, "Người chịu trách nhiệm", "Owner"),
+        say!(v, "Trạng thái", "State"),
+        say!(v, "Soát lại", "Review"),
+    ];
     let nothing = if r.items.is_empty() {
         say!(v, "Sổ rủi ro còn trống. Hãy thêm rủi ro đầu tiên hoặc nhập từ Excel.", "The register is empty. Add the first risk or take in an Excel file.")
     } else {
@@ -261,7 +271,13 @@ fn action_rows(v: &Visit, all: &[(i64, Row)], with_risk: bool) -> Vec<Html> {
 }
 
 fn action_heads(v: &Visit) -> [String; 5] {
-    [say!(v, "Việc cần làm", "Action"), say!(v, "Người làm", "Assigned to"), say!(v, "Hạn", "Due"), say!(v, "Tiến độ", "Progress"), say!(v, "Trạng thái", "State")]
+    [
+        say!(v, "Việc cần làm", "Action"),
+        say!(v, "Người làm", "Assigned to"),
+        say!(v, "Hạn", "Due"),
+        say!(v, "Tiến độ", "Progress"),
+        say!(v, "Trạng thái", "State"),
+    ]
 }
 
 fn control_rows(v: &Visit, all: &[(i64, Row)], with_risk: bool) -> Vec<Html> {
@@ -275,27 +291,49 @@ fn control_rows(v: &Visit, all: &[(i64, Row)], with_risk: bool) -> Vec<Html> {
                 plain(&word(v.lang, named(&CONTROLS, "kind"), &x["kind"])),
                 plain(&word(v.lang, effect, &x["effectiveness"])),
                 plain(if x["tested"].is_empty() { "–" } else { &x["tested"] }),
-                if x["evidence"].is_empty() { Mark(Look::Warn, say!(v, "Chưa có", "None yet")).html() } else { html!("<span class=\"said\">{}</span>", x["evidence"]) },
+                if x["evidence"].is_empty() {
+                    Mark(Look::Warn, say!(v, "Chưa có", "None yet")).html()
+                } else {
+                    html!("<span class=\"said\">{}</span>", x["evidence"])
+                },
             ])
         })
         .collect()
 }
 
 fn control_heads(v: &Visit) -> [String; 5] {
-    [say!(v, "Biện pháp", "Control"), say!(v, "Loại", "Type"), say!(v, "Hiệu quả", "Effect"), say!(v, "Lần thử gần nhất", "Last tested"), say!(v, "Bằng chứng", "Evidence")]
+    [
+        say!(v, "Biện pháp", "Control"),
+        say!(v, "Loại", "Type"),
+        say!(v, "Hiệu quả", "Effect"),
+        say!(v, "Lần thử gần nhất", "Last tested"),
+        say!(v, "Bằng chứng", "Evidence"),
+    ]
 }
 
 fn actions(v: &Visit) -> Result<Answer> {
     let closed = v.sent.get("state") == "all";
-    let which = if closed { "1" } else { "t.status NOT IN ('done','cancelled') AND EXISTS(SELECT 1 FROM risk_item i WHERE i.id=t.risk AND i.status<>'closed')" };
+    let which =
+        if closed { "1" } else { "t.status NOT IN ('done','cancelled') AND EXISTS(SELECT 1 FROM risk_item i WHERE i.id=t.risk AND i.status<>'closed')" };
     let all = rows(v.db, &ACTIONS, &format!("{which} ORDER BY t.due IS NULL,t.due,t.code"), "")?;
     let n = all.len();
-    let (to, name) = if closed { ("/risk/actions", say!(v, "Chỉ việc chưa xong", "Only what is open")) } else { ("/risk/actions?state=all", say!(v, "Xem cả việc đã xong", "With what is done")) };
+    let (to, name) = if closed {
+        ("/risk/actions", say!(v, "Chỉ việc chưa xong", "Only what is open"))
+    } else {
+        ("/risk/actions?state=all", say!(v, "Xem cả việc đã xong", "With what is done"))
+    };
     Ok(Answer::Page(Page {
         title: say!(v, "Việc cần làm", "Actions"),
-        sub: plain(&if closed { say!(v, "{n} việc, kể cả đã xong", "{n} actions, with what is done") } else { say!(v, "{n} việc chưa xong, hạn gần nhất ở trên", "{n} open actions, the next due first") }),
+        sub: plain(&if closed {
+            say!(v, "{n} việc, kể cả đã xong", "{n} actions, with what is done")
+        } else {
+            say!(v, "{n} việc chưa xong, hạn gần nhất ở trên", "{n} open actions, the next due first")
+        }),
         right: link_button(to, &name),
-        body: html!("<section class=\"card\">{}</section>", table(&action_heads(v).each_ref().map(String::as_str), action_rows(v, &all, true), &say!(v, "Không có việc nào.", "No actions."))),
+        body: html!(
+            "<section class=\"card\">{}</section>",
+            table(&action_heads(v).each_ref().map(String::as_str), action_rows(v, &all, true), &say!(v, "Không có việc nào.", "No actions."))
+        ),
         ..Page::default()
     }))
 }
@@ -305,8 +343,15 @@ fn controls(v: &Visit) -> Result<Answer> {
     let (n, proven) = (all.len(), all.iter().filter(|(_, x)| !x["evidence"].is_empty()).count());
     Ok(Answer::Page(Page {
         title: say!(v, "Biện pháp kiểm soát", "Controls"),
-        sub: plain(&say!(v, "{n} biện pháp cho các rủi ro chưa đóng, {proven} có bằng chứng", "{n} controls of risks that are not closed, {proven} with evidence")),
-        body: html!("<section class=\"card\">{}</section>", table(&control_heads(v).each_ref().map(String::as_str), control_rows(v, &all, true), &say!(v, "Chưa có biện pháp nào.", "No controls yet."))),
+        sub: plain(&say!(
+            v,
+            "{n} biện pháp cho các rủi ro chưa đóng, {proven} có bằng chứng",
+            "{n} controls of risks that are not closed, {proven} with evidence"
+        )),
+        body: html!(
+            "<section class=\"card\">{}</section>",
+            table(&control_heads(v).each_ref().map(String::as_str), control_rows(v, &all, true), &say!(v, "Chưa có biện pháp nào.", "No controls yet."))
+        ),
         ..Page::default()
     }))
 }
@@ -324,21 +369,36 @@ fn item(v: &Visit) -> Result<Answer> {
         left.push(card(&say!(v, "Nội dung", "What it is about"), texts));
     }
     let own = |thing: &Thing| rows(v.db, thing, "t.risk=CAST(?1 AS INTEGER) ORDER BY t.code", &id.to_string());
-    let add = |path: &str, name: String| if may && open { html!("<p>{}</p>", link_button(&format!("/risk/{path}?risk={}", x["code"]), &name)) } else { Html::new() };
+    let add =
+        |path: &str, name: String| if may && open { html!("<p>{}</p>", link_button(&format!("/risk/{path}?risk={}", x["code"]), &name)) } else { Html::new() };
     let of = own(&ACTIONS)?;
     left.push(card(
         &say!(v, "Việc cần làm", "Actions"),
-        html!("{}{}", table(&action_heads(v).each_ref().map(String::as_str), action_rows(v, &of, false), &say!(v, "Chưa có việc nào.", "No actions yet.")), add("action", say!(v, "Thêm việc", "Add an action"))),
+        html!(
+            "{}{}",
+            table(&action_heads(v).each_ref().map(String::as_str), action_rows(v, &of, false), &say!(v, "Chưa có việc nào.", "No actions yet.")),
+            add("action", say!(v, "Thêm việc", "Add an action"))
+        ),
     ));
     let of = own(&CONTROLS)?;
     left.push(card(
         &say!(v, "Biện pháp kiểm soát", "Controls"),
-        html!("{}{}", table(&control_heads(v).each_ref().map(String::as_str), control_rows(v, &of, false), &say!(v, "Chưa có biện pháp nào.", "No controls yet.")), add("control", say!(v, "Thêm biện pháp", "Add a control"))),
+        html!(
+            "{}{}",
+            table(&control_heads(v).each_ref().map(String::as_str), control_rows(v, &of, false), &say!(v, "Chưa có biện pháp nào.", "No controls yet.")),
+            add("control", say!(v, "Thêm biện pháp", "Add a control"))
+        ),
     ));
     let story: Html = db::story(v.db, &format!("risk:{id}"), 50)?
         .iter()
         .map(|(at, who, action, detail)| {
-            html!("<li><span class=\"sub\">{}</span> <b>{}</b> {}<br><span class=\"said\">{}</span></li>", moment(v, *at), who, action_name(v.lang, action), detail)
+            html!(
+                "<li><span class=\"sub\">{}</span> <b>{}</b> {}<br><span class=\"said\">{}</span></li>",
+                moment(v, *at),
+                who,
+                action_name(v.lang, action),
+                detail
+            )
         })
         .collect();
     if !story.is_empty() {
@@ -387,9 +447,15 @@ fn item(v: &Visit) -> Result<Answer> {
     }))
 }
 
-const LIKELIHOOD: [book::Both; 5] =
-    [("1 · hiếm", "1 · rare"), ("2 · khó xảy ra", "2 · unlikely"), ("3 · có thể", "3 · possible"), ("4 · dễ xảy ra", "4 · likely"), ("5 · gần như chắc chắn", "5 · almost certain")];
-const IMPACT: [book::Both; 5] = [("1 · nhỏ", "1 · minor"), ("2 · hạn chế", "2 · limited"), ("3 · vừa", "3 · moderate"), ("4 · lớn", "4 · major"), ("5 · nghiêm trọng", "5 · severe")];
+const LIKELIHOOD: [book::Both; 5] = [
+    ("1 · hiếm", "1 · rare"),
+    ("2 · khó xảy ra", "2 · unlikely"),
+    ("3 · có thể", "3 · possible"),
+    ("4 · dễ xảy ra", "4 · likely"),
+    ("5 · gần như chắc chắn", "5 · almost certain"),
+];
+const IMPACT: [book::Both; 5] =
+    [("1 · nhỏ", "1 · minor"), ("2 · hạn chế", "2 · limited"), ("3 · vừa", "3 · moderate"), ("4 · lớn", "4 · major"), ("5 · nghiêm trọng", "5 · severe")];
 
 fn scale(v: &Visit, key: &str, now: i64) -> Html {
     let must = if now == 0 { " *" } else { "" };
@@ -397,32 +463,60 @@ fn scale(v: &Visit, key: &str, now: i64) -> Html {
     let words = if key.ends_with('l') { LIKELIHOOD } else { IMPACT };
     let now = if now == 0 { String::new() } else { now.to_string() };
     let empty = now.is_empty().then(|| (String::new(), "–"));
-    choice(key, &format!("{}{must}", v.lang.pick(f.name)), &now, empty.into_iter().chain(words.iter().enumerate().map(|(i, w)| ((i + 1).to_string(), v.lang.pick(*w)))))
+    choice(
+        key,
+        &format!("{}{must}", v.lang.pick(f.name)),
+        &now,
+        empty.into_iter().chain(words.iter().enumerate().map(|(i, w)| ((i + 1).to_string(), v.lang.pick(*w)))),
+    )
 }
 
+/// Whether nothing happened to the risk since somebody proposed another level for it.
+const STANDS: &str = "(i.status<>'closed' AND i.rl IS p.was_rl AND i.ri IS p.was_ri)";
+
 fn proposals(v: &Visit, r: &Register, risk: i64) -> Result<Html> {
-    type Row = (i64, i64, i64, String, i64, String);
+    type Row = (i64, i64, i64, String, i64, String, bool);
     let all: Vec<Row> = v
         .db
-        .prepare_cached("SELECT id,rl,ri,reason,at,by FROM risk_proposal WHERE risk=?1 AND decided IS NULL ORDER BY id")?
-        .query_map([risk], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?
+        .prepare_cached(&format!(
+            "SELECT p.id,p.rl,p.ri,p.reason,p.at,p.by,{STANDS} FROM risk_proposal p JOIN risk_item i ON i.id=p.risk WHERE p.risk=?1 AND p.decided IS NULL ORDER BY p.id"
+        ))?
+        .query_map([risk], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
         .collect::<base::rusqlite::Result<_>>()?;
     Ok(all
         .into_iter()
-        .map(|(id, l, i, reason, at, by)| {
+        .map(|(id, l, i, reason, at, by, stands)| {
             let own = by == v.who.name && !v.may(Role::Admin);
             let buttons = if own {
                 html!("<p class=\"sub\">{}</p>", say!(v, "Người khác sẽ quyết định đề xuất của bạn.", "Somebody else decides on your proposal."))
             } else if v.may(Role::Operator) {
                 let one = |yes: &str, name: String, main| form("risk/decide", html!("{}{}{}", hidden("id", id), hidden("yes", yes), button(&name, main)));
-                html!("<div class=\"row\">{}{}</div>", one("1", say!(v, "Đồng ý", "Accept"), true), one("0", say!(v, "Không đồng ý", "Refuse"), false))
+                let refuse = one("0", say!(v, "Không đồng ý", "Refuse"), false);
+                if stands {
+                    html!("<div class=\"row\">{}{}</div>", one("1", say!(v, "Đồng ý", "Accept"), true), refuse)
+                } else {
+                    let why = say!(
+                        v,
+                        "Sau khi có đề xuất này, rủi ro đã đóng hoặc mức đã đổi, nên chỉ còn có thể từ chối.",
+                        "The risk was closed or its level was changed after this proposal, so it can only be refused."
+                    );
+                    html!("<p class=\"sub\">{}</p><div class=\"row\">{}</div>", why, refuse)
+                }
             } else {
                 Html::new()
             };
             let when = moment(v, at);
             card(
                 &say!(v, "Đề xuất chờ quyết định", "Proposal to decide"),
-                html!("<p>{} {}</p><p class=\"said\">{}</p><p class=\"sub\">{}, {}</p>{}", say!(v, "Mức mới:", "New level:"), level_mark(v, r, (l, i)), reason, by, when, buttons),
+                html!(
+                    "<p>{} {}</p><p class=\"said\">{}</p><p class=\"sub\">{}, {}</p>{}",
+                    say!(v, "Mức mới:", "New level:"),
+                    level_mark(v, r, (l, i)),
+                    reason,
+                    by,
+                    when,
+                    buttons
+                ),
             )
         })
         .collect())
@@ -542,20 +636,33 @@ fn propose(v: &Visit) -> Result<Done> {
     if score(&x, "rl", "ri") == (l, i) {
         return Err(refuse("Mức này giống mức hiện nay.", "This is the level of today."));
     }
-    v.db.execute("INSERT INTO risk_proposal(risk,rl,ri,reason,at,by) VALUES(?1,?2,?3,?4,?5,?6)", params![id, l, i, reason, v.now, v.who.name])?;
+    let (was_l, was_i) = score(&x, "rl", "ri");
+    v.db.execute(
+        "INSERT INTO risk_proposal(risk,rl,ri,reason,at,by,was_rl,was_ri) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![id, l, i, reason, v.now, v.who.name, was_l, was_i],
+    )?;
     db::audit(v.db, v.now, &v.who.name, "risk.propose", &format!("risk:{id}"), &format!("{} {l} × {i}: {reason}", x["code"]))?;
     Ok(Done::Go(format!("/risk/item/{id}")))
 }
 
 fn decide(v: &Visit) -> Result<Done> {
     let (id, yes) = (v.number("id")?, v.sent.get("yes") == "1");
-    let found: Option<(i64, i64, i64, String)> = v
-        .db
-        .query_row("SELECT risk,rl,ri,by FROM risk_proposal WHERE id=?1 AND decided IS NULL", [id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+    let found: Option<(i64, i64, i64, String, bool)> =
+        v.db.query_row(
+            &format!("SELECT p.risk,p.rl,p.ri,p.by,{STANDS} FROM risk_proposal p JOIN risk_item i ON i.id=p.risk WHERE p.id=?1 AND p.decided IS NULL"),
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
         .optional()?;
-    let (risk, l, i, who) = found.ok_or_else(|| refuse("Đề xuất này đã được quyết định.", "This proposal is decided already."))?;
+    let (risk, l, i, who, stands) = found.ok_or_else(|| refuse("Đề xuất này đã được quyết định.", "This proposal is decided already."))?;
     if who == v.who.name && !v.may(Role::Admin) {
         return Err(refuse("Người khác phải quyết định đề xuất của bạn.", "Somebody else has to decide on your proposal."));
+    }
+    if yes && !stands {
+        return Err(refuse(
+            "Sau khi có đề xuất này, rủi ro đã đóng hoặc mức đã đổi. Hãy từ chối và lập đề xuất mới nếu vẫn cần.",
+            "The risk was closed or its level was changed after this proposal. Refuse it, and make a new one if it is still needed.",
+        ));
     }
     v.db.execute("UPDATE risk_proposal SET decided=?2,accepted=?3,decided_by=?4 WHERE id=?1", params![id, v.now, yes, v.who.name])?;
     if yes {
@@ -568,7 +675,11 @@ fn decide(v: &Visit) -> Result<Done> {
 // ---- the workbook
 
 fn workbook(v: &Visit, empty: bool) -> Result<Answer> {
-    let name = if empty { v.lang.pick(("mau-so-rui-ro.xlsx", "risk-register-template.xlsx")).to_string() } else { format!("{}-{}.xlsx", v.lang.pick(("so-rui-ro", "risk-register")), text::day(v.now)) };
+    let name = if empty {
+        v.lang.pick(("mau-so-rui-ro.xlsx", "risk-register-template.xlsx")).to_string()
+    } else {
+        format!("{}-{}.xlsx", v.lang.pick(("so-rui-ro", "risk-register")), text::day(v.now))
+    };
     Ok(Answer::File { name, kind: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes: book::workbook(v.db, v.lang, empty)? })
 }
 
@@ -620,15 +731,41 @@ fn take_in(v: &Visit, go: bool) -> Result<Done> {
     }
     let another = link_button("/risk/import", &say!(v, "Chọn tệp khác", "Another file"));
     let (title, sub, right) = if keep {
-        db::audit(v.db, v.now, &v.who.name, "risk.import", "risk", &counts.iter().map(|c| format!("+{} ~{} ={}", c[0], c[1], c[2])).collect::<Vec<_>>().join(", "))?;
-        (say!(v, "Đã nhập tệp Excel", "The file was taken in"), say!(v, "Đã thêm hoặc sửa {n} mục.", "{n} entries were added or changed."), link_button("/risk/list", &say!(v, "Xem sổ rủi ro", "See the register")))
+        db::audit(
+            v.db,
+            v.now,
+            &v.who.name,
+            "risk.import",
+            "risk",
+            &counts.iter().map(|c| format!("+{} ~{} ={}", c[0], c[1], c[2])).collect::<Vec<_>>().join(", "),
+        )?;
+        (
+            say!(v, "Đã nhập tệp Excel", "The file was taken in"),
+            say!(v, "Đã thêm hoặc sửa {n} mục.", "{n} entries were added or changed."),
+            link_button("/risk/list", &say!(v, "Xem sổ rủi ro", "See the register")),
+        )
     } else if k > 0 {
-        (say!(v, "Tệp có lỗi", "The file has faults"), say!(v, "Chưa thay đổi gì. Hãy sửa các chỗ dưới đây rồi chọn lại tệp.", "Nothing was changed. Correct what is named below and choose the file again."), another)
+        (
+            say!(v, "Tệp có lỗi", "The file has faults"),
+            say!(
+                v,
+                "Chưa thay đổi gì. Hãy sửa các chỗ dưới đây rồi chọn lại tệp.",
+                "Nothing was changed. Correct what is named below and choose the file again."
+            ),
+            another,
+        )
     } else if n == 0 {
         (say!(v, "Xem trước tệp Excel", "What the file would do"), say!(v, "Tệp này không thay đổi gì.", "This file changes nothing."), another)
     } else {
-        let go = form("risk/import-run", html!("<textarea name=\"book\" hidden>{}</textarea>{}", sent, button(&say!(v, "Nhập {n} mục", "Take in {n} entries"), true)));
-        (say!(v, "Xem trước tệp Excel", "What the file would do"), say!(v, "Chưa thay đổi gì. Hãy xem kỹ rồi bấm nhập.", "Nothing is changed yet. Look at it, then take it in."), html!("{}{}", another, go))
+        let go = form(
+            "risk/import-run",
+            html!("<textarea name=\"book\" hidden>{}</textarea>{}", sent, button(&say!(v, "Nhập {n} mục", "Take in {n} entries"), true)),
+        );
+        (
+            say!(v, "Xem trước tệp Excel", "What the file would do"),
+            say!(v, "Chưa thay đổi gì. Hãy xem kỹ rồi bấm nhập.", "Nothing is changed yet. Look at it, then take it in."),
+            html!("{}{}", another, go),
+        )
     };
     Ok(Done::Show(Page { title, sub: plain(&sub), right, body, ..Page::default() }))
 }
@@ -638,11 +775,19 @@ fn take_in(v: &Visit, go: bool) -> Result<Done> {
 fn todo(v: &Visit) -> Result<Vec<Todo>> {
     let mut out = Vec::new();
     let at = |day: &str| days_until(v.now, day).map(|n| text::day_start(v.now, 0) + (n + 1) * DAY);
-    let mark = |v: &Visit, day: &str| if days_until(v.now, day).is_some_and(|n| n < 0) { Mark(Look::Warn, say!(v, "Quá hạn", "Late")) } else { Mark(Look::Info, say!(v, "Sắp đến hạn", "Due soon")) };
+    let mark = |v: &Visit, day: &str| {
+        if days_until(v.now, day).is_some_and(|n| n < 0) {
+            Mark(Look::Warn, say!(v, "Quá hạn", "Late"))
+        } else {
+            Mark(Look::Info, say!(v, "Sắp đến hạn", "Due soon"))
+        }
+    };
     // A week ahead; what is later is on the page of the actions.
     let soon = text::day(v.now + 7 * DAY);
-    let ids: HashMap<String, i64> = v.db.prepare_cached("SELECT code,id FROM risk_item")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<base::rusqlite::Result<_>>()?;
-    let open = "t.status NOT IN ('done','cancelled') AND t.due<=?1 AND EXISTS(SELECT 1 FROM risk_item i WHERE i.id=t.risk AND i.status<>'closed') ORDER BY t.due";
+    let ids: HashMap<String, i64> =
+        v.db.prepare_cached("SELECT code,id FROM risk_item")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<base::rusqlite::Result<_>>()?;
+    let open =
+        "t.status NOT IN ('done','cancelled') AND t.due<=?1 AND EXISTS(SELECT 1 FROM risk_item i WHERE i.id=t.risk AND i.status<>'closed') ORDER BY t.due";
     for (_, x) in rows(v.db, &ACTIONS, open, &soon)? {
         let (code, risk) = (&x["code"], &x["risk"]);
         out.push(Todo {
@@ -713,7 +858,12 @@ fn search(v: &Visit, words: &str) -> Result<Vec<Hit>> {
     for (thing, kind) in [(&ACTIONS, say!(v, "Việc cần làm", "Action")), (&CONTROLS, say!(v, "Biện pháp", "Control"))] {
         for (_, x) in rows(v.db, thing, "1 ORDER BY t.code", "")? {
             if fits(&x, &["code", "title"]) || (thing.letter == "A" && fits(&x, &["assignee"])) {
-                out.push(Hit { kind: kind.clone(), text: x["title"].clone(), sub: format!("{} · {}", x["code"], x["risk"]), link: format!("/risk/item/{}", ids[&x["risk"]]) });
+                out.push(Hit {
+                    kind: kind.clone(),
+                    text: x["title"].clone(),
+                    sub: format!("{} · {}", x["code"], x["risk"]),
+                    link: format!("/risk/item/{}", ids[&x["risk"]]),
+                });
             }
         }
     }

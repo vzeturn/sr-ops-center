@@ -1,7 +1,7 @@
 //! Monitoring with ping alone: which device answers, how fast, and which silent devices are one fault.
 
-mod engine;
 mod desk;
+mod engine;
 mod fault;
 mod figures;
 mod old;

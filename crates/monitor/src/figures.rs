@@ -197,8 +197,11 @@ impl Month {
 
 /// Every device that was measured between the two moments, by this program or, before its first answer here, by the one it replaced.
 pub fn month(db: &Connection, from: i64, until: i64) -> Result<HashMap<i64, Month>> {
-    let mut out: HashMap<i64, Month> =
-        reach(db, from, until)?.into_iter().filter(|(_, r)| r.measured > 0).map(|(id, r)| (id, Month { measured: r.measured, lost: r.lost, losses: 0 })).collect();
+    let mut out: HashMap<i64, Month> = reach(db, from, until)?
+        .into_iter()
+        .filter(|(_, r)| r.measured > 0)
+        .map(|(id, r)| (id, Month { measured: r.measured, lost: r.lost, losses: 0 }))
+        .collect();
     let mut own = db.prepare_cached("SELECT asset,COUNT(*) FROM monitor_loss WHERE began>=?1 AND began<?2 GROUP BY asset")?;
     for row in own.query_map([from, until], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
         let (id, n) = row?;
@@ -211,7 +214,9 @@ pub fn month(db: &Connection, from: i64, until: i64) -> Result<HashMap<i64, Mont
          JOIN base_asset a ON a.id=p.asset AND a.removed IS NULL LEFT JOIN monitor_state s ON s.asset=p.asset
          WHERE p.status IN (0,1) AND p.ended>?1 AND p.began<MIN(?2,COALESCE(s.first_up,?2))",
     )?;
-    for row in past.query_map([from, until], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, bool>(4)?)))? {
+    for row in
+        past.query_map([from, until], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, bool>(4)?)))?
+    {
         let (id, status, a, b, inside) = row?;
         let (span, down) = ((b - a).max(0), status == crate::old::DOWN);
         if span > 0 {
