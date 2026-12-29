@@ -73,8 +73,8 @@ fn a_device_that_was_only_taken_aside_is_not_said_to_be_back() {
         began(&db, T, n, false, &[n * 2, n * 2 + 1]);
     }
     read(&mut db, T + MINUTE).unwrap();
-    for (n, aside) in [(1, 0), (2, 1), (3, 2)] {
-        tell(&db, T + HOUR + n * SECOND, "fault.ended", n, json!({"ended": T + HOUR, "aside": aside}));
+    for (n, back, aside) in [(1, 2, 0), (2, 1, 1), (3, 0, 2)] {
+        tell(&db, T + HOUR + n * SECOND, "fault.ended", n, json!({"ended": T + HOUR, "back": back, "aside": aside}));
         read(&mut db, T + HOUR + n * SECOND).unwrap();
     }
     assert_eq!(

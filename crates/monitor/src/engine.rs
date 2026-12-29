@@ -627,6 +627,19 @@ mod tests {
         feed(&mut k, &mut db, T + 60_000, T + 180_000, |id, _| ids[0].contains(&id));
         feed(&mut k, &mut db, T + 180_000, T + 240_000, |_, _| false);
         assert_eq!(aside(&db), [0]);
+        // The large fault is over and the one that is still silent has its own: the others are still not back.
+        let (mut db, ids) = world(&[("A", "x", 6), ("A", "y", 3)]);
+        let mut k = Keeper::start(&db, T).unwrap();
+        feed(&mut k, &mut db, T, T + 60_000, |_, _| false);
+        feed(&mut k, &mut db, T + 60_000, T + 180_000, |id, _| ids[0].contains(&id));
+        for id in &ids[0][..4] {
+            db.execute("UPDATE base_asset SET paused=1 WHERE id=?1", [id]).unwrap();
+        }
+        feed(&mut k, &mut db, T + 180_000, T + 600_000, |id, _| ids[0][..5].contains(&id));
+        let ended: String =
+            db.query_row("SELECT group_concat((data->>'back')||'/'||(data->>'aside')) FROM base_event WHERE kind='fault.ended'", [], |r| r.get(0)).unwrap();
+        assert_eq!((ended.as_str(), faults(&db).len()), ("1/4", 2));
+        assert!(faults(&db)[1].2.is_none());
     }
 
     #[test]

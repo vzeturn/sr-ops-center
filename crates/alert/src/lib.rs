@@ -71,6 +71,7 @@ const OWN: &str = "
 ALTER TABLE alert_way ADD COLUMN wait INTEGER;
 ALTER TABLE alert_way ADD COLUMN sites TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE alert_fault ADD COLUMN aside INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alert_fault ADD COLUMN back INTEGER NOT NULL DEFAULT 0;
 ";
 
 /// Minutes that a fault has to last before anybody is told.
@@ -157,8 +158,8 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
         }
         "fault.ended" => {
             db.execute(
-                "UPDATE alert_fault SET ended=MAX(began,?2),aside=?3 WHERE ref=?1",
-                params![e.reference, e.data["ended"].as_i64().unwrap_or(e.at), e.data["aside"].as_i64().unwrap_or(0)],
+                "UPDATE alert_fault SET ended=MAX(began,?2),aside=?3,back=?4 WHERE ref=?1",
+                params![e.reference, e.data["ended"].as_i64().unwrap_or(e.at), e.data["aside"].as_i64().unwrap_or(0), e.data["back"].as_i64().unwrap_or(0)],
             )?;
         }
         "incident.ticket" => ask(db, e)?,
@@ -284,6 +285,8 @@ struct Fault {
     ended: Option<i64>,
     /// Devices that did not answer again although it ended.
     aside: i64,
+    /// Devices that answered again when it ended.
+    back: i64,
 }
 
 impl Fault {
@@ -338,7 +341,7 @@ impl Way {
 /// All faults that are known, or one.
 fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
     Ok(db
-        .prepare_cached("SELECT ref,began,place,major,everything,assets,ended,grew,aside FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref")?
+        .prepare_cached("SELECT ref,began,place,major,everything,assets,ended,grew,aside,back FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref")?
         .query_map([one], |r| {
             let assets: String = r.get(5)?;
             Ok(Fault {
@@ -351,6 +354,7 @@ fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
                 ended: r.get(6)?,
                 grew: r.get(7)?,
                 aside: r.get(8)?,
+                back: r.get(9)?,
             })
         })?
         .collect::<Result<_, _>>()?)
@@ -459,15 +463,15 @@ fn words(db: &Connection, w: &Way, f: &Fault, kind: &str) -> Result<(String, Str
             }
         }
         ("aside", _) => {
-            let (n, all) = (w.lang.count(f.aside, ("thiết bị", "device")), f.aside >= f.assets.len() as i64);
-            match (vi, all) {
+            let (n, back) = (w.lang.count(f.aside, ("thiết bị", "device")), w.lang.count(f.back, ("thiết bị", "device")));
+            match (vi, f.back == 0) {
                 (true, true) => (
                     format!("Ngừng theo dõi: {place}"),
                     format!("{n} chưa trả lời lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
                 ),
                 (true, false) => (
                     format!("Đã có lại một phần kết nối: {place}"),
-                    format!("{n} chưa trả lời lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Các thiết bị khác đã trả lời. Mất kết nối từ {began}."),
+                    format!("{back} đã trả lời lại, {n} chưa (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
                 ),
                 (false, true) => (
                     format!("No longer watched: {place}"),
@@ -475,9 +479,7 @@ fn words(db: &Connection, w: &Way, f: &Fault, kind: &str) -> Result<(String, Str
                 ),
                 (false, false) => (
                     format!("Connection is partly back: {place}"),
-                    format!(
-                        "{n} did not answer again (paused, taken out, given another address or in maintenance). The others answer. The loss began at {began}."
-                    ),
+                    format!("Answering again: {back}. Not yet: {n} (paused, taken out, given another address or in maintenance). The loss began at {began}."),
                 ),
             }
         }

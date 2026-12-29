@@ -180,7 +180,10 @@ fn more(c: &base::rusqlite::Connection, t: i64) -> base::Result<()> {
     {
         let began = t - t.rem_euclid(HOUR) + from * HOUR;
         c.execute("INSERT INTO base_work(title,began,until,by,made) VALUES(?1,?2,?3,'Bình Trần',?4)", params![title, began, began + hours * HOUR, t - DAY])?;
-        c.execute("INSERT INTO base_work_asset SELECT ?1,id FROM base_asset WHERE kind=?2 ORDER BY id LIMIT 6", params![c.last_insert_rowid(), kind])?;
+        c.execute(
+            "INSERT INTO base_work_asset(work,asset) SELECT ?1,id FROM base_asset WHERE kind=?2 ORDER BY id LIMIT 6",
+            params![c.last_insert_rowid(), kind],
+        )?;
     }
     Ok(())
 }

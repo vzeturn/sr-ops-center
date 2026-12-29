@@ -164,10 +164,14 @@ fn again(db: &Connection, g: &Group, silent: &HashMap<i64, i64>) -> Result<Optio
     Ok(Some(first))
 }
 
-/// `aside`: so many of its devices never answered again; they were paused, taken out or put into maintenance.
-fn end(db: &Connection, now: i64, fault: i64, ended: i64, aside: usize) -> Result<()> {
+/// The event says how many of its devices answered again, and how many are `aside`: they never did, but were paused, taken out,
+/// changed or put into maintenance. Those that are still silent have a fault of their own.
+fn end(db: &Connection, now: i64, fault: i64, ended: i64, silent: &HashMap<i64, i64>, back: &impl Fn(i64) -> Option<i64>) -> Result<()> {
     if db.execute("UPDATE monitor_fault SET ended=MAX(began,?2) WHERE id=?1 AND ended IS NULL", [fault, ended])? == 1 {
-        db::event(db, now, "fault.ended", &format!("fault:{fault}"), &json!({"ended": ended, "aside": aside}))?;
+        let all =
+            db.prepare_cached("SELECT DISTINCT asset FROM monitor_loss WHERE fault=?1")?.query_map([fault], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?;
+        let (came, away): (Vec<i64>, Vec<i64>) = all.into_iter().filter(|id| !silent.contains_key(id)).partition(|id| back(*id).is_some());
+        db::event(db, now, "fault.ended", &format!("fault:{fault}"), &json!({"ended": ended, "back": came.len(), "aside": away.len()}))?;
     }
     Ok(())
 }
@@ -251,11 +255,7 @@ pub fn record(
         let ended: i64 = db.query_row("SELECT COALESCE(MAX(COALESCE(ended,?2)),?2) FROM monitor_loss WHERE fault=?1", [fault, now], |r| r.get(0))?;
         let still: i64 = db.query_row("SELECT COUNT(*) FROM monitor_loss WHERE fault=?1 AND ended IS NULL", [fault], |r| r.get(0))?;
         if still == 0 {
-            let all = db
-                .prepare_cached("SELECT DISTINCT asset FROM monitor_loss WHERE fault=?1")?
-                .query_map([fault], |r| r.get(0))?
-                .collect::<Result<Vec<i64>, _>>()?;
-            end(db, now, fault, ended, all.into_iter().filter(|id| !silent.contains_key(id) && back(*id).is_none()).count())?;
+            end(db, now, fault, ended, silent, &back)?;
         }
     }
     // A large fault of which only single devices are left is over, and those are a fault of their own. Otherwise one device
@@ -277,7 +277,7 @@ pub fn record(
             look = Some(look.map_or(last + SETTLED, |t| t.min(last + SETTLED)));
             continue;
         }
-        end(db, now, fault, last, 0)?;
+        end(db, now, fault, last, silent, &back)?;
         for (g, place) in rest {
             let id = begin(db, now, g, place, silent)?;
             for z in &g.zones {

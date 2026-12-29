@@ -76,8 +76,7 @@ fn give(db: &Connection, now: i64) -> Result<()> {
 }
 
 /// The latest end of the plans that are on for the device of the row, the plan ?3 left out.
-const OTHERS: &str =
-    "(SELECT MAX(w.until) FROM base_work w JOIN base_work_asset l ON l.work=w.id WHERE l.asset=base_asset.id AND w.state=1 AND w.until>?1 AND w.id<>?3)";
+const OTHERS: &str = "(SELECT MAX(w.until) FROM base_work w JOIN base_work_asset l ON l.work=w.id WHERE l.asset=base_asset.id AND l.over IS NULL AND w.state=1 AND w.until>?1 AND w.id<>?3)";
 
 /// Somebody announces a maintenance at the device itself. It never shortens a plan that is on.
 pub fn rest(db: &Connection, asset: i64, now: i64, until: i64) -> Result<()> {
@@ -89,6 +88,16 @@ pub fn rest(db: &Connection, asset: i64, now: i64, until: i64) -> Result<()> {
              WHERE id=?2"
         ),
         params![now, asset, 0, until, i64::MAX],
+    )?;
+    Ok(())
+}
+
+/// Somebody ends the maintenance at the device: the plans that are on are over for it too.
+pub fn rest_end(db: &Connection, asset: i64, now: i64) -> Result<()> {
+    db.execute("UPDATE base_asset SET maint_until=?2,hand=?2,version=version+1 WHERE id=?1", [asset, now])?;
+    db.execute(
+        "UPDATE base_work_asset SET over=?2 WHERE asset=?1 AND over IS NULL AND work IN (SELECT id FROM base_work WHERE state=1 AND until>?2)",
+        [asset, now],
     )?;
     Ok(())
 }
@@ -419,7 +428,7 @@ mod tests {
         db.execute("INSERT INTO base_work(title,began,until,by,made) VALUES('x',?1,?2,'an',0)", [from, until]).unwrap();
         let id = db.last_insert_rowid();
         devices.iter().for_each(|d| {
-            db.execute("INSERT INTO base_work_asset VALUES(?1,?2)", [id, *d]).unwrap();
+            db.execute("INSERT INTO base_work_asset(work,asset) VALUES(?1,?2)", [id, *d]).unwrap();
         });
         id
     }
@@ -494,6 +503,15 @@ mod tests {
         // Without a plan the last word counts, also a shorter one.
         rest(&db, d[2], T + 2 * HOUR, T + 3 * HOUR).unwrap();
         assert_eq!(times(&db, d[2]), (Some(T), Some(T + 3 * HOUR)));
+        // Ended at the device: a plan that is still on does not come back with the end of another one.
+        plan(&db, T, T + 8 * HOUR, &d[..1]);
+        begin(&mut db, T + 3 * HOUR).unwrap();
+        assert_eq!(times(&db, d[0]).1, Some(T + 8 * HOUR));
+        rest_end(&db, d[0], T + 3 * HOUR).unwrap();
+        let q = plan(&db, T + 4 * HOUR, T + 5 * HOUR, &d[..1]);
+        begin(&mut db, T + 4 * HOUR).unwrap();
+        over(&db, q, T + 4 * HOUR + MINUTE);
+        assert_eq!(times(&db, d[0]), (Some(T + 4 * HOUR), Some(T + 4 * HOUR + MINUTE)));
         // After it ended the next one begins anew.
         rest(&db, d[2], T + 5 * HOUR, T + 7 * HOUR).unwrap();
         assert_eq!(times(&db, d[2]), (Some(T + 5 * HOUR), Some(T + 7 * HOUR)));

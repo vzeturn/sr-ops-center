@@ -808,7 +808,7 @@ fn device_rest(v: &Visit) -> Result<Done> {
     let d = wanted(v)?;
     let reference = format!("device:{}", d.id);
     if v.sent.get("end") == "1" {
-        v.db.execute("UPDATE base_asset SET maint_until=?2,hand=?2,version=version+1 WHERE id=?1", params![d.id, v.now])?;
+        work::rest_end(v.db, d.id, v.now)?;
         db::audit(v.db, v.now, &v.who.name, "device.rest-end", &reference, &d.name)?;
     } else {
         let lasts = v.number("lasts")?.clamp(10 * MINUTE, 30 * DAY);
