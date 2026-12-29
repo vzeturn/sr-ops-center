@@ -90,6 +90,49 @@ pub fn fill(c: &mut base::rusqlite::Connection, state: &str, many: usize, t: i64
     Ok(ids)
 }
 
+/// The usual names say loudly when a wall shows one. For pictures of the working pages they look like those of a real team.
+fn plain_names(c: &base::rusqlite::Connection) -> base::Result<()> {
+    let number = |table: &str| format!("(SELECT COUNT(*) FROM {table} o WHERE o.id<{table}.id)");
+    let pick = |n: &str, all: &[&str]| {
+        let when: String = all.iter().enumerate().map(|(i, t)| format!(" WHEN {i} THEN '{t}'")).collect();
+        format!("CASE {n}%{}{when} END", all.len())
+    };
+    let people = ["An Nguyễn", "Bình Trần", "Chi Lê", "Dũng Phạm"];
+    c.execute_batch(&format!(
+        "UPDATE base_asset SET name=(SELECT CASE z.name WHEN 'Phòng máy' THEN 'SRV-' WHEN 'Kho' THEN 'AP-' ELSE 'SW-' END||substr(s.name,-1) FROM base_zone z JOIN base_site s ON s.id=z.site WHERE z.id=base_asset.zone)
+           ||printf('%02d',(SELECT COUNT(*) FROM base_asset o WHERE o.zone=base_asset.zone AND o.id<=base_asset.id));
+         UPDATE monitor_fault SET place=COALESCE((SELECT z.name||', '||s.name FROM monitor_fault_zone f JOIN base_zone z ON z.id=f.zone JOIN base_site s ON s.id=z.site WHERE f.fault=monitor_fault.id LIMIT 1),place) WHERE place='-';
+         UPDATE incidents_case SET place=COALESCE((SELECT place FROM monitor_fault f WHERE 'fault:'||f.id=ref),'Văn phòng, Tòa A') WHERE place='-';
+         UPDATE incidents_case SET taken_by={taken} WHERE taken_by IS NOT NULL; UPDATE incidents_case SET told_by={told} WHERE told_by IS NOT NULL;
+         UPDATE risk_item SET owner={owner},title={risk}; UPDATE risk_control SET title={control};
+         UPDATE risk_action SET assignee={who},title={action}; UPDATE risk_proposal SET reason='Đã thử khôi phục thành công hai lần';",
+        taken = pick("id", &people),
+        told = pick("id", &people),
+        owner = pick("id", &people),
+        who = pick("id", &people),
+        risk = pick(
+            &number("risk_item"),
+            &[
+                "Mạng văn phòng và mạng máy chủ chưa tách riêng",
+                "Chưa thử khôi phục bản sao lưu",
+                "Tài khoản quản trị dùng chung",
+                "Máy chủ còn chạy hệ điều hành hết hỗ trợ",
+                "Một đường Internet, không có đường dự phòng",
+                "Nhân viên nghỉ việc vẫn còn tài khoản",
+                "Bộ lưu điện phòng máy quá tuổi pin",
+                "Thư giả mạo lừa lấy mật khẩu",
+                "Nhà cung cấp vào từ xa không ghi nhật ký",
+                "Máy tính xách tay chưa mã hóa ổ đĩa",
+                "Điểm phát Wi-Fi dùng mật khẩu chung",
+                "Chưa có danh sách phần mềm đang dùng",
+            ]
+        ),
+        control = pick(&number("risk_control"), &["Sao lưu hằng đêm ra nơi thứ hai", "Đăng nhập hai bước", "Soát quyền mỗi quý", "Vá lỗi hằng tháng", "Lọc thư đến"]),
+        action = pick(&number("risk_action"), &["Tách mạng máy chủ", "Thử khôi phục một máy chủ", "Bỏ tài khoản dùng chung", "Thay pin bộ lưu điện", "Bật mã hóa ổ đĩa"]),
+    ))?;
+    db::set(c, "setup.done", "1")
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let folder = PathBuf::from(&args[0]);
@@ -111,6 +154,9 @@ fn main() -> Result<()> {
     )?;
     println!("/tv/{address}");
     let ids = fill(&mut c, state, many, t)?;
+    if std::env::var_os("DEMO_NAMES").is_some() {
+        plain_names(&c)?;
+    }
     // Only the file: the real service goes on with it.
     if std::env::var_os("DEMO_ONCE").is_some() {
         return Ok(());

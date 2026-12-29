@@ -154,6 +154,12 @@ pub fn month_end(now: i64, back: u32) -> String {
     (first - chrono::Days::new(1)).to_string()
 }
 
+/// Start of the month that lies `back` months before the month of `now`.
+pub fn month_start(now: i64, back: u32) -> i64 {
+    let first = local(now).date_naive().with_day(1).expect("first") - chrono::Months::new(back);
+    day_start(now, (local(now).date_naive() - first).num_days())
+}
+
 /// Minutes the local clock is ahead of UTC.
 pub fn offset_minutes(ms: i64) -> i32 {
     use chrono::Offset;

@@ -178,6 +178,51 @@ pub fn reach(db: &Connection, from: i64, until: i64) -> Result<HashMap<i64, Reac
     Ok(out)
 }
 
+/// What a report says about one device.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Month {
+    pub measured: i64,
+    pub lost: i64,
+    pub losses: i64,
+}
+
+impl Month {
+    pub fn share(self) -> Option<f64> {
+        Reach { measured: self.measured, lost: self.lost }.share()
+    }
+    pub fn add(self, o: Month) -> Month {
+        Month { measured: self.measured + o.measured, lost: self.lost + o.lost, losses: self.losses + o.losses }
+    }
+}
+
+/// Every device that was measured between the two moments, by this program or, before its first answer here, by the one it replaced.
+pub fn month(db: &Connection, from: i64, until: i64) -> Result<HashMap<i64, Month>> {
+    let mut out: HashMap<i64, Month> =
+        reach(db, from, until)?.into_iter().filter(|(_, r)| r.measured > 0).map(|(id, r)| (id, Month { measured: r.measured, lost: r.lost, losses: 0 })).collect();
+    let mut own = db.prepare_cached("SELECT asset,COUNT(*) FROM monitor_loss WHERE began>=?1 AND began<?2 GROUP BY asset")?;
+    for row in own.query_map([from, until], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))? {
+        let (id, n) = row?;
+        if let Some(m) = out.get_mut(&id) {
+            m.losses = n;
+        }
+    }
+    let mut past = db.prepare_cached(
+        "SELECT p.asset,p.status,MAX(p.began,?1),MIN(p.ended,?2,COALESCE(s.first_up,?2)),p.began>=?1 FROM monitor_past p
+         JOIN base_asset a ON a.id=p.asset AND a.removed IS NULL LEFT JOIN monitor_state s ON s.asset=p.asset
+         WHERE p.status IN (0,1) AND p.ended>?1 AND p.began<MIN(?2,COALESCE(s.first_up,?2))",
+    )?;
+    for row in past.query_map([from, until], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, bool>(4)?)))? {
+        let (id, status, a, b, inside) = row?;
+        let (span, down) = ((b - a).max(0), status == crate::old::DOWN);
+        if span > 0 {
+            let more = Month { measured: span, lost: if down { span } else { 0 }, losses: i64::from(down && inside) };
+            let m = out.entry(id).or_default();
+            *m = m.add(more);
+        }
+    }
+    Ok(out)
+}
+
 pub struct Fault {
     pub id: i64,
     pub began: i64,

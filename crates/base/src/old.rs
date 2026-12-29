@@ -167,7 +167,6 @@ fn order(db: &Connection, old: &Connection, _now: i64) -> Result<Vec<Count>> {
     settings.leave(settings.there, "accounts, passwords, limits and connections are entered anew under Settings");
     Ok(vec![
         lines,
-        Count::stay("changes of state", old, "events", own)?,
         Count::stay("samples", old, "samples", own)?,
         Count::stay("response times", old, "latency", own)?,
         settings,
