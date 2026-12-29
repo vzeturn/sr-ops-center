@@ -3,11 +3,13 @@
 use crate::{HIGH, NORMAL, URGENT};
 use base::{
     Result, SECOND,
-    old::{Count, Old},
+    old::{self, Count, Old, Seen},
     rusqlite::{Connection, OptionalExtension, params},
 };
 
 pub const KUMA: Old = Old { product: "kuma-dash", tables: &["incidents", "snow"], take };
+
+const CHANGED: &str = "both programs have it, but they say different things, or it is of another old file. Compare them by hand";
 
 struct Was {
     id: i64,
@@ -62,32 +64,48 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
         // Who took it; an old incident may name only the person it was given to.
         let (by, owner) = (w.by.trim(), w.owner.trim());
         let who = if by.is_empty() { owner } else { by };
-        let added = db.execute(
-            "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began,taken,taken_by,ended,title,ticket,opened_by,ended_by)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'kuma-dash',CASE WHEN ?7 IS NOT NULL THEN 'kuma-dash' END)",
-            params![
-                format!("kuma-dash:{}", w.id),
-                w.area,
-                severity,
-                w.began,
-                w.acked,
-                w.acked.map(|_| if who.is_empty() { "?" } else { who }),
-                w.ended.map(|t| t.max(w.began)),
-                w.name,
-                w.ticket.trim()
-            ],
-        )?;
-        if added == 0 {
-            cases.known += 1;
-            tickets.known += ticket;
+        let (key, ended) = (w.id.to_string(), w.ended.map(|t| t.max(w.began)));
+        let moment = |t: Option<i64>| t.map_or(String::new(), |t| t.to_string());
+        let (began, taken, over) = (w.began.to_string(), moment(w.acked), moment(ended));
+        let content = [&w.name, &w.area, &w.severity, &began, &taken, &w.by, &w.owner, &w.ticket, &w.note, &over].map(String::as_str);
+        let person = if who.is_empty() { "?" } else { who };
+        let id = match old::seen(db, KUMA.product, "incidents", &key, &content)? {
+            Seen::Same(_) => {
+                cases.known += 1;
+                tickets.known += ticket;
+                continue;
+            }
+            // It went on in the old program. What is still open here is filled in, nothing that was written here is replaced.
+            Seen::Changed(id) => (db.execute(
+                "UPDATE incidents_case SET ended=COALESCE(ended,?3),ended_by=CASE WHEN ended IS NULL AND ?3 IS NOT NULL THEN 'kuma-dash' ELSE ended_by END,
+                   taken=COALESCE(taken,?4),taken_by=CASE WHEN taken IS NULL AND ?4 IS NOT NULL THEN ?5 ELSE taken_by END,ticket=CASE WHEN ticket='' THEN ?6 ELSE ticket END
+                 WHERE id=?1 AND began=?2 AND title=?7 AND (severity=?8 OR level_by IS NOT NULL) AND (ended IS NULL OR ended=?3) AND (ticket='' OR ?6='' OR ticket=?6)",
+                params![id, w.began, ended, w.acked, person, w.ticket.trim(), w.name, severity],
+            )? > 0)
+                .then_some(id),
+            Seen::New => {
+                let added = db.execute(
+                    "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began,taken,taken_by,ended,title,ticket,opened_by,ended_by)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'kuma-dash',CASE WHEN ?7 IS NOT NULL THEN 'kuma-dash' END)",
+                    params![format!("kuma-dash:{key}"), w.area, severity, w.began, w.acked, w.acked.map(|_| person), ended, w.name, w.ticket.trim()],
+                )?;
+                (added > 0).then(|| db.last_insert_rowid())
+            }
+        };
+        let Some(id) = id else {
+            cases.leave_one(&format!("{} ({key})", w.name), CHANGED);
+            tickets.leave(ticket, "their incident is not the same in both programs");
             continue;
-        }
+        };
+        old::note(db, KUMA.product, "incidents", &key, &content, id, now)?;
         cases.taken += 1;
         tickets.taken += ticket;
-        let id = db.last_insert_rowid();
         let at = w.acked.unwrap_or(w.began);
         let write = |at: i64, text: &str| {
-            db.execute("INSERT INTO incidents_note(incident,at,who,kind,text) VALUES(?1,?2,?3,'note',?4)", params![id, at, if who.is_empty() { "kuma-dash" } else { who }, text])
+            db.execute(
+                "INSERT INTO incidents_note(incident,at,who,kind,text) SELECT ?1,?2,?3,'note',?4 WHERE NOT EXISTS(SELECT 1 FROM incidents_note WHERE incident=?1 AND text=?4)",
+                params![id, at, if who.is_empty() { "kuma-dash" } else { who }, text],
+            )
         };
         if !owner.is_empty() && owner != who {
             write(at, &format!("Người phụ trách / in charge: {owner}"))?;
@@ -103,14 +121,13 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
             .query_map([&w.name], |r| r.get(0))?
             .collect::<base::rusqlite::Result<_>>()?;
         if let [one] = device[..] {
-            db.execute("INSERT INTO incidents_device(incident,asset) VALUES(?1,?2)", [id, one])?;
+            db.execute("INSERT OR IGNORE INTO incidents_device(incident,asset) VALUES(?1,?2)", [id, one])?;
         }
     }
-    let lost = tickets.there - tickets.taken - tickets.known;
+    let lost = tickets.there - tickets.taken - tickets.known - tickets.left.iter().map(|l| l.n).sum::<i64>();
     tickets.leave(lost, "their incident is no longer in the old data");
-    let open: Option<i64> = db
-        .query_row("SELECT COUNT(*) FROM incidents_case WHERE ref LIKE 'kuma-dash:%' AND ended IS NULL AND began<=?1", [now], |r| r.get(0))
-        .optional()?;
+    let open: Option<i64> =
+        db.query_row("SELECT COUNT(*) FROM incidents_case WHERE ref LIKE 'kuma-dash:%' AND ended IS NULL AND began<=?1", [now], |r| r.get(0)).optional()?;
     let open = Count { what: "  of them still open", there: open.unwrap_or(0), known: open.unwrap_or(0), ..Count::default() };
     Ok(vec![cases, open, tickets])
 }
@@ -160,7 +177,7 @@ mod tests {
         let count = |db: &Connection| -> i64 { db.query_row("SELECT COUNT(*) FROM incidents_case", [], |r| r.get(0)).unwrap() };
         let text = old::take(&mut db, &modules, &path, &folder, now, false).unwrap();
         assert!(text.contains("nothing was changed") && count(&db) == 0, "{text}");
-        assert_eq!(std::fs::read_dir(folder.join("old")).unwrap().count(), 0, "a look leaves no copy");
+        assert!(!folder.join("old").exists(), "a look leaves nothing");
 
         let text = old::take(&mut db, &modules, &path, &folder, now, true).unwrap();
         let line = |text: &str, what: &str| -> Vec<i64> {
@@ -189,6 +206,30 @@ mod tests {
         let text = old::take(&mut db, &modules, &path, &folder, now + 1, true).unwrap();
         assert_eq!((line(&text, "incidents"), count(&db)), (vec![3, 0, 3, 0], 3), "again: nothing twice");
         assert_eq!(std::fs::read(&path).unwrap(), same, "the old file is not changed");
+
+        // The old program goes on: one incident ends there, one was ended here in another way, one number is of another file.
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(
+            "UPDATE incidents SET resolved=5000,acked=4000,acked_by='chi',note='Thay dây' WHERE id=3; UPDATE incidents SET note='Thêm' WHERE id=1;
+             UPDATE incidents SET name='PC-7',started=2500 WHERE id=2; INSERT INTO snow(incident_id,sys_id,number) VALUES(3,'z','INC3');",
+        )
+        .unwrap();
+        db.execute("UPDATE incidents_case SET ended=1700000 WHERE title='SW-1'", []).unwrap();
+        let text = old::take(&mut db, &modules, &path, &folder, now + 2, true).unwrap();
+        assert_eq!(line(&text, "incidents"), [3, 1, 0, 2], "{text}");
+        assert!(text.contains("SW-1 (1), PC-7 (2)"), "{text}");
+        assert_eq!(line(&text, "  of them still open")[0], 0);
+        let one: String = db
+            .query_row("SELECT ended||'|'||ended_by||'|'||taken_by||'|'||ticket||'|'||(SELECT group_concat(text) FROM incidents_note WHERE incident=k.id) FROM incidents_case k WHERE title='PC-2'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(one, "5000000|kuma-dash|chi|TIC-9|Thay dây");
+        assert_eq!(count(&db), 3);
+
+        // A file without one of the tables says which part is missing.
+        c.execute_batch("DROP TABLE snow").unwrap();
+        drop(c);
+        let text = old::take(&mut db, &modules, &path, &folder, now + 3, true).unwrap();
+        assert!(text.contains("NOT READ: incidents, snow") && text.contains("no table snow"), "{text}");
         assert!(old::take(&mut db, &modules, &folder.join("none.db"), &folder, now, true).is_err());
         std::fs::write(folder.join("text.db"), "not a database, only some text that is long enough to look at").unwrap();
         assert!(old::take(&mut db, &modules, &folder.join("text.db"), &folder, now, true).is_err());

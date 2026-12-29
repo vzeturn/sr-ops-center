@@ -15,7 +15,7 @@ pub use register::{Level, Register};
 pub const MODULE: Module = Module {
     id: "risk",
     name: ("Rủi ro", "Risks"),
-    migrations: &[TABLES],
+    migrations: &[TABLES, WAS],
     wall: Some(Part {
         pages: &[
             Page { id: "risk", name: pages::RISK, usual: true, build: pages::risk },
@@ -58,6 +58,12 @@ CREATE TABLE risk_proposal(
   id INTEGER PRIMARY KEY, risk INTEGER NOT NULL REFERENCES risk_item(id), rl INTEGER NOT NULL CHECK(rl BETWEEN 1 AND 5), ri INTEGER NOT NULL CHECK(ri BETWEEN 1 AND 5),
   reason TEXT NOT NULL, at INTEGER NOT NULL, by TEXT NOT NULL, decided INTEGER, accepted INTEGER, decided_by TEXT) STRICT;
 CREATE INDEX risk_proposal_risk ON risk_proposal(risk) WHERE decided IS NULL;
+";
+
+/// The level that the person who proposes another one had before their eyes.
+const WAS: &str = "
+ALTER TABLE risk_proposal ADD COLUMN was_rl INTEGER;
+ALTER TABLE risk_proposal ADD COLUMN was_ri INTEGER;
 ";
 
 #[cfg(test)]

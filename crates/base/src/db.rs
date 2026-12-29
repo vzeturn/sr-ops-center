@@ -31,6 +31,8 @@ CREATE INDEX base_audit_ref ON base_audit(ref);
 CREATE TABLE base_grant(id INTEGER PRIMARY KEY, sid TEXT NOT NULL UNIQUE, name TEXT NOT NULL, is_group INTEGER NOT NULL, role INTEGER NOT NULL CHECK(role BETWEEN 1 AND 3), at INTEGER NOT NULL, by TEXT NOT NULL) STRICT;
 CREATE TABLE base_key(kind TEXT PRIMARY KEY CHECK(kind IN ('setup','emergency')), digest BLOB NOT NULL, made INTEGER NOT NULL, proven INTEGER) STRICT;
 CREATE TABLE base_session(digest BLOB PRIMARY KEY, kind TEXT NOT NULL, began INTEGER NOT NULL, last INTEGER NOT NULL) STRICT, WITHOUT ROWID;
+", "
+CREATE TABLE base_taken(product TEXT NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL COLLATE NOCASE, item INTEGER NOT NULL, content BLOB NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(product, kind, key)) STRICT, WITHOUT ROWID;
 "];
 
 /// Opens the file, or creates it, without changing its structure.

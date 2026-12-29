@@ -56,9 +56,14 @@ pub const CSF: &[(&str, Both)] = &[
     ("4", ("Ứng phó", "Respond")),
     ("5", ("Phục hồi", "Recover")),
 ];
-pub const STATES: &[(&str, Both)] =
-    &[("open", ("Đang mở", "Open")), ("treatment", ("Đang xử lý", "In treatment")), ("watching", ("Theo dõi", "Monitoring")), ("closed", ("Đã đóng", "Closed"))];
-pub const WORK: &[(&str, Both)] = &[("open", ("Chưa làm", "Open")), ("doing", ("Đang làm", "In progress")), ("done", ("Đã xong", "Done")), ("cancelled", ("Đã bỏ", "Cancelled"))];
+pub const STATES: &[(&str, Both)] = &[
+    ("open", ("Đang mở", "Open")),
+    ("treatment", ("Đang xử lý", "In treatment")),
+    ("watching", ("Theo dõi", "Monitoring")),
+    ("closed", ("Đã đóng", "Closed")),
+];
+pub const WORK: &[(&str, Both)] =
+    &[("open", ("Chưa làm", "Open")), ("doing", ("Đang làm", "In progress")), ("done", ("Đã xong", "Done")), ("cancelled", ("Đã bỏ", "Cancelled"))];
 pub const EFFECT: &[(&str, Both)] = &[
     ("effective", ("Có tác dụng", "Effective")),
     ("partially effective", ("Có tác dụng một phần", "Partially effective")),
@@ -188,20 +193,28 @@ fn stored(field: &Field, wrote: &str) -> Result<String> {
     };
     let most = if matches!(field.kind, Kind::Long) { 4000 } else { 300 };
     match &field.kind {
-        Kind::Line | Kind::Long if t.chars().count() > most => Err(refuse(format!("{vi} dài quá {most} chữ."), format!("{en} is longer than {most} characters."))),
+        Kind::Line | Kind::Long if t.chars().count() > most => {
+            Err(refuse(format!("{vi} dài quá {most} chữ."), format!("{en} is longer than {most} characters.")))
+        }
         Kind::Line => Ok(t.split_whitespace().collect::<Vec<_>>().join(" ")),
         Kind::Long => Ok(t.to_string()),
         Kind::Score => whole(1, 5),
         Kind::Percent => whole(0, 100),
         Kind::Day => match text::days_until(0, t) {
             Some(_) if t.len() == 10 => Ok(t.to_string()),
-            _ => Err(refuse(format!("{vi} phải viết dạng năm-tháng-ngày, ví dụ 2026-12-28."), format!("{en} must be written as year-month-day, for example 2026-12-28."))),
+            _ => Err(refuse(
+                format!("{vi} phải viết dạng năm-tháng-ngày, ví dụ 2026-12-28."),
+                format!("{en} must be written as year-month-day, for example 2026-12-28."),
+            )),
         },
         Kind::One(all) => {
             let want = fold(t);
             all.iter().find(|(k, (vi, en))| [*k, *vi, *en].iter().any(|n| fold(n) == want)).map(|(k, _)| k.to_string()).ok_or_else(|| {
                 let names = |pick: fn(Both) -> &'static str| all.iter().map(|(_, n)| pick(*n)).collect::<Vec<_>>().join(", ");
-                refuse(format!("{vi}: không có \"{t}\". Chọn một trong: {}.", names(|n| n.0)), format!("{en}: there is no \"{t}\". One of: {}.", names(|n| n.1)))
+                refuse(
+                    format!("{vi}: không có \"{t}\". Chọn một trong: {}.", names(|n| n.0)),
+                    format!("{en}: there is no \"{t}\". One of: {}.", names(|n| n.1)),
+                )
             })
         }
     }
@@ -256,10 +269,16 @@ pub fn save(db: &Connection, by: &By, thing: &Thing, id: Option<i64>, sent: &Has
                 now.insert(field.key, stored(field, wrote)?);
             }
             None if before.is_none() => {
-                now.insert(field.key, stored(field, match field.key {
-                    "status" => "open",
-                    _ => "",
-                })?);
+                now.insert(
+                    field.key,
+                    stored(
+                        field,
+                        match field.key {
+                            "status" => "open",
+                            _ => "",
+                        },
+                    )?,
+                );
             }
             None => {}
         }
@@ -331,7 +350,8 @@ pub fn save(db: &Connection, by: &By, thing: &Thing, id: Option<i64>, sent: &Has
         }
         None => {
             let marks = (1..=keys.len()).map(|i| format!("?{i}")).collect::<Vec<_>>().join(",");
-            db.prepare_cached(&format!("INSERT INTO {}({}) VALUES({marks})", thing.table, keys.join(",")))?.execute(base::rusqlite::params_from_iter(values))?;
+            db.prepare_cached(&format!("INSERT INTO {}({}) VALUES({marks})", thing.table, keys.join(",")))?
+                .execute(base::rusqlite::params_from_iter(values))?;
             db.last_insert_rowid()
         }
     };
@@ -354,16 +374,20 @@ pub fn save(db: &Connection, by: &By, thing: &Thing, id: Option<i64>, sent: &Has
 fn code_of(thing: &Thing, wrote: &str) -> Result<String> {
     let (letter, sheet) = (thing.letter, thing.sheet);
     let good = wrote.len() <= 20 && wrote.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    if good { Ok(wrote.to_uppercase()) } else { Err(refuse(format!("{}: mã \"{wrote}\" không dùng được, ví dụ đúng là {letter}-0001.", sheet.0), format!("{}: the code \"{wrote}\" cannot be used; {letter}-0001 would be one.", sheet.1))) }
+    if good {
+        Ok(wrote.to_uppercase())
+    } else {
+        Err(refuse(
+            format!("{}: mã \"{wrote}\" không dùng được, ví dụ đúng là {letter}-0001.", sheet.0),
+            format!("{}: the code \"{wrote}\" cannot be used; {letter}-0001 would be one.", sheet.1),
+        ))
+    }
 }
 
 fn next_code(db: &Connection, thing: &Thing) -> Result<String> {
     let letter = thing.letter;
-    let most: Option<i64> = db.query_row(
-        &format!("SELECT MAX(CAST(LTRIM(SUBSTR(code,2),'-') AS INTEGER)) FROM {} WHERE code LIKE '{letter}%'", thing.table),
-        [],
-        |r| r.get(0),
-    )?;
+    let most: Option<i64> =
+        db.query_row(&format!("SELECT MAX(CAST(LTRIM(SUBSTR(code,2),'-') AS INTEGER)) FROM {} WHERE code LIKE '{letter}%'", thing.table), [], |r| r.get(0))?;
     Ok(format!("{letter}-{:04}", most.unwrap_or(0) + 1))
 }
 
@@ -390,11 +414,26 @@ pub fn workbook(db: &Connection, lang: Lang, empty: bool) -> Result<Vec<u8>> {
     }
     let guide: &[(Both, Both)] = &[
         (("Thứ tự", "Order"), ("Điền trang Rủi ro trước, rồi Việc cần làm và Biện pháp.", "Fill in Risks first, then Actions and Controls.")),
-        (("Cột màu cam", "Orange headings"), ("Bắt buộc điền. Không đổi tên cột; cột bỏ đi thì giữ nguyên dữ liệu đang có.", "Must be filled in. Do not rename a column; one that is left out keeps what is there.")),
-        (("Mã", "Codes"), ("Dòng có mã đã dùng sẽ sửa mục đó. Để trống thì phần mềm đặt mã mới.", "A row with a code that is in use changes that entry. Leave it empty and the software gives a new one.")),
+        (
+            ("Cột màu cam", "Orange headings"),
+            (
+                "Bắt buộc điền. Không đổi tên cột; cột bỏ đi thì giữ nguyên dữ liệu đang có.",
+                "Must be filled in. Do not rename a column; one that is left out keeps what is there.",
+            ),
+        ),
+        (
+            ("Mã", "Codes"),
+            (
+                "Dòng có mã đã dùng sẽ sửa mục đó. Để trống thì phần mềm đặt mã mới.",
+                "A row with a code that is in use changes that entry. Leave it empty and the software gives a new one.",
+            ),
+        ),
         (("Mã rủi ro", "Code of the risk"), ("Phải có trong trang Rủi ro hoặc trong phần mềm.", "Must stand in the sheet Risks or in the software.")),
         (("Ngày", "Days"), ("Ngày của Excel, hoặc chữ dạng 2026-12-28.", "A date of Excel, or text like 2026-12-28.")),
-        (("Khả năng 1 đến 5", "Likelihood 1 to 5"), ("1 hiếm, 2 khó xảy ra, 3 có thể, 4 dễ xảy ra, 5 gần như chắc chắn", "1 rare, 2 unlikely, 3 possible, 4 likely, 5 almost certain")),
+        (
+            ("Khả năng 1 đến 5", "Likelihood 1 to 5"),
+            ("1 hiếm, 2 khó xảy ra, 3 có thể, 4 dễ xảy ra, 5 gần như chắc chắn", "1 rare, 2 unlikely, 3 possible, 4 likely, 5 almost certain"),
+        ),
         (("Tác động 1 đến 5", "Impact 1 to 5"), ("1 nhỏ, 2 hạn chế, 3 vừa, 4 lớn, 5 nghiêm trọng", "1 minor, 2 limited, 3 moderate, 4 major, 5 severe")),
     ];
     let guide: Vec<(&str, &str)> = guide.iter().map(|(a, b)| (lang.pick(*a), lang.pick(*b))).collect();
@@ -416,7 +455,10 @@ pub struct Outcome {
 pub fn import(db: &Connection, by: &By, bytes: Vec<u8>) -> Result<Outcome> {
     let lang = by.lang;
     let book = sheet::read(bytes).map_err(|_| {
-        refuse("Không đọc được tệp này. Hãy dùng tệp Excel dạng .xlsx, tốt nhất là từ mẫu của trang này.", "This file cannot be read. Use an Excel file (.xlsx), best made from the template of this page.")
+        refuse(
+            "Không đọc được tệp này. Hãy dùng tệp Excel dạng .xlsx, tốt nhất là từ mẫu của trang này.",
+            "This file cannot be read. Use an Excel file (.xlsx), best made from the template of this page.",
+        )
     })?;
     let mut out = Outcome::default();
     let mut found = false;

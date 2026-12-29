@@ -451,6 +451,17 @@ async fn a_risk_with_its_actions_controls_and_a_proposal() {
     assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={which}&yes=1")).await.status, 200);
     assert_eq!(s.one("SELECT rl FROM risk_item"), 2);
     assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={which}&yes=0")).await.status, 422, "decided already");
+    // Two proposals from the same level: after the first one is accepted, the second one is about a level of the past.
+    for l in [1, 3] {
+        assert_eq!(post(&s, "operator", "/risk/propose", &ask(l, "hai")).await.status, 200);
+    }
+    let (first, second) = (s.one("SELECT MIN(id) FROM risk_proposal WHERE decided IS NULL"), s.one("SELECT MAX(id) FROM risk_proposal"));
+    assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={first}&yes=1")).await.status, 200);
+    assert!(get(&s, "admin", &page).await.body.contains("chỉ còn có thể từ chối"));
+    assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={second}&yes=1")).await.status, 422);
+    assert_eq!(s.one("SELECT rl FROM risk_item"), 1);
+    assert_eq!(post(&s, "admin", "/risk/decide", &format!("id={second}&yes=0")).await.status, 200);
+    assert_eq!(post(&s, "admin", "/risk/save", &format!("id={id}&rl=2")).await.status, 200);
     // An action and a control of this risk.
     let action = "risk=R-0001&title=Mua+UPS&assignee=binh&due=2020-01-02&progress=30&status=doing";
     assert_eq!(post(&s, "operator", "/risk/action-save", action).await.status, 200);
@@ -504,7 +515,16 @@ async fn a_workbook_is_looked_at_and_then_taken_in() {
         let rows = rows.iter().map(|r| r.iter().map(|c| c.to_string()).collect()).collect();
         sent(&sheet::write(&[Sheet { name: "Risks".into(), columns, rows }], ("Notes", &[])).unwrap())
     };
-    let heads = ["Risk ID", "Title", "Owner (username)", "Inherent Likelihood (1-5)", "Inherent Impact (1-5)", "Residual Likelihood (1-5)", "Residual Impact (1-5)", "Status"];
+    let heads = [
+        "Risk ID",
+        "Title",
+        "Owner (username)",
+        "Inherent Likelihood (1-5)",
+        "Inherent Impact (1-5)",
+        "Residual Likelihood (1-5)",
+        "Residual Impact (1-5)",
+        "Status",
+    ];
     let good = book(&heads, &[&["R001", "Power", "an", "5", "5", "3", "4", "Open"], &["", "Fire", "binh", "2", "5", "1", "5", "Open"]]);
     let count = |s: &Site| s.one("SELECT COUNT(*) FROM risk_item");
     let r = post(&s, "operator", "/risk/import-look", &good).await;
