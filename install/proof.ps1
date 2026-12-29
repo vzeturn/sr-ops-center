@@ -74,7 +74,7 @@ Install -HostName ops.example -Thumbprint 00
 Check 'a certificate that is not there: refused' ($code -eq 1 -and $out -like '*certificate*') $code
 Install -Check
 Check 'only looking: names the steps' ($code -eq 0 -and $out -like '*Only looked*') $code
-net.exe user stranger "Aa1!$([guid]::NewGuid())" /add | Out-Null
+net.exe user stranger "Aa1!$([guid]::NewGuid().ToString('N').Substring(0, 10))" /add | Out-Null # longer than 14 and it asks back
 Give $data
 Set-Content "$data\sr-ops-center.db" 'planted'
 Install
