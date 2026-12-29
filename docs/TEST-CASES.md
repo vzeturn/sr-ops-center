@@ -134,6 +134,17 @@ Written before the code. The name in square brackets is the test that holds the 
 115. A mail address that the server refuses does not keep the mail from the others and is named; a wrong password is one refused sign-in, not one for each address. [alert: one_refused_address_does_not_keep_the_mail_from_the_others, a_message_that_only_some_got_is_not_sent_again]
 125. An address that takes the mail only later, or did not get it because the server went away, gets it later on its own; the others neither wait nor get it twice. [alert: an_address_that_was_put_off_gets_it_later_and_holds_up_nobody, an_address_that_may_take_it_later_is_named]
 
+## Tickets in ServiceNow
+127. One fault is one ticket: when the answer to a new ticket is lost, the next try finds the ticket by its correlation_id and makes no second one. [alert: a_ticket_is_made_once_also_when_the_answer_is_lost]
+128. A fault that becomes major raises impact and urgency of its ticket; the end writes a note or resolves it, as chosen; a ticket that a person closed stays as it is. [alert: a_ticket_follows_its_fault]
+129. Of two faults that become one, the ticket of the second says so and is not left open behind; when only the second had one, the one fault goes on with it. [alert: two_faults_that_become_one_keep_one_ticket]
+130. Tickets are never put together in one message, and at most five go out in one round, so that a slow ServiceNow holds up no mail. [alert: tickets_stay_apart_and_do_not_hold_up_the_mail]
+131. "Only when somebody asks" makes no ticket by itself. The button makes one, also for an incident opened by hand; pressing it twice makes one. [alert: a_ticket_only_when_somebody_asks; web: an_incident_gets_a_ticket]
+132. Number, state and assignee come back into the incident, and only a change is written down. A number that a person typed in stays. [alert: the_state_of_a_ticket_comes_back; web: an_incident_gets_a_ticket]
+133. The test only reads. An answer that is not from ServiceNow, a ticket without the right correlation_id, a refused sign-in: each is an error with its reason and without password. [alert: what_servicenow_refuses_is_named_without_the_password]
+134. A note or a solution goes into the ticket only when the person left the tick on. [web: an_incident_gets_a_ticket]
+135. Only https; one ServiceNow at most; another address or account asks for the password again. [alert: what_is_typed_in_is_looked_at; web: one_servicenow_at_most]
+
 ## Faults one after the other
 116. A device that has been dead for longer than 15 minutes has no part in a fault of today: every large fault is a new one, is told, and ends by itself. [monitor: a_device_dead_for_days_has_no_part_in_the_fault_of_today]
 117. Two minutes after the last device came back, the few that stay away are a fault of their own, and the large one is over: the TV is not red for days. Also when the service restarts in between. [monitor: what_stays_away_after_a_large_fault_is_a_fault_of_its_own]

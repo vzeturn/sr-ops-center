@@ -1,6 +1,6 @@
 //! The ways a message takes out of the house, or to a server in it.
 
-use crate::Sent;
+use crate::{SNOW, Sent, snow};
 use base::{Result, Value, bail, json};
 use lettre::{
     Message, SmtpTransport, Transport,
@@ -24,7 +24,13 @@ pub struct Field {
     pub hint: (&'static str, &'static str),
     pub need: bool,
     pub secret: bool,
+    /// What stands in it at the beginning.
+    pub usual: &'static str,
+    /// One of these has to be chosen.
+    pub choices: &'static [(&'static str, (&'static str, &'static str))],
 }
+
+const FIELD: Field = Field { key: "", name: NONE, hint: NONE, need: false, secret: false, usual: "", choices: &[] };
 
 pub struct Kind {
     pub id: &'static str,
@@ -34,7 +40,7 @@ pub struct Kind {
 
 const NONE: (&str, &str) = ("", "");
 
-pub const KINDS: [Kind; 4] = [
+pub const KINDS: [Kind; 5] = [
     Kind {
         id: "mail",
         name: ("Thư điện tử", "E-mail"),
@@ -44,20 +50,37 @@ pub const KINDS: [Kind; 4] = [
                 name: ("Người nhận", "To"),
                 hint: ("Nhiều địa chỉ cách nhau bằng dấu phẩy.", "Several addresses with commas between them."),
                 need: true,
-                secret: false,
+                ..FIELD
             },
-            Field { key: "from", name: ("Người gửi", "From"), hint: NONE, need: true, secret: false },
-            Field { key: "host", name: ("Máy chủ thư (SMTP)", "Mail server (SMTP)"), hint: NONE, need: true, secret: false },
-            Field { key: "port", name: ("Cổng", "Port"), hint: ("Thường là 587, 465 hoặc 25.", "Usually 587, 465 or 25."), need: true, secret: false },
-            Field { key: "tls", name: ("Mã hóa", "Encryption"), hint: NONE, need: true, secret: false },
+            Field { key: "from", name: ("Người gửi", "From"), need: true, ..FIELD },
+            Field { key: "host", name: ("Máy chủ thư (SMTP)", "Mail server (SMTP)"), need: true, ..FIELD },
+            Field {
+                key: "port",
+                usual: "587",
+                name: ("Cổng", "Port"),
+                hint: ("Thường là 587, 465 hoặc 25.", "Usually 587, 465 or 25."),
+                need: true,
+                ..FIELD
+            },
+            Field {
+                key: "tls",
+                name: ("Mã hóa", "Encryption"),
+                usual: "starttls",
+                choices: &[
+                    ("starttls", ("STARTTLS (thường dùng)", "STARTTLS (usual)")),
+                    ("tls", ("TLS", "TLS")),
+                    ("none", ("Không mã hóa, chỉ trong mạng nội bộ", "None, only inside the network")),
+                ],
+                need: true,
+                ..FIELD
+            },
             Field {
                 key: "user",
                 name: ("Tài khoản", "Account"),
                 hint: ("Để trống nếu máy chủ thư không hỏi.", "Empty if the mail server does not ask."),
-                need: false,
-                secret: false,
+                ..FIELD
             },
-            Field { key: "password", name: ("Mật khẩu", "Password"), hint: NONE, need: false, secret: true },
+            Field { key: "password", name: ("Mật khẩu", "Password"), secret: true, ..FIELD },
         ],
     },
     Kind {
@@ -72,6 +95,7 @@ pub const KINDS: [Kind; 4] = [
             ),
             need: true,
             secret: true,
+            ..FIELD
         }],
     },
     Kind {
@@ -84,13 +108,14 @@ pub const KINDS: [Kind; 4] = [
                 hint: ("BotFather đưa ra khi tạo bot.", "BotFather gives it when the bot is made."),
                 need: true,
                 secret: true,
+                ..FIELD
             },
             Field {
                 key: "chat",
                 name: ("Mã cuộc trò chuyện", "Number of the chat"),
                 hint: ("Nhóm có mã bắt đầu bằng dấu trừ.", "The number of a group begins with a minus."),
                 need: true,
-                secret: false,
+                ..FIELD
             },
         ],
     },
@@ -104,13 +129,89 @@ pub const KINDS: [Kind; 4] = [
                 hint: ("Nhận JSON bằng POST: kind, subject, text, at.", "Receives JSON by POST: kind, subject, text, at."),
                 need: true,
                 secret: true,
+                ..FIELD
             },
             Field {
                 key: "token",
                 name: ("Mã truy cập", "Access token"),
                 hint: ("Gửi ở đầu Authorization: Bearer. Có thể để trống.", "Sent as Authorization: Bearer. May be empty."),
-                need: false,
                 secret: true,
+                ..FIELD
+            },
+        ],
+    },
+    Kind {
+        id: SNOW,
+        name: ("ServiceNow", "ServiceNow"),
+        fields: &[
+            Field {
+                key: "url",
+                name: ("Địa chỉ ServiceNow", "Address of ServiceNow"),
+                hint: ("Ví dụ https://congty.service-now.com", "For example https://company.service-now.com"),
+                need: true,
+                ..FIELD
+            },
+            Field {
+                key: "sign",
+                name: ("Cách đăng nhập", "Sign-in"),
+                need: true,
+                usual: "basic",
+                choices: &[
+                    ("basic", ("Tài khoản và mật khẩu", "Account and password")),
+                    ("oauth", ("OAuth: Client ID và Client Secret", "OAuth: client ID and client secret")),
+                ],
+                ..FIELD
+            },
+            Field {
+                key: "user",
+                name: ("Tài khoản hoặc Client ID", "Account or client ID"),
+                hint: ("Cần quyền đọc, tạo và sửa bảng incident.", "It needs the right to read, create and change the table incident."),
+                need: true,
+                ..FIELD
+            },
+            Field { key: "password", name: ("Mật khẩu hoặc Client Secret", "Password or client secret"), need: true, secret: true, ..FIELD },
+            Field {
+                key: "group",
+                name: ("Nhóm xử lý", "Assignment group"),
+                hint: ("Tên đúng như trong ServiceNow.", "The name as it is in ServiceNow."),
+                ..FIELD
+            },
+            Field {
+                key: "caller",
+                name: ("Người báo", "Caller"),
+                hint: ("Tên đúng như trong ServiceNow. Nhiều nơi bắt buộc có.", "The name as it is in ServiceNow. Many places demand it."),
+                ..FIELD
+            },
+            Field {
+                key: "when",
+                name: ("Tạo phiếu khi nào", "When to make a ticket"),
+                need: true,
+                usual: "major",
+                choices: &[
+                    ("never", ("Chỉ khi có người bấm nút ở sự cố", "Only when somebody presses the button of an incident")),
+                    ("major", ("Tự tạo khi có sự cố lớn", "By itself for a major fault")),
+                    ("every", ("Tự tạo cho mọi sự cố", "By itself for every fault")),
+                ],
+                ..FIELD
+            },
+            Field {
+                key: "after",
+                name: ("Khi có lại kết nối", "When the connection is back"),
+                need: true,
+                usual: "note",
+                choices: &[
+                    ("note", ("Ghi chú vào phiếu, để người đóng phiếu", "Write a note; a person closes the ticket")),
+                    ("resolve", ("Chuyển phiếu sang đã khắc phục", "Set the ticket to resolved")),
+                ],
+                ..FIELD
+            },
+            Field {
+                key: "code",
+                name: ("Mã đóng phiếu", "Close code"),
+                hint: ("Phải có trong danh sách của ServiceNow.", "It has to be in the list of ServiceNow."),
+                need: true,
+                usual: "Solution provided",
+                ..FIELD
             },
         ],
     },
@@ -142,6 +243,9 @@ pub fn check(kind: &Kind, c: &Config) -> std::result::Result<String, Wrong> {
     if c.values().any(|t| t.len() > 2000 || t.contains(['\r', '\n'])) {
         return Err(("Một ô quá dài hoặc có xuống dòng.", "A field is too long or has a line break."));
     }
+    if kind.fields.iter().any(|f| !f.choices.is_empty() && !f.choices.iter().any(|(one, _)| *one == get(f.key))) {
+        return Err(("Hãy chọn một mục trong danh sách.", "Choose one of the list."));
+    }
     match kind.id {
         "mail" => {
             if addresses(get("to")).is_none() || get("from").parse::<Mailbox>().is_err() {
@@ -149,9 +253,6 @@ pub fn check(kind: &Kind, c: &Config) -> std::result::Result<String, Wrong> {
             }
             if get("port").parse::<u16>().unwrap_or(0) == 0 {
                 return Err(("Cổng là một số từ 1 đến 65535.", "The port is a number from 1 to 65535."));
-            }
-            if !["starttls", "tls", "none"].contains(&get("tls")) {
-                return Err(("Hãy chọn cách mã hóa.", "Choose the encryption."));
             }
             if get("user").is_empty() != get("password").is_empty() {
                 return Err(("Tài khoản và mật khẩu phải đi cùng nhau.", "Account and password belong together."));
@@ -166,6 +267,17 @@ pub fn check(kind: &Kind, c: &Config) -> std::result::Result<String, Wrong> {
                 return Err(("Mã của bot không đúng.", "The token of the bot is not right."));
             }
             Ok(get("chat").to_string())
+        }
+        SNOW => {
+            let (safe, host) = host(get("url")).ok_or(("Địa chỉ phải bắt đầu bằng https://.", "The address has to begin with https://."))?;
+            let bare = get("url").split_once("://").is_some_and(|(_, rest)| !rest.trim_end_matches('/').contains(['/', '?', '#']));
+            if !safe || !bare {
+                return Err(("Địa chỉ chỉ gồm https:// và tên máy chủ.", "The address is https:// and the name of the server, nothing more."));
+            }
+            if get("sign") == "basic" && get("user").contains(':') {
+                return Err(("Tên tài khoản không được có dấu hai chấm.", "The name of an account has no colon."));
+            }
+            Ok(host)
         }
         _ => {
             let (safe, host) = host(get("url")).ok_or(("Địa chỉ phải bắt đầu bằng https://.", "The address has to begin with https://."))?;
@@ -194,6 +306,10 @@ pub struct Text {
     pub subject: String,
     pub body: String,
     pub at: i64,
+    /// The mark of the ticket that it is about.
+    pub mark: Option<String>,
+    /// 1 is the whole network, 2 a major fault, 3 any other.
+    pub level: i64,
 }
 
 const PATIENCE: Duration = Duration::from_secs(15);
@@ -204,17 +320,51 @@ const MAIL_PATIENCE: Duration = Duration::from_secs(60);
 pub fn send(kind: &str, c: &Config, proxy: &str, t: &Text) -> Result<Sent> {
     let sent = match kind {
         "mail" => mail(c, t),
+        SNOW => snow::send(c, proxy, t),
         _ => post(kind, c, proxy, t).map(|()| Sent::default()),
     };
-    let clean = |mut why: String| {
-        for f in KINDS.iter().filter(|k| k.id == kind).flat_map(|k| k.fields).filter(|f| f.secret) {
-            if let Some(secret) = c.get(f.key).filter(|s| !s.is_empty()) {
-                why = why.replace(secret.as_str(), "•••");
-            }
+    sent.map(|s| Sent { note: s.note.map(|n| clean(kind, c, n)), ..s }).map_err(|e| base::anyhow!("{}", clean(kind, c, format!("{e:#}"))))
+}
+
+/// How some tickets are now.
+pub fn tickets(c: &Config, proxy: &str, marks: &[String]) -> Result<Vec<(String, snow::Ticket)>> {
+    snow::read(c, proxy, marks).map_err(|e| base::anyhow!("{}", clean(SNOW, c, format!("{e:#}"))))
+}
+
+fn clean(kind: &str, c: &Config, mut why: String) -> String {
+    for f in KINDS.iter().filter(|k| k.id == kind).flat_map(|k| k.fields).filter(|f| f.secret) {
+        if let Some(secret) = c.get(f.key).filter(|s| !s.is_empty()) {
+            why = why.replace(secret.as_str(), "•••");
         }
-        why.chars().take(300).collect::<String>()
-    };
-    sent.map(|s| Sent { note: s.note.map(clean), left: s.left }).map_err(|e| base::anyhow!("{}", clean(format!("{e:#}"))))
+    }
+    why.chars().take(300).collect()
+}
+
+pub fn agent(proxy: &str) -> Result<ureq::Agent> {
+    // Windows says which certificates are good. A redirect is an error: the message goes where it was meant to go, or nowhere.
+    let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
+    let proxy =
+        if proxy.trim().is_empty() { None } else { Some(ureq::Proxy::new(proxy.trim()).map_err(|_| base::anyhow!("the address of the proxy is not right"))?) };
+    Ok(ureq::Agent::config_builder()
+        .timeout_global(Some(PATIENCE))
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .user_agent("sr-ops-center")
+        .tls_config(tls)
+        .proxy(proxy)
+        .build()
+        .new_agent())
+}
+
+/// Why nothing came back. The text of the library may name the address, which may be a key, so only the sort of the error is kept.
+pub fn gone(e: ureq::Error) -> base::Error {
+    match e {
+        ureq::Error::Timeout(_) => base::anyhow!("no answer within {} s", PATIENCE.as_secs()),
+        ureq::Error::HostNotFound => base::anyhow!("the name of the server is not known"),
+        ureq::Error::Io(e) => base::anyhow!("no connection: {e}"),
+        ureq::Error::ConnectProxyFailed(_) => base::anyhow!("the proxy refuses the connection"),
+        e => base::anyhow!("not sent: {e}"),
+    }
 }
 
 fn post(kind: &str, c: &Config, proxy: &str, t: &Text) -> Result<()> {
@@ -231,32 +381,12 @@ fn post(kind: &str, c: &Config, proxy: &str, t: &Text) -> Result<()> {
         }
         _ => (get("url").to_string(), json!({"kind": t.kind, "subject": t.subject, "text": t.body, "at": t.at})),
     };
-    // Windows says which certificates are good. A redirect is an error: the message goes where it was meant to go, or nowhere.
-    let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-    let proxy =
-        if proxy.trim().is_empty() { None } else { Some(ureq::Proxy::new(proxy.trim()).map_err(|_| base::anyhow!("the address of the proxy is not right"))?) };
-    let agent = ureq::Agent::config_builder()
-        .timeout_global(Some(PATIENCE))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .user_agent("sr-ops-center")
-        .tls_config(tls)
-        .proxy(proxy)
-        .build()
-        .new_agent();
+    let agent = agent(proxy)?;
     let mut ask = agent.post(url).header("content-type", "application/json; charset=utf-8");
     if kind == "webhook" && !get("token").is_empty() {
         ask = ask.header("authorization", format!("Bearer {}", get("token")));
     }
-    let answer = match ask.send(body.to_string().as_bytes()) {
-        Ok(a) => a,
-        // The text of the library may name the address, so only the sort of the error is kept.
-        Err(ureq::Error::Timeout(_)) => bail!("no answer within {} s", PATIENCE.as_secs()),
-        Err(ureq::Error::HostNotFound) => bail!("the name of the server is not known"),
-        Err(ureq::Error::Io(e)) => bail!("no connection: {e}"),
-        Err(ureq::Error::ConnectProxyFailed(_)) => bail!("the proxy refuses the connection"),
-        Err(e) => bail!("not sent: {e}"),
-    };
+    let answer = ask.send(body.to_string().as_bytes()).map_err(gone)?;
     let status = answer.status().as_u16();
     if !(200..300).contains(&status) {
         bail!("the other side answers {status}");
@@ -324,7 +454,7 @@ fn mail(c: &Config, t: &Text) -> Result<Sent> {
     match first {
         None => Ok(Sent::default()),
         Some(e) if taken == 0 => Err(e.into()),
-        Some(e) => Ok(Sent { note: Some(format!("not taken: {} ({e})", refused.join(", "))), left }),
+        Some(e) => Ok(Sent { note: Some(format!("not taken: {} ({e})", refused.join(", "))), left, ticket: None }),
     }
 }
 
@@ -341,7 +471,7 @@ mod tests {
     }
 
     fn text() -> Text {
-        Text { kind: "began".into(), subject: "Mất kết nối: Tòa A".into(), body: "3 thiết bị\nTừ 10:32".into(), at: 5 }
+        Text { kind: "began".into(), subject: "Mất kết nối: Tòa A".into(), body: "3 thiết bị\nTừ 10:32".into(), at: 5, mark: None, level: 3 }
     }
 
     /// A server that takes one request, gives it back and answers with this status.
@@ -483,6 +613,31 @@ mod tests {
         assert!(see("webhook", &[("url", "http://10.0.0.5/x"), ("token", "a")]).is_err(), "a token without encryption");
         assert!(see("telegram", &[("token", "1:a/../b"), ("chat", "-5")]).is_err());
         assert_eq!(see("telegram", &[("token", "1:aB_-"), ("chat", "-5")]).unwrap(), "-5");
+        let snow = |more: &[(&'static str, &'static str)]| {
+            let mut c = config(&[
+                ("url", "https://a.example/"),
+                ("sign", "basic"),
+                ("user", "u"),
+                ("password", "p"),
+                ("when", "major"),
+                ("after", "note"),
+                ("code", "x"),
+            ]);
+            c.extend(config(more));
+            check(kind(SNOW).unwrap(), &c)
+        };
+        assert_eq!(snow(&[]).unwrap(), "a.example");
+        for wrong in [
+            ("url", "http://a.example"),
+            ("url", "https://a.example/nav"),
+            ("url", "https://a.example?x"),
+            ("sign", "no"),
+            ("when", ""),
+            ("user", "a:b"),
+            ("password", ""),
+        ] {
+            assert!(snow(&[wrong]).is_err(), "{wrong:?}");
+        }
         let mail = |more: &[(&'static str, &'static str)]| {
             let mut c = config(&[("to", "a@example.com"), ("from", "b@example.com"), ("host", "mail"), ("port", "587"), ("tls", "starttls")]);
             c.extend(config(more));

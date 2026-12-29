@@ -1,8 +1,8 @@
 //! The pages where an administrator says who is told, and sees whether it works.
 
 use crate::{
-    PROXY, SITE, WAIT, open, queue,
-    send::{Config, KINDS, Kind, check, kind, names},
+    EVERY, NEVER, ON, ONLY_MAJOR, PROXY, SITE, SNOW, WAIT, open, queue,
+    send::{Config, KINDS, Kind, Text, check, kind, names},
 };
 use base::{
     Lang, Result, db,
@@ -78,12 +78,15 @@ struct Row {
     lang: String,
     shown: String,
     config: Vec<u8>,
-    only_major: bool,
+    /// EVERY, ONLY_MAJOR or NEVER.
+    least: i64,
     names: bool,
     active: bool,
+    /// Why the tickets could not be read at last.
+    unread: Option<String>,
 }
 
-const WAY: &str = "SELECT id,kind,name,lang,shown,config,only_major,names,active FROM alert_way";
+const WAY: &str = "SELECT id,kind,name,lang,shown,config,only_major,names,active,unread FROM alert_way";
 
 fn one(r: &base::rusqlite::Row) -> base::rusqlite::Result<Row> {
     Ok(Row {
@@ -93,9 +96,10 @@ fn one(r: &base::rusqlite::Row) -> base::rusqlite::Result<Row> {
         lang: r.get(3)?,
         shown: r.get(4)?,
         config: r.get(5)?,
-        only_major: r.get(6)?,
+        least: r.get(6)?,
         names: r.get(7)?,
         active: r.get(8)?,
+        unread: r.get(9)?,
     })
 }
 
@@ -129,6 +133,9 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
             let at = moment(v, at);
             (Mark(Look::Warn, say!(v, "Gửi được một phần, lần cuối {at}", "Works in part, last at {at}")), reason(v, &why))
         }
+        Some((Some(_), None)) if w.unread.is_some() => {
+            (Mark(Look::Warn, say!(v, "Không đọc được trạng thái phiếu", "The state of tickets cannot be read")), reason(v, w.unread.as_deref().unwrap_or("")))
+        }
         Some((Some(at), None)) => {
             let at = moment(v, at);
             (Mark(Look::Good, say!(v, "Gửi được, lần cuối {at}", "Works, last at {at}")), String::new())
@@ -139,7 +146,15 @@ fn state(v: &Visit, w: &Row) -> Result<(Mark, String)> {
 
 /// The reason as it is stored, in the language of the reader. What a server says itself stays as it is.
 fn reason(v: &Visit, why: &str) -> String {
-    const SAID: [(&str, &str); 9] = [
+    const SAID: [(&str, &str); 14] = [
+        ("ServiceNow does not take the account or its password", "ServiceNow không nhận tài khoản hoặc mật khẩu này"),
+        (
+            "ServiceNow does not show the correlation_id of a ticket: the account needs the right to read it",
+            "ServiceNow không cho xem correlation_id của phiếu: tài khoản cần quyền đọc trường này",
+        ),
+        ("ServiceNow answers", "ServiceNow trả lời"),
+        ("the ticket is not there any more", "không còn thấy phiếu này trong ServiceNow"),
+        ("the other side does not answer as ServiceNow does", "địa chỉ này không trả lời như ServiceNow"),
         ("not taken:", "không nhận:"),
         ("this server cannot read what was typed in: type it in again", "máy chủ này không đọc được thông tin đã lưu: hãy nhập lại"),
         ("the other side answers", "nơi nhận trả lời"),
@@ -191,7 +206,11 @@ fn ways(v: &Visit) -> Result<Answer> {
     let mut rows = Vec::new();
     for w in all(v)? {
         let (mark, why) = state(v, &w)?;
-        let what = if w.only_major { say!(v, "Chỉ sự cố lớn", "Major faults only") } else { say!(v, "Mọi sự cố", "Every fault") };
+        let what = match w.least {
+            EVERY => say!(v, "Mọi sự cố", "Every fault"),
+            NEVER => say!(v, "Khi có người bấm nút", "When somebody presses the button"),
+            _ => say!(v, "Chỉ sự cố lớn", "Major faults only"),
+        };
         rows.push(row(&[two(link(&format!("/alert/way/{}", w.id), &w.name), &kind_name(v, &w.kind)), plain(&w.shown), plain(&what), two(mark.html(), &why)]));
     }
     let add: Html = KINDS.iter().map(|k| link_button(&format!("/alert/new?kind={}", k.id), v.lang.pick(k.name))).collect();
@@ -268,7 +287,11 @@ fn way(v: &Visit) -> Result<Answer> {
     let switch = if w.active { ("off", say!(v, "Tắt", "Switch off")) } else { ("on", say!(v, "Bật lại", "Switch on")) };
     let act = html!(
         "<div class=\"row\">{}{}<form method=\"post\" action=\"/alert/remove\" data-ask=\"{}\">{}{}</form></div>",
-        if w.active { small("alert/test", Html::new(), say!(v, "Gửi tin thử", "Send a test")) } else { Html::new() },
+        if w.active {
+            small("alert/test", Html::new(), if w.kind == SNOW { say!(v, "Thử kết nối", "Test the connection") } else { say!(v, "Gửi tin thử", "Send a test") })
+        } else {
+            Html::new()
+        },
         small("alert/switch", hidden("to", switch.0), switch.1),
         ask,
         hidden("id", w.id),
@@ -308,19 +331,15 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
         let (label, hint) = (v.lang.pick(f.name), v.lang.pick(f.hint));
         let label = if f.need { label.to_string() } else { say!(v, "{label} (không bắt buộc)", "{label} (optional)") };
         let now = had.get(f.key).map_or("", String::as_str);
-        fields.push(if f.key == "tls" {
-            let all = [
-                ("starttls".to_string(), v.lang.pick(("STARTTLS (thường dùng)", "STARTTLS (usual)"))),
-                ("tls".to_string(), "TLS"),
-                ("none".to_string(), v.lang.pick(("Không mã hóa, chỉ trong mạng nội bộ", "None, only inside the network"))),
-            ];
-            choice("tls", &label, now, all)
+        let shown = if w.is_none() || f.need && now.is_empty() { f.usual } else { now };
+        fields.push(if !f.choices.is_empty() {
+            choice(f.key, &label, shown, f.choices.iter().map(|(one, name)| (one.to_string(), v.lang.pick(*name))))
         } else if f.secret {
             let keep =
                 if now.is_empty() { String::new() } else { say!(v, " Đã lưu; để trống để giữ nguyên.", " Stored; leave it empty to keep it.") };
             covered(f.key, &label, &format!("{hint}{keep}"))
         } else {
-            field(f.key, &label, if f.key == "port" && now.is_empty() { "587" } else { now }, hint)
+            field(f.key, &label, shown, hint)
         });
     }
     let lang = w.map_or(v.lang.code(), |w| &w.lang);
@@ -334,7 +353,11 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
         ),
         choice("lang", &say!(v, "Ngôn ngữ của tin", "Language of the message"), lang, [("vi".into(), "Tiếng Việt"), ("en".into(), "English")]),
         say!(v, "Nội dung", "Content"),
-        tick("only_major", w.is_some_and(|w| w.only_major), &say!(v, "Chỉ báo sự cố lớn", "Tell about major faults only")),
+        if k.id == SNOW {
+            Html::new()
+        } else {
+            tick("only_major", w.is_some_and(|w| w.least == ONLY_MAJOR), &say!(v, "Chỉ báo sự cố lớn", "Tell about major faults only"))
+        },
         tick("names", w.is_some_and(|w| w.names), &say!(v, "Nêu tên thiết bị trong tin", "Name the devices in the message"))
     );
     let note = say!(
@@ -342,8 +365,18 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
         "Tin nhắn nêu khu vực, số thiết bị và giờ. Nó đi qua dịch vụ bên ngoài, nên chỉ nêu tên thiết bị nếu bạn chọn.",
         "The message names the area, the number of devices and the time. It goes through a service outside, so devices are named only if you choose so."
     );
+    let note = if k.id == SNOW {
+        say!(
+            v,
+            "Mỗi sự cố có một phiếu. Lần thử chỉ đọc bảng incident, không tạo phiếu nào.",
+            "Each incident has one ticket. The test only reads the table incident and makes no ticket."
+        )
+    } else {
+        note
+    };
     let after = match w {
         Some(_) => say!(v, "Lưu", "Save"),
+        None if k.id == SNOW => say!(v, "Lưu và thử kết nối", "Save and test the connection"),
         None => say!(v, "Lưu và gửi tin thử", "Save and send a test"),
     };
     Ok(html!(
@@ -378,17 +411,15 @@ fn merge(k: &Kind, had: &Config, typed: impl Fn(&str) -> String) -> std::result:
     let same = match k.id {
         "mail" => ["host", "port", "tls", "user"].iter().all(|key| had.get(*key) == c.get(*key)),
         "webhook" => c["url"].is_empty() || had.get("url") == c.get("url"),
+        SNOW => ["url", "user", "sign"].iter().all(|key| had.get(*key) == c.get(*key)),
         _ => true,
     };
     for f in k.fields.iter().filter(|f| f.secret) {
         if let (true, Some(old)) = (c[f.key].is_empty(), had.get(f.key).filter(|t| !t.is_empty())) {
             if same {
                 c.insert(f.key.into(), old.clone());
-            } else if k.id == "mail" {
-                return Err((
-                    "Máy chủ thư hoặc tài khoản đã đổi: hãy nhập lại mật khẩu.",
-                    "The mail server or the account changed: type in the password again.",
-                ));
+            } else if k.id == "mail" || k.id == SNOW {
+                return Err(("Máy chủ hoặc tài khoản đã đổi: hãy nhập lại mật khẩu.", "The server or the account changed: type in the password again."));
             }
         }
     }
@@ -411,16 +442,27 @@ fn save(v: &Visit) -> Result<Done> {
     if taken {
         return Err(refuse("Tên này đã được dùng.", "This name is in use."));
     }
+    // With two of them, one incident would have two tickets.
+    if k.id == SNOW && old.is_none() && v.db.query_row("SELECT EXISTS(SELECT 1 FROM alert_way WHERE kind=?1)", [SNOW], |r| r.get::<_, bool>(0))? {
+        return Err(refuse("Đã có một ServiceNow. Hãy sửa hoặc xóa cái đang có.", "There is a ServiceNow already. Change or remove that one."));
+    }
     let had = old.as_ref().and_then(|w| open(&w.config).ok()).unwrap_or_default();
     let config = merge(k, &had, |key| v.sent.get(key).to_string()).map_err(|(vi, en)| refuse(vi, en))?;
     let shown = check(k, &config).map_err(|(vi, en)| refuse(vi, en))?;
     let sealed = secret::seal(&serde_json::to_string(&config)?)?;
-    let (lang, major, named) = (Lang::parse(v.sent.get("lang")).code(), v.sent.get("only_major") == "1", v.sent.get("names") == "1");
+    let least = match config.get("when").map(String::as_str) {
+        Some("every") => EVERY,
+        Some("never") => NEVER,
+        Some(_) => ONLY_MAJOR,
+        None if v.sent.get("only_major") == "1" => ONLY_MAJOR,
+        None => EVERY,
+    };
+    let (lang, named) = (Lang::parse(v.sent.get("lang")).code(), v.sent.get("names") == "1");
     let id = match &old {
         Some(w) => {
             v.db.execute(
                 "UPDATE alert_way SET name=?2,lang=?3,shown=?4,config=?5,only_major=?6,names=?7 WHERE id=?1",
-                params![w.id, name, lang, shown, sealed, major, named],
+                params![w.id, name, lang, shown, sealed, least, named],
             )?;
             // Somebody who was taken out of the list gets nothing any more, also not what still waits.
             let mut waits = v.db.prepare("SELECT id,only FROM alert_message WHERE way=?1 AND only IS NOT NULL AND sent IS NULL AND given_up IS NULL")?;
@@ -436,15 +478,22 @@ fn save(v: &Visit) -> Result<Done> {
         None => {
             v.db.execute(
                 "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![k.id, name, lang, shown, sealed, major, named, v.now],
+                params![k.id, name, lang, shown, sealed, least, named, v.now],
             )?;
             let id = v.db.last_insert_rowid();
             greet(v, id, lang)?;
             id
         }
     };
+    offer(v)?;
     db::audit(v.db, v.now, &v.who.name, if old.is_some() { "alert.change" } else { "alert.add" }, &format!("alert:{id}"), name)?;
     Ok(Done::Go(format!("/alert/way/{id}")))
+}
+
+/// Says to the other modules whether tickets can be made.
+fn offer(v: &Visit) -> Result<()> {
+    let on: bool = v.db.query_row("SELECT EXISTS(SELECT 1 FROM alert_way WHERE kind=?1 AND active)", [SNOW], |r| r.get(0))?;
+    db::set(v.db, ON, if on { "1" } else { "" })
 }
 
 fn try_now(v: &Visit, id: i64) -> Result<()> {
@@ -457,7 +506,8 @@ fn greet(v: &Visit, id: i64, lang: &str) -> Result<()> {
     let both =
         (format!("Tin thử do {who} gửi. Khi có sự cố, tin cũng đến đây."), format!("A test sent by {who}. When something fails, the message comes here too."));
     let lang = Lang::parse(lang);
-    queue(v.db, v.now, id, "test", lang.pick(("SR Ops Center: tin thử", "SR Ops Center: a test")), lang.pick((&both.0, &both.1)))
+    let subject = lang.pick(("SR Ops Center: tin thử", "SR Ops Center: a test")).to_string();
+    queue(v.db, id, &Text { kind: "test".into(), subject, body: lang.pick((&both.0, &both.1)).to_string(), at: v.now, mark: None, level: 3 })
 }
 
 fn known(v: &Visit) -> Result<Row> {
@@ -489,6 +539,7 @@ fn switch(v: &Visit) -> Result<Done> {
         v.db.execute("DELETE FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL", [w.id])?;
         v.db.execute("DELETE FROM alert_told WHERE way=?1", [w.id])?;
         db::audit(v.db, v.now, &v.who.name, if on { "alert.on" } else { "alert.off" }, &format!("alert:{}", w.id), &w.name)?;
+        offer(v)?;
     }
     Ok(Done::Go(format!("/alert/way/{}", w.id)))
 }
@@ -496,6 +547,7 @@ fn switch(v: &Visit) -> Result<Done> {
 fn remove(v: &Visit) -> Result<Done> {
     let w = known(v)?;
     v.db.execute("DELETE FROM alert_way WHERE id=?1", [w.id])?;
+    offer(v)?;
     db::audit(v.db, v.now, &v.who.name, "alert.remove", &format!("alert:{}", w.id), &w.name)?;
     Ok(Done::Go("/alert/ways".into()))
 }

@@ -415,6 +415,71 @@ async fn a_way_to_alert_keeps_its_secret() {
     assert_eq!(post(&s, "admin", "/base/setting-save", "key=alert.site&value=https%3A%2F%2Fops.example").await.status, 200);
 }
 
+const SNOW: &str = "id=0&kind=servicenow&lang=en&url=https%3A%2F%2Fa.example&sign=basic&user=u&password=word-1&group=&caller=&when=never&after=note&code=x";
+
+#[tokio::test]
+async fn one_servicenow_at_most() {
+    let s = site(true, None).await;
+    let r = get(&s, "admin", "/alert/new?kind=servicenow").await;
+    assert!(r.status == 200 && r.body.contains("Solution provided") && !r.body.contains("only_major"));
+    assert_eq!(post(&s, "admin", "/alert/save", &format!("{SNOW}&name=Tickets")).await.status, 200);
+    assert_eq!(s.one("SELECT only_major FROM alert_way"), 2, "only when somebody asks");
+    assert_eq!(post(&s, "admin", "/alert/save", &format!("{SNOW}&name=More")).await.status, 422);
+    let id = s.one("SELECT id FROM alert_way");
+    let save = async |host: &str| {
+        let form = SNOW.replace("id=0", &format!("id={id}")).replace("word-1", "").replace("a.example", host);
+        post(&s, "admin", "/alert/save", &format!("{form}&name=Tickets")).await.status
+    };
+    assert_eq!(save("a.example").await, 200);
+    assert_eq!(save("elsewhere.example").await, 422, "the password does not go to another server");
+    assert!(!get(&s, "admin", &format!("/alert/way/{id}")).await.body.contains("word-1"));
+}
+
+#[tokio::test]
+async fn an_incident_gets_a_ticket() {
+    let s = site(true, Some("ok")).await;
+    assert_eq!(post(&s, "operator", "/incidents/open", "title=Printer&severity=3&ago=0&device=&place=A").await.status, 200);
+    let id = s.one("SELECT id FROM incidents_case WHERE title='Printer'");
+    let page = format!("/incidents/case/{id}");
+    let act = async |who: &str, path: &str, more: &str| post(&s, who, &format!("/incidents/{path}"), &format!("id={id}&{more}")).await.status;
+    let events = |kind: &str| s.one(&format!("SELECT COUNT(*) FROM base_event WHERE kind='{kind}' AND ref='incident:{id}'"));
+    let seen = |number: &str, state: &str| {
+        let data = base::json!({"number": number, "link": "https://a.example/x?y=1", "state": state, "who": "<b>An"});
+        db::event(&s.db(), now(), "ticket.seen", &format!("incident:{id}"), &data).unwrap();
+        read_events(&s);
+    };
+    assert!(!get(&s, "operator", &page).await.body.contains("incidents/ticket"), "there is nothing that makes tickets");
+    assert_eq!(act("operator", "ticket", "").await, 422);
+    assert_eq!(post(&s, "admin", "/alert/save", &format!("{SNOW}&name=Tickets")).await.status, 200);
+    assert!(get(&s, "operator", &page).await.body.contains("incidents/ticket"));
+    assert_eq!(act("reader", "ticket", "").await, 403);
+    assert_eq!(act("operator", "ticket", "").await, 200);
+    assert_eq!(events("incident.ticket"), 1);
+    assert!(get(&s, "reader", &page).await.body.contains("Đang được tạo"));
+    assert_eq!(act("operator", "note", "text=early&too=1").await, 200);
+    assert_eq!(events("incident.note"), 0, "there is no ticket yet");
+    seen("INC0000009", "New");
+    let r = get(&s, "operator", &page).await;
+    for want in ["href=\"https://a.example/x?y=1\"", "INC0000009", "New, &lt;b&gt;An", "name=\"too\""] {
+        assert!(r.body.contains(want), "{want}");
+    }
+    assert!(!r.body.contains("incidents/ticket"), "it has one");
+    assert_eq!(act("operator", "note", "text=ours").await, 200);
+    assert_eq!(events("incident.note"), 0, "without the tick it stays here");
+    assert_eq!(act("operator", "note", "text=theirs&too=1").await, 200);
+    assert_eq!(act("operator", "close", "solution=New+toner&too=1").await, 200);
+    assert_eq!((events("incident.note"), events("incident.resolve")), (1, 1));
+    seen("INC0000009", "Resolved");
+    assert!(get(&s, "reader", &page).await.body.contains("Resolved"), "also after the end");
+    // A number that a person typed in stays.
+    assert_eq!(post(&s, "operator", "/incidents/open", "title=Phone&severity=3&ago=0&device=&place=A").await.status, 200);
+    let other = s.one("SELECT id FROM incidents_case WHERE title='Phone'");
+    assert_eq!(post(&s, "operator", "/incidents/tell", &format!("id={other}&ticket=MY-1")).await.status, 200);
+    db::event(&s.db(), now(), "ticket.seen", &format!("incident:{other}"), &base::json!({"number": "INC1"})).unwrap();
+    read_events(&s);
+    assert_eq!(s.one("SELECT COUNT(*) FROM incidents_case WHERE ticket='MY-1'"), 1);
+}
+
 fn read_events(s: &Site) {
     let base::job::Work::Short(work) = incidents::MODULE.jobs[0].work else { unreachable!() };
     work(&mut s.db(), now()).unwrap();
