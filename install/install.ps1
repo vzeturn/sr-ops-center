@@ -202,8 +202,9 @@ if (-not $update) {
 $drive = Split-Path $Data -Qualifier -ErrorAction SilentlyContinue
 $disk = if ($drive -match '^[A-Za-z]:$') { Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'" }
 if ($disk) {
-    $has = if (Test-Path $Data) { (Get-ChildItem $Data -Filter 'sr-ops-center.db*' -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum } else { 0 }
-    $need = 2GB + 2 * [long]$has
+    $has = [long]0
+    if (Test-Path $Data) { Get-ChildItem $Data -Filter 'sr-ops-center.db*' -File | ForEach-Object { $has += $_.Length } }
+    $need = 2GB + 2 * $has
     if ($disk.FreeSpace -lt $need) { $missing.Add("Space on $drive for the data and a copy of it: $([math]::Round($need / 1GB, 1)) GB, free are $([math]::Round($disk.FreeSpace / 1GB, 1)) GB.") }
 }
 
@@ -250,7 +251,7 @@ function Stop-Product {
     $quiet = 0
     foreach ($i in 1..180) {
         $s = Get-Service $Service -ErrorAction SilentlyContinue
-        $pool = & $appcmd list apppool $Site /text:state
+        $pool = if (& $appcmd list apppool "/name:$Site") { & $appcmd list apppool $Site /text:state }
         if ($s -and "$($s.Status)" -ne 'Stopped') { Stop-Service $Service -NoWait -ErrorAction SilentlyContinue; $quiet = 0 }
         elseif ($pool -and $pool -ne 'Stopped') { & $appcmd stop apppool $Site | Out-Null; $quiet = 0 }
         elseif (Left) {
