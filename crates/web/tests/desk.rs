@@ -978,6 +978,16 @@ async fn a_risk_with_its_actions_controls_and_a_proposal() {
     assert!(!r.body.contains("risk/propose") && !r.body.contains("/risk/edit/"), "a reader sees and changes nothing");
     assert!(get(&s, "reader", "/risk/actions").await.body.contains("Mua UPS"));
     assert!(get(&s, "reader", "/").await.body.contains("Mua UPS"), "it is late, so it stands on the first page");
+    let has = async |path: &str, what: &str| get(&s, "reader", path).await.body.contains(what);
+    assert!(has("/risk/actions?q=mua+binh", "Mua UPS").await && !has("/risk/actions?q=mua+nobody", "Mua UPS").await);
+    assert!(has("/risk/controls?q=phat", "Máy phát").await && !has("/risk/controls?q=mua", "Máy phát").await);
+    // Before controls it was 5 by 4, today it is 2 by 4; it belongs to the function "recover".
+    assert!(has("/risk/list", "/risk/list?l=2&amp;i=4").await && has("/risk/list?map=before", "/risk/list?map=before&amp;l=5&amp;i=4").await);
+    assert!(has("/risk/list?map=before&l=5&i=4", &page).await && !has("/risk/list?l=5&i=4", &page).await);
+    assert!(has("/risk/list", "/risk/list?csf=5&amp;level=med").await);
+    for (q, there) in [("csf=5&level=med", true), ("csf=5&level=high", false), ("csf=2", false), ("csf=none", false)] {
+        assert_eq!(has(&format!("/risk/list?{q}"), &page).await, there, "{q}");
+    }
     // Closed: out of the list, the actions and what is to be done.
     assert_eq!(post(&s, "operator", "/risk/save", &format!("id={id}&status=closed")).await.status, 200);
     assert_eq!(s.one("SELECT closed IS NOT NULL AND closed<>'' FROM risk_item"), 1);
