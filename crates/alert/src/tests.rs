@@ -66,6 +66,29 @@ fn a_fault_is_told_once_after_the_wait_and_so_is_its_end() {
 }
 
 #[test]
+fn a_device_that_was_only_taken_aside_is_not_said_to_be_back() {
+    let mut db = data();
+    let w = way(&db, "a", false, false);
+    for n in 1..=3 {
+        began(&db, T, n, false, &[n * 2, n * 2 + 1]);
+    }
+    read(&mut db, T + MINUTE).unwrap();
+    for (n, back, aside) in [(1, 2, 0), (2, 1, 1), (3, 0, 2)] {
+        tell(&db, T + HOUR + n * SECOND, "fault.ended", n, json!({"ended": T + HOUR, "back": back, "aside": aside}));
+        read(&mut db, T + HOUR + n * SECOND).unwrap();
+    }
+    assert_eq!(
+        said(&db)[3..],
+        [
+            format!("{w} ended Connection is back: Room 1"),
+            format!("{w} aside Connection is partly back: Room 2"),
+            format!("{w} aside No longer watched: Room 3")
+        ]
+    );
+    assert_eq!(one::<i64>(&db, "SELECT (SELECT COUNT(*) FROM alert_fault)+(SELECT COUNT(*) FROM alert_told)"), 0, "nothing stays behind");
+}
+
+#[test]
 fn a_short_loss_disturbs_nobody() {
     let mut db = data();
     way(&db, "a", false, false);
@@ -90,6 +113,53 @@ fn who_wants_only_major_faults_hears_when_one_becomes_major() {
     // A fault that is major from its beginning on is one message.
     began(&db, T + HOUR, 2, true, &[1]);
     read(&mut db, T + 2 * HOUR).unwrap();
+    assert_eq!(said(&db).len(), 5);
+}
+
+#[test]
+fn a_way_can_wait_longer_and_hear_only_of_the_worst() {
+    let mut db = data();
+    let (late, worst) = (way(&db, "late", false, false), way(&db, "worst", false, false));
+    db.execute("UPDATE alert_way SET wait=10 WHERE id=?1", [late]).unwrap();
+    db.execute("UPDATE alert_way SET only_major=?2 WHERE id=?1", params![worst, ONLY_ALL]).unwrap();
+    began(&db, T, 1, true, &[1]);
+    read(&mut db, T + 9 * MINUTE).unwrap();
+    assert!(said(&db).is_empty(), "one waits ten minutes, the other does not care");
+    read(&mut db, T + 10 * MINUTE).unwrap();
+    assert_eq!(said(&db), [format!("{late} major Major fault: Room 1")]);
+    tell(&db, T + HOUR, "fault.major", 1, json!({"place": "House", "everything": true}));
+    read(&mut db, T + HOUR).unwrap();
+    assert_eq!(said(&db)[1..], [format!("{worst} major Major fault: the whole network")]);
+}
+
+#[test]
+fn a_way_for_some_buildings_hears_of_no_other() {
+    let mut db = data();
+    devices(&db, 1);
+    db.execute_batch(
+        "INSERT INTO base_site(id,name) VALUES(2,'B'); INSERT INTO base_zone(id,site,name) VALUES(2,2,'y');
+         INSERT INTO base_asset(id,zone,name,address,created) VALUES(2,2,'other','10.0.1.1',0)",
+    )
+    .unwrap();
+    let w = way(&db, "a", false, false);
+    db.execute("UPDATE alert_way SET sites='[2]' WHERE id=?1", [w]).unwrap();
+    began(&db, T, 1, false, &[1]);
+    began(&db, T, 2, false, &[2]);
+    read(&mut db, T + MINUTE).unwrap();
+    assert_eq!(said(&db), [format!("{w} began Connection lost: Room 2")]);
+    // The fault grows into the building it is for.
+    tell(&db, T + 2 * MINUTE, "fault.more", 1, json!({"assets": [2]}));
+    read(&mut db, T + 3 * MINUTE).unwrap();
+    assert_eq!(said(&db)[1..], [format!("{w} began Connection lost: Room 1")]);
+    // Everything lost concerns everybody, and so does a device that nobody knows.
+    tell(&db, T + HOUR, "fault.began", 3, json!({"began": T + HOUR, "place": "x", "major": true, "everything": true, "assets": [1]}));
+    began(&db, T + HOUR, 4, false, &[99]);
+    read(&mut db, T + 2 * HOUR).unwrap();
+    assert_eq!(said(&db).len(), 4);
+    // With its building gone it hears of all rather than of nothing.
+    db.execute("UPDATE alert_way SET sites='[77]' WHERE id=?1", [w]).unwrap();
+    began(&db, T + 3 * HOUR, 5, false, &[1]);
+    read(&mut db, T + 4 * HOUR).unwrap();
     assert_eq!(said(&db).len(), 5);
 }
 

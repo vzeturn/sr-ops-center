@@ -27,11 +27,21 @@ pub struct Asset {
     pub behind: Option<i64>,
     pub critical: bool,
     pub maint: Option<(i64, i64)>,
+    /// Since when nobody asks it any more, until a person says so.
+    pub paused: Option<i64>,
+    /// Seconds between two questions, when it is not the general value.
+    pub every: Option<i64>,
+    /// So many questions without an answer are a loss, when it is not the general value.
+    pub misses: Option<u32>,
 }
+
+/// What a person may enter as the pace of one device, in seconds, and as the number of misses.
+pub const EVERY: std::ops::RangeInclusive<i64> = 5..=3600;
+pub const MISSES: std::ops::RangeInclusive<i64> = 1..=20;
 
 impl Asset {
     pub fn in_maintenance(&self, now: i64) -> bool {
-        self.maint.is_some_and(|(from, until)| from <= now && now < until)
+        self.paused.is_some() || self.maint.is_some_and(|(from, until)| from <= now && now < until)
     }
 }
 
@@ -54,10 +64,22 @@ impl Park {
             .query_map([], |r| Ok(Zone { id: r.get(0)?, site: r.get(1)?, name: r.get(2)? }))?
             .collect::<Result<_, _>>()?;
         let assets = db
-            .prepare_cached("SELECT a.id,a.zone,z.site,a.address,a.kind,a.behind,a.critical,a.maint_from,a.maint_until FROM base_asset a JOIN base_zone z ON z.id=a.zone WHERE a.removed IS NULL ORDER BY a.id")?
+            .prepare_cached("SELECT a.id,a.zone,z.site,a.address,a.kind,a.behind,a.critical,a.maint_from,a.maint_until,a.paused,a.every,a.misses FROM base_asset a JOIN base_zone z ON z.id=a.zone WHERE a.removed IS NULL ORDER BY a.id")?
             .query_map([], |r| {
                 let maint = r.get::<_, Option<i64>>(7)?.map(|f| Ok::<_, rusqlite::Error>((f, r.get::<_, Option<i64>>(8)?.unwrap_or(i64::MAX)))).transpose()?;
-                Ok(Asset { id: r.get(0)?, zone: r.get(1)?, site: r.get(2)?, address: r.get(3)?, kind: r.get(4)?, behind: r.get(5)?, critical: r.get(6)?, maint })
+                Ok(Asset {
+                    id: r.get(0)?,
+                    zone: r.get(1)?,
+                    site: r.get(2)?,
+                    address: r.get(3)?,
+                    kind: r.get(4)?,
+                    behind: r.get(5)?,
+                    critical: r.get(6)?,
+                    maint,
+                    paused: r.get(9)?,
+                    every: r.get(10)?,
+                    misses: r.get(11)?,
+                })
             })?
             .collect::<Result<_, _>>()?;
         Ok(Park { sites, zones, assets })

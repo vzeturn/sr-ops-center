@@ -21,7 +21,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "monitor",
     name: ("Giám sát", "Monitoring"),
-    migrations: &[TABLES, PAST, OF_FAULT, WHY],
+    migrations: &[TABLES, PAST, OF_FAULT, WHY, REST],
     wall: Some(Part {
         pages: &[
             Page { id: "infra", name: pages::INFRA, usual: true, build: pages::infra },
@@ -58,6 +58,12 @@ CREATE TABLE monitor_past(asset INTEGER NOT NULL, began INTEGER NOT NULL, ended 
 
 /// Why the last look brought no answer, in one word.
 const WHY: &str = "ALTER TABLE monitor_state ADD COLUMN why TEXT NOT NULL DEFAULT '';";
+
+/// Time in which a device was not measured because somebody said so: maintenance or a pause.
+const REST: &str = "
+CREATE TABLE monitor_rest(asset INTEGER NOT NULL, began INTEGER NOT NULL, ended INTEGER, PRIMARY KEY(asset, began)) STRICT, WITHOUT ROWID;
+CREATE INDEX monitor_rest_ended ON monitor_rest(ended);
+";
 
 const TABLES: &str = "
 CREATE TABLE monitor_state(

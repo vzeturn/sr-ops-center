@@ -135,6 +135,12 @@ pub fn local(ms: i64) -> DateTime<Local> {
     Local.timestamp_millis_opt(ms).single().unwrap_or_else(Local::now)
 }
 
+/// A day and time as a form sends it, "2026-12-28T22:00", by the clock of the server.
+pub fn parse_local(text: &str) -> Option<i64> {
+    let at = ["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"].iter().find_map(|form| chrono::NaiveDateTime::parse_from_str(text, form).ok())?;
+    Local.from_local_datetime(&at).earliest().map(|t| t.timestamp_millis())
+}
+
 /// Start of the local day, `back` days before the day of `ms`.
 pub fn day_start(ms: i64, back: i64) -> i64 {
     let day = local(ms).date_naive() - chrono::Days::new(back as u64);

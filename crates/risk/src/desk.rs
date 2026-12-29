@@ -2,7 +2,7 @@
 
 use crate::{
     LEVELS, Level, Register,
-    book::{self, ACTIONS, ALL, By, CONTROLS, Did, Field, Kind, Outcome, RISKS, Row, Thing, one, rows, save, word},
+    book::{self, ACTIONS, ALL, By, CONTROLS, CSF, Did, Field, Kind, Outcome, RISKS, Row, Thing, one, rows, save, word},
     register::Due,
 };
 use base::{
@@ -127,6 +127,8 @@ fn chosen(v: &Visit, r: &Register) -> Result<Vec<(i64, Row)>> {
     let words = fold(v.sent.get("q"));
     let level = v.sent.get("level");
     let field: Option<(i64, i64)> = v.sent.get("l").parse().ok().zip(v.sent.get("i").parse().ok());
+    let (l_key, i_key) = if before(v) { ("il", "ii") } else { ("rl", "ri") };
+    let csf = v.sent.get("csf");
     let mut all = rows(v.db, &RISKS, "1 ORDER BY t.code", "")?;
     all.retain(|(_, x)| {
         let at = score(x, "rl", "ri");
@@ -136,7 +138,8 @@ fn chosen(v: &Visit, r: &Register) -> Result<Vec<(i64, Row)>> {
             "all" => true,
             _ => x["status"] != "closed",
         }) && (level.is_empty() || r.level(at).class() == level)
-            && field.is_none_or(|f| f == at)
+            && field.is_none_or(|f| f == score(x, l_key, i_key))
+            && (csf.is_empty() || x["csf"] == csf || csf == NO_CSF && x["csf"].is_empty())
             && (words.is_empty() || {
                 let text = text();
                 words.split(' ').all(|w| text.contains(w))
@@ -149,8 +152,64 @@ fn chosen(v: &Visit, r: &Register) -> Result<Vec<(i64, Row)>> {
     Ok(all)
 }
 
+/// The map shows the risks as they were before controls instead of as they are today.
+fn before(v: &Visit) -> bool {
+    v.sent.get("map") == "before"
+}
+
+/// A risk that names no function of the framework.
+const NO_CSF: &str = "none";
+
+/// Open risks by the function of the framework and by level. None names one: nothing to show.
+fn functions(v: &Visit, r: &Register) -> Html {
+    if r.open().all(|i| i.csf.is_none()) {
+        return Html::new();
+    }
+    let mut heads = vec![say!(v, "Chức năng", "Function")];
+    heads.extend(Level::ALL.iter().map(|l| level_name(v, *l).to_string()));
+    let all = CSF.iter().enumerate().map(|(n, (key, name))| (Some(n), *key, v.lang.pick(*name).to_string()));
+    let lines = all
+        .chain([(None, NO_CSF, say!(v, "Chưa ghi", "Not said"))])
+        .filter(|(n, ..)| n.is_some() || r.open().any(|i| i.csf.is_none()))
+        .map(|(n, key, name)| {
+            let mut cells = vec![plain(&name)];
+            cells.extend(Level::ALL.iter().map(|level| match r.open().filter(|i| i.csf == n && r.level(i.after) == *level).count() {
+                0 => plain("–"),
+                many => link(&format!("/risk/list?{}", query(&[("csf", key), ("level", level.class())])), &many.to_string()),
+            }));
+            row(&cells)
+        })
+        .collect();
+    card(
+        &say!(v, "Rủi ro chưa đóng theo chức năng NIST CSF", "Risks not closed by NIST CSF function"),
+        table(&heads.iter().map(String::as_str).collect::<Vec<_>>(), lines, ""),
+    )
+}
+
+/// The rows in which every word is found, as the box above the table asks.
+fn found(v: &Visit, all: &mut Vec<(i64, Row)>, keys: &[&str]) {
+    let words = fold(v.sent.get("q"));
+    if !words.is_empty() {
+        all.retain(|(_, x)| {
+            let text = fold(&keys.iter().map(|k| x[*k].as_str()).collect::<Vec<_>>().join(" "));
+            words.split(' ').all(|w| text.contains(w))
+        });
+    }
+}
+
+fn find_box(v: &Visit, state: &str) -> Html {
+    html!(
+        "<form method=\"get\" class=\"inline\"><div>{}</div>{}{}</form>",
+        field("q", &say!(v, "Tìm", "Find"), v.sent.get("q"), ""),
+        if state.is_empty() { Html::new() } else { hidden("state", state) },
+        button(&say!(v, "Lọc", "Filter"), false)
+    )
+}
+
 fn map(v: &Visit, r: &Register) -> Html {
-    let counts = r.map(|i| i.after);
+    let past = before(v);
+    let counts = r.map(if past { |i| i.before } else { |i| i.after });
+    let which = if past { "map=before&" } else { "" };
     let body: Html = (1..=5)
         .rev()
         .map(|l| {
@@ -163,7 +222,7 @@ fn map(v: &Visit, r: &Register) -> Html {
                         _ => "ok",
                     };
                     let inside = match counts.get(&(l, i)) {
-                        Some(n) => link(&format!("/risk/list?l={l}&i={i}"), &n.to_string()),
+                        Some(n) => link(&format!("/risk/list?{which}l={l}&i={i}"), &n.to_string()),
                         None => Html::new(),
                     };
                     html!("<td class=\"{}\">{}</td>", class, inside)
@@ -173,15 +232,21 @@ fn map(v: &Visit, r: &Register) -> Html {
         })
         .collect();
     let foot: Html = (1..=5).map(|i| html!("<th scope=\"col\">{}</th>", i.to_string())).collect();
+    let other = if past {
+        link("/risk/list", &say!(v, "Xem mức hiện nay", "Show the level of today"))
+    } else {
+        link("/risk/list?map=before", &say!(v, "Xem mức trước kiểm soát", "Show the level before controls"))
+    };
     html!(
-        "<table class=\"map\"><tbody>{}</tbody><tfoot><tr><td></td>{}</tr></tfoot></table><p class=\"sub\">{}</p>",
+        "<table class=\"map\"><tbody>{}</tbody><tfoot><tr><td></td>{}</tr></tfoot></table><p class=\"sub\">{} {}</p>",
         body,
         foot,
         say!(
             v,
             "Dọc: khả năng xảy ra. Ngang: tác động. Bấm vào số để xem các rủi ro đó.",
             "Up: likelihood. Across: impact. Choose a number to see those risks."
-        )
+        ),
+        other
     )
 }
 
@@ -246,7 +311,16 @@ fn list(v: &Visit) -> Result<Answer> {
         .map(|(id, x)| {
             row(&[
                 level_mark(v, &r, score(x, "rl", "ri")),
-                two(risk_link(*id, x), &[x["code"].as_str(), &x["area"]].iter().filter(|t| !t.is_empty()).copied().collect::<Vec<_>>().join(" · ")),
+                level_mark(v, &r, score(x, "il", "ii")),
+                two(
+                    risk_link(*id, x),
+                    &[x["code"].as_str(), &word(v.lang, named(&RISKS, "domain"), &x["domain"]), &x["area"]]
+                        .iter()
+                        .filter(|t| !t.is_empty())
+                        .copied()
+                        .collect::<Vec<_>>()
+                        .join(" · "),
+                ),
                 plain(&x["owner"]),
                 plain(&word(v.lang, named(&RISKS, "status"), &x["status"])),
                 day_cell(v, &x["review"], x["status"] != "closed"),
@@ -276,6 +350,7 @@ fn list(v: &Visit) -> Result<Answer> {
     .collect();
     let heads = [
         say!(v, "Mức hiện nay", "Level today"),
+        say!(v, "Trước kiểm soát", "Before controls"),
         say!(v, "Rủi ro", "Risk"),
         say!(v, "Người chịu trách nhiệm", "Owner"),
         say!(v, "Trạng thái", "State"),
@@ -298,9 +373,17 @@ fn list(v: &Visit) -> Result<Answer> {
         sub: plain(&say!(v, "Đang hiện {n} rủi ro, mức cao nhất ở trên", "Showing {n} risks, the highest level first")),
         right,
         body: html!(
-            "<div class=\"grid g2\">{}{}</div><section class=\"card\">{}</section><section class=\"card\">{}</section>",
-            card(&say!(v, "Bản đồ rủi ro hiện nay", "The map of today"), map(v, &r)),
+            "<div class=\"grid g2\">{}<div>{}{}</div></div><section class=\"card\">{}</section><section class=\"card\">{}</section>",
+            card(
+                &if before(v) {
+                    say!(v, "Bản đồ rủi ro trước kiểm soát", "The map before controls")
+                } else {
+                    say!(v, "Bản đồ rủi ro hiện nay", "The map of today")
+                },
+                map(v, &r)
+            ),
             card(&say!(v, "Con số chính", "Main numbers"), html!("<div class=\"now\">{}</div>", numbers)),
+            functions(v, &r),
             find,
             table(&heads.each_ref().map(String::as_str), lines, &nothing)
         ),
@@ -370,7 +453,8 @@ fn actions(v: &Visit) -> Result<Answer> {
     let closed = v.sent.get("state") == "all";
     let which =
         if closed { "1" } else { "t.status NOT IN ('done','cancelled') AND EXISTS(SELECT 1 FROM risk_item i WHERE i.id=t.risk AND i.status<>'closed')" };
-    let all = rows(v.db, &ACTIONS, &format!("{which} ORDER BY t.due IS NULL,t.due,t.code"), "")?;
+    let mut all = rows(v.db, &ACTIONS, &format!("{which} ORDER BY t.due IS NULL,t.due,t.code"), "")?;
+    found(v, &mut all, &["code", "title", "risk", "assignee", "notes"]);
     let n = all.len();
     let (to, name) = if closed {
         ("/risk/actions", say!(v, "Chỉ việc chưa xong", "Only what is open"))
@@ -386,7 +470,8 @@ fn actions(v: &Visit) -> Result<Answer> {
         }),
         right: link_button(to, &name),
         body: html!(
-            "<section class=\"card\">{}</section>",
+            "<section class=\"card\">{}</section><section class=\"card\">{}</section>",
+            find_box(v, v.sent.get("state")),
             table(&action_heads(v).each_ref().map(String::as_str), action_rows(v, &all, true), &say!(v, "Không có việc nào.", "No actions."))
         ),
         ..Page::default()
@@ -394,7 +479,8 @@ fn actions(v: &Visit) -> Result<Answer> {
 }
 
 fn controls(v: &Visit) -> Result<Answer> {
-    let all = rows(v.db, &CONTROLS, "EXISTS(SELECT 1 FROM risk_item i WHERE i.id=t.risk AND i.status<>'closed') ORDER BY TRIM(t.evidence)<>'',t.code", "")?;
+    let mut all = rows(v.db, &CONTROLS, "EXISTS(SELECT 1 FROM risk_item i WHERE i.id=t.risk AND i.status<>'closed') ORDER BY TRIM(t.evidence)<>'',t.code", "")?;
+    found(v, &mut all, &["code", "title", "risk", "evidence"]);
     let (n, proven) = (all.len(), all.iter().filter(|(_, x)| !x["evidence"].is_empty()).count());
     Ok(Answer::Page(Page {
         title: say!(v, "Biện pháp kiểm soát", "Controls"),
@@ -404,7 +490,8 @@ fn controls(v: &Visit) -> Result<Answer> {
             "{n} controls of risks that are not closed, {proven} with evidence"
         )),
         body: html!(
-            "<section class=\"card\">{}</section>",
+            "<section class=\"card\">{}</section><section class=\"card\">{}</section>",
+            find_box(v, ""),
             table(&control_heads(v).each_ref().map(String::as_str), control_rows(v, &all, true), &say!(v, "Chưa có biện pháp nào.", "No controls yet."))
         ),
         ..Page::default()

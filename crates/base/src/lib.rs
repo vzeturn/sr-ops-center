@@ -1,5 +1,6 @@
 //! The base every module stands on. It holds a list of descriptions and knows no module by name.
 
+mod arrange;
 pub mod asset;
 mod auditor;
 mod brand;
@@ -20,6 +21,7 @@ pub mod text;
 pub mod user;
 pub mod wall;
 pub mod web;
+mod work;
 
 pub use anyhow::{Error, Result, anyhow, bail};
 pub use desk::refuse;

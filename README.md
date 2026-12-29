@@ -18,13 +18,14 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Sign-in with the Windows account; roles for reading, working and administering; an emergency key | works |
 | Wall pages for a TV: infrastructure, connections, stability, incidents, risks, today. Every TV has an address of its own that only reads | works |
 | Monitoring by ping, by port and by web page, faults grouped by the device in front, availability by month | works |
-| Trends of a day, a week or a month against the time before; incidents and risks month by month | works |
+| Trends of an hour, a day, a week or a month against the time before, by building, area and device; incidents and risks month by month | works |
+| Maintenance planned ahead for many devices, a pause for one, an own pace of asking for the few that need it | works |
 | A map of the network that shows where a loss begins and what it takes with it | works |
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
-| Incidents from faults and by hand, with steps, limits and solutions | works |
+| Incidents from faults and by hand, four levels with limits, handed to a person, with steps and solutions; a list for Excel by month | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |
-| Alerts by e-mail, Microsoft Teams, Telegram and webhook, told once and after a wait | works |
+| Alerts by e-mail, Microsoft Teams, Telegram and webhook, told once and after a wait; each way for its levels and buildings | works |
 | Tickets in ServiceNow: one for each incident, made by itself or by a button, with state and assignee shown here | works; proven against a stand-in, not yet against a real ServiceNow |
 | A page for auditors: who may do what, what leaves the server, what is kept | works |
 | Name and logo of the organisation on every page | works |

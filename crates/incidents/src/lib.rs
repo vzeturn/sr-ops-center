@@ -8,13 +8,14 @@ use base::{
     Ctx, MINUTE, Module, Result, SECOND, db,
     job::{self, Event, Job, Work},
     rusqlite::{Connection, OptionalExtension, params},
+    text::fold,
     wall::{Page, Part},
 };
 
 pub const MODULE: Module = Module {
     id: "incidents",
     name: ("Sự cố", "Incidents"),
-    migrations: &[TABLES, STORY, TICKET],
+    migrations: &[TABLES, STORY, TICKET, LOW],
     wall: Some(Part {
         pages: &[Page { id: "response", name: pages::NAME, usual: true, build: pages::response }],
         script: include_str!("../static/wall.js"),
@@ -30,7 +31,9 @@ pub const MODULE: Module = Module {
 };
 
 /// Minutes until somebody has taken an incident and until it is over, from the most urgent to the least.
-pub const LIMITS: (&str, &str) = ("incidents.limits", "15:240,30:480,240:1440");
+pub const LIMITS: (&str, &str) = ("incidents.limits", "15:240,30:480,240:1440,480:4320");
+/// Kinds of device, with commas, whose loss alone is an incident of the lowest level.
+pub const LOW_KINDS: &str = "incidents.low_kinds";
 
 const TABLES: &str = "
 CREATE TABLE incidents_case(
@@ -63,12 +66,25 @@ ALTER TABLE incidents_case ADD COLUMN ticket_asked INTEGER;
 ALTER TABLE incidents_case ADD COLUMN ticket_closed INTEGER NOT NULL DEFAULT 0;
 ";
 
+/// The fourth level is a mark beside the third, so that the table does not have to be built again.
+/// `guessed`: the program it came from did not run when it ended.
+const LOW: &str = "
+ALTER TABLE incidents_case ADD COLUMN low INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE incidents_case ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0;
+";
+
 /// What an incident without a fault is called in events.
 const BY_HAND: &str = "incident:";
 
 pub const URGENT: i64 = 1;
 pub const HIGH: i64 = 2;
 pub const NORMAL: i64 = 3;
+pub const LOWEST: i64 = 4;
+
+/// How a level stands in the table: the severity and the mark.
+fn stored(level: i64) -> (i64, bool) {
+    (level.min(NORMAL), level == LOWEST)
+}
 
 fn read(db: &mut Connection, _now: i64) -> Result<()> {
     job::events(db, "incidents.read", on_event)
@@ -90,12 +106,16 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                 params![e.reference, place, severity, number("began")],
             )?;
             devices(db, e)?;
+            weigh(db, &e.reference)?;
         }
-        "fault.more" => devices(db, e)?,
+        "fault.more" => {
+            devices(db, e)?;
+            weigh(db, &e.reference)?;
+        }
         "fault.major" => {
             // A level that a person chose stays.
             db.execute(
-                "UPDATE incidents_case SET severity=CASE WHEN level_by IS NULL THEN MIN(severity,?2) ELSE severity END,place=?3 WHERE ref=?1",
+                "UPDATE incidents_case SET severity=CASE WHEN level_by IS NULL THEN MIN(severity,?2) ELSE severity END,low=CASE WHEN level_by IS NULL THEN 0 ELSE low END,place=?3 WHERE ref=?1",
                 params![e.reference, severity.min(HIGH), place],
             )?;
         }
@@ -103,7 +123,7 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
             let into = e.data["into"].as_str().unwrap_or("");
             // What people did for one of them was done for both.
             db.execute(
-                "UPDATE incidents_case AS a SET began=MIN(a.began,b.began), severity=MIN(a.severity,b.severity),
+                "UPDATE incidents_case AS a SET began=MIN(a.began,b.began), severity=MIN(a.severity,b.severity), low=MIN(a.low,b.low),
                    taken_by=CASE WHEN a.taken IS NULL THEN b.taken_by ELSE a.taken_by END, taken=COALESCE(a.taken,b.taken),
                    told_by=CASE WHEN a.told IS NULL THEN b.told_by ELSE a.told_by END, told=COALESCE(a.told,b.told)
                  FROM incidents_case AS b WHERE a.ref=?1 AND b.ref=?2",
@@ -153,7 +173,14 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
             )?;
         }
         "fault.ended" => {
-            db.execute("UPDATE incidents_case SET ended=MAX(began,?2) WHERE ref=?1 AND ended IS NULL", params![e.reference, number("ended")])?;
+            let ended = db.execute("UPDATE incidents_case SET ended=MAX(began,?2) WHERE ref=?1 AND ended IS NULL", params![e.reference, number("ended")])?;
+            // Some did not answer again: people paused them, took them out or put them into maintenance.
+            if let (1, n @ 1..) = (ended, e.data["aside"].as_i64().unwrap_or(0)) {
+                db.execute(
+                    "INSERT INTO incidents_note(incident,at,who,kind,text) SELECT id,ended,'','aside',?2 FROM incidents_case WHERE ref=?1",
+                    params![e.reference, n.to_string()],
+                )?;
+            }
         }
         _ => {}
     }
@@ -170,6 +197,23 @@ fn devices(db: &Connection, e: &Event) -> Result<()> {
     for asset in e.data["assets"].as_array().into_iter().flatten().filter_map(base::Value::as_i64) {
         db.execute("INSERT OR IGNORE INTO incidents_device SELECT id,?2 FROM incidents_case WHERE ref=?1", params![e.reference, asset])?;
     }
+    Ok(())
+}
+
+/// A normal incident of nothing but devices of the kinds of [`LOW_KINDS`] is of the lowest level, unless a person chose one.
+fn weigh(db: &Connection, reference: &str) -> Result<()> {
+    let low: Vec<String> = db::setting(db, LOW_KINDS)?.unwrap_or_default().split([',', ';']).map(fold).filter(|k| !k.is_empty()).collect();
+    let kinds: Vec<String> = if low.is_empty() {
+        vec![]
+    } else {
+        db.prepare_cached(
+            "SELECT DISTINCT a.kind FROM incidents_device d JOIN incidents_case k ON k.id=d.incident JOIN base_asset a ON a.id=d.asset WHERE k.ref=?1",
+        )?
+        .query_map([reference], |r| r.get(0))?
+        .collect::<base::rusqlite::Result<_>>()?
+    };
+    let is_low = !kinds.is_empty() && kinds.iter().all(|k| low.contains(&fold(k)));
+    db.execute("UPDATE incidents_case SET low=(?2 AND severity=?3) WHERE ref=?1 AND level_by IS NULL", params![reference, is_low, NORMAL])?;
     Ok(())
 }
 
@@ -211,10 +255,10 @@ impl Case {
     }
 }
 
-const FIELDS: &str = "severity,began,taken,told,ended";
+const FIELDS: &str = "MIN(severity+low,4),began,taken,told,ended";
 
 /// Milliseconds until an incident of each severity should be taken, and until it should be over.
-type Limits = ([i64; 3], [i64; 3]);
+type Limits = ([i64; 4], [i64; 4]);
 
 fn parse_limits(text: &str) -> Option<Limits> {
     let all: Vec<[i64; 2]> = text
@@ -225,8 +269,13 @@ fn parse_limits(text: &str) -> Option<Limits> {
             Some([minutes(take)?, minutes(end)?])
         })
         .collect::<Option<_>>()?;
-    let [a, b, c] = all[..] else { return None };
-    Some(([a[0], b[0], c[0]], [a[1], b[1], c[1]]))
+    // Before there was a fourth level, three were entered; the last one goes for both.
+    let (a, b, c, d) = match all[..] {
+        [a, b, c] => (a, b, c, c),
+        [a, b, c, d] => (a, b, c, d),
+        _ => return None,
+    };
+    Some(([a[0], b[0], c[0], d[0]], [a[1], b[1], c[1], d[1]]))
 }
 
 fn limits(db: &Connection) -> Result<Limits> {
@@ -239,7 +288,7 @@ fn cases(c: &Ctx, which: &str, values: impl base::rusqlite::Params) -> Result<Ve
     let mut all = c.db.prepare_cached(&format!("SELECT {FIELDS} FROM incidents_case WHERE {which}"))?;
     let rows = all.query_map(values, |r| {
         let (severity, began): (i64, i64) = (r.get(0)?, r.get(1)?);
-        Ok(Case { severity, began, taken: r.get(2)?, told: r.get(3)?, ended: r.get(4)?, due: began + limits[(severity - 1).clamp(0, 2) as usize] })
+        Ok(Case { severity, began, taken: r.get(2)?, told: r.get(3)?, ended: r.get(4)?, due: began + limits[(severity - 1).clamp(0, 3) as usize] })
     })?;
     Ok(rows.collect::<base::rusqlite::Result<_>>()?)
 }

@@ -26,6 +26,7 @@ pub const DESK: Part = Part {
         View { path: "fault", menu: None, need: Role::Reader, build: fault },
         View { path: "report", menu: Some(("Báo cáo sẵn sàng", "Availability")), need: Role::Reader, build: report },
         View { path: "trend", menu: Some(("Xu hướng", "Trends")), need: Role::Reader, build: crate::trend::trend },
+        View { path: "device", menu: None, need: Role::Reader, build: crate::trend::device },
         View { path: "export", menu: None, need: Role::Reader, build: export },
     ],
     figures: Some(for_overview),
@@ -56,6 +57,8 @@ pub const DESK: Part = Part {
 
 /// Months that can be chosen; the measurements of the hours are kept as long.
 const MONTHS: u32 = 13;
+/// So many losses in one month make a device unstable.
+const OFTEN: i64 = 3;
 const DEVICE: (&str, &str) = ("thiết bị", "device");
 
 /// The names of the devices. The pages of a wall never have them, so the park does not carry them.
@@ -103,6 +106,7 @@ fn reason(v: &Visit, why: &str) -> String {
 /// The state of a device now. One that is asked but never answered well may have a wrong address; that is not the same as no data.
 fn mark_of(v: &Visit, n: &Now, a: &base::asset::Asset) -> Mark {
     match n.mark(a) {
+        State::Maint if a.paused.is_some() => Mark(Look::Quiet, say!(v, "Tạm dừng", "Paused")),
         State::Wait if !n.state[&a.id].why.is_empty() => Mark(Look::Quiet, say!(v, "Chưa trả lời lần nào", "Never answered yet")),
         state => word(v, state),
     }
@@ -112,7 +116,7 @@ pub fn device_link(id: i64, name: &str) -> Html {
     link(&format!("/base/device/{id}"), name)
 }
 
-fn target(v: &Visit) -> Result<f64> {
+pub fn target(v: &Visit) -> Result<f64> {
     Ok(db::setting_or(v.db, TARGET.0, TARGET.1)?.clamp(50.0, 100.0) / 100.0)
 }
 
@@ -152,7 +156,7 @@ fn now(v: &Visit) -> Result<Answer> {
             let from = match n.mark(a) {
                 State::Bad => since.get(&a.id).copied(),
                 State::Slow => n.state[&a.id].slow_since,
-                _ => a.maint.map(|m| m.0),
+                _ => a.paused.or(a.maint.map(|m| m.0)),
             };
             let last = &n.state[&a.id];
             row(&[
@@ -303,6 +307,14 @@ pub fn percent(v: &Visit, m: Month) -> String {
     m.share().map_or_else(|| "–".into(), |s| v.lang.percent(s))
 }
 
+/// How often a device was lost. One that comes and goes needs another repair than one that is away for long.
+fn times(v: &Visit, n: i64) -> Html {
+    if n < OFTEN {
+        return plain(&n.to_string());
+    }
+    html!("{} {}", n, Mark(Look::Warn, say!(v, "Chập chờn", "Unstable")).html())
+}
+
 fn report(v: &Visit) -> Result<Answer> {
     let (r, goal) = (chosen(v)?, target(v)?);
     let total = r.all.iter().fold(Month::default(), |a, e| a.add(e.m));
@@ -341,7 +353,7 @@ fn report(v: &Visit) -> Result<Answer> {
                 two(device_link(e.id, &e.name), &format!("{}, {}", e.zone, e.site)),
                 state(e.m),
                 plain(&if e.m.lost > 0 { v.lang.span(e.m.lost) } else { "–".into() }),
-                plain(&e.m.losses.to_string()),
+                times(v, e.m.losses),
                 plain(&v.lang.percent((e.m.measured as f64 / length as f64).min(1.0))),
             ])
         })
@@ -391,8 +403,8 @@ fn report(v: &Visit) -> Result<Answer> {
         "<p class=\"sub\">{}</p>",
         say!(
             v,
-            "Chỉ tính thời gian có đo. Bảo trì và lúc phần mềm không chạy không tính là mất kết nối.",
-            "Only the time that was measured counts. Maintenance and the time in which the software did not run are not a loss."
+            "Chỉ tính thời gian có đo: không tính lúc bảo trì, lúc tạm dừng và lúc phần mềm không chạy.",
+            "Only the time that was measured counts: not maintenance, not a pause, and not the time in which the software did not run."
         )
     ));
     let again = query(&[("back", &r.back.to_string()), ("q", v.sent.get("q"))]);
@@ -509,6 +521,13 @@ fn about(v: &Visit, device: i64) -> Result<Vec<Line>> {
             mark: Some(mark_of(v, &n, a)),
         });
     }
+    out.push(Line {
+        kind: kind.clone(),
+        text: say!(v, "Biểu đồ và mọi lần mất kết nối", "Chart and every loss of connection"),
+        sub: String::new(),
+        link: Some(format!("/monitor/device/{device}")),
+        mark: None,
+    });
     let losses: Vec<(i64, i64, Option<i64>)> =
         v.db.prepare_cached("SELECT fault,began,ended FROM monitor_loss WHERE asset=?1 ORDER BY began DESC LIMIT 5")?
             .query_map([device], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?

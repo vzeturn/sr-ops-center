@@ -1,6 +1,6 @@
 //! The working pages: the list, one incident with its story, and what a person does about it.
 
-use crate::{BY_HAND, HIGH, LIMITS, NORMAL, URGENT, limits, parse_limits, take, tell};
+use crate::{BY_HAND, HIGH, LIMITS, LOW_KINDS, LOWEST, NORMAL, URGENT, limits, parse_limits, stored, take, tell};
 use base::{
     DAY, HOUR, Result, db,
     desk::*,
@@ -24,6 +24,7 @@ pub const DESK: Part = Part {
     ],
     acts: &[
         Act { path: "take", need: Role::Operator, run: take_it },
+        Act { path: "give", need: Role::Operator, run: give },
         Act { path: "tell", need: Role::Operator, run: tell_it },
         Act { path: "ticket", need: Role::Operator, run: ticket },
         Act { path: "note", need: Role::Operator, run: note },
@@ -36,22 +37,36 @@ pub const DESK: Part = Part {
     figures: Some(figures),
     about: Some(about),
     search: Some(search),
-    settings: &[Setting {
-        key: LIMITS.0,
-        name: ("Thời hạn xử lý sự cố, phút", "Limits of incidents, minutes"),
-        help: (
-            "Ba mức khẩn, cao, thường, cách nhau bằng dấu phẩy. Mỗi mức gồm hạn có người nhận và hạn khắc phục, ví dụ 15:240,30:480,240:1440.",
-            "The levels urgent, high and normal with commas between them. Each has the time until taken and until over, for example 15:240,30:480,240:1440.",
-        ),
-        usual: LIMITS.1,
-        valid: |t| parse_limits(t).is_some(),
-    }],
+    settings: &[
+        Setting {
+            key: LIMITS.0,
+            name: ("Thời hạn xử lý sự cố, phút", "Limits of incidents, minutes"),
+            help: (
+                "Bốn mức khẩn, cao, thường, thấp, cách nhau bằng dấu phẩy. Mỗi mức gồm hạn có người nhận và hạn khắc phục, ví dụ 15:240,30:480,240:1440,480:4320.",
+                "The levels urgent, high, normal and low with commas between them. Each has the time until taken and until over, for example 15:240,30:480,240:1440,480:4320.",
+            ),
+            usual: LIMITS.1,
+            valid: |t| parse_limits(t).is_some(),
+        },
+        Setting {
+            key: LOW_KINDS,
+            name: ("Loại thiết bị ít ảnh hưởng", "Kinds of device that matter less"),
+            help: (
+                "Cách nhau bằng dấu phẩy, ví dụ: máy in, camera. Sự cố chỉ gồm thiết bị thuộc các loại này có mức thấp.",
+                "With commas between them, for example: printer, camera. An incident of nothing but such devices is of the level low.",
+            ),
+            usual: "",
+            valid: |t| t.chars().count() <= 200 && !t.chars().any(char::is_control),
+        },
+    ],
     ..Part::EMPTY
 };
 
 const LONGEST: usize = 2000;
 /// Rows on one page; the export has them all.
 const ROWS: usize = 200;
+/// Months back that can be chosen one by one.
+const LONG_AGO: u32 = 24;
 
 struct Full {
     id: i64,
@@ -75,6 +90,7 @@ struct Full {
     ticket_closed: bool,
     solution: String,
     devices: i64,
+    guessed: bool,
     due: i64,
     take_by: i64,
 }
@@ -118,6 +134,7 @@ fn level_name(v: &Visit, severity: i64) -> &'static str {
     v.lang.pick(match severity {
         URGENT => ("Khẩn", "Urgent"),
         HIGH => ("Cao", "High"),
+        LOWEST => ("Thấp", "Low"),
         _ => ("Thường", "Normal"),
     })
 }
@@ -126,6 +143,7 @@ fn level_mark(v: &Visit, severity: i64) -> Mark {
     let look = match severity {
         URGENT => Look::Bad,
         HIGH => Look::Warn,
+        LOWEST => Look::Quiet,
         _ => Look::Info,
     };
     Mark(look, level_name(v, severity).into())
@@ -136,13 +154,13 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Ful
     let both = |at: Option<i64>, who: Option<String>| at.map(|t| (t, who.unwrap_or_default()));
     let all =
         v.db.prepare_cached(&format!(
-            "SELECT id,ref,place,title,severity,began,taken,taken_by,told,told_by,ended,ended_by,opened_by,ticket,solution,
-               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id),ticket_link,ticket_state,ticket_who,ticket_asked IS NOT NULL,ticket_closed
+            "SELECT id,ref,place,title,MIN(severity+low,4),began,taken,taken_by,told,told_by,ended,ended_by,opened_by,ticket,solution,
+               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id),ticket_link,ticket_state,ticket_who,ticket_asked IS NOT NULL,ticket_closed,guessed
              FROM incidents_case k WHERE joined IS NULL AND {which}"
         ))?
         .query_map(values, |r| {
             let (severity, began): (i64, i64) = (r.get(4)?, r.get(5)?);
-            let n = (severity - 1).clamp(0, 2) as usize;
+            let n = (severity - 1).clamp(0, 3) as usize;
             Ok(Full {
                 id: r.get(0)?,
                 reference: r.get(1)?,
@@ -163,6 +181,7 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Ful
                 ticket_who: r.get(18)?,
                 ticket_asked: r.get(19)?,
                 ticket_closed: r.get(20)?,
+                guessed: r.get(21)?,
                 due: began + end_in[n],
                 take_by: began + take_in[n],
             })
@@ -192,6 +211,21 @@ fn due_text(v: &Visit, k: &Full) -> String {
 
 /// The filter of the list and of the export.
 fn chosen(v: &Visit) -> Result<Vec<Full>> {
+    let words = fold(v.sent.get("q"));
+    let level = v.sent.get("level").parse::<i64>().ok();
+    let fits = |k: &Full| found(v, k, &words) && level.is_none_or(|l| k.severity == l);
+    if let Some(back) = (0..=LONG_AGO).find(|back| month_key(v, *back) == v.sent.get("days")) {
+        // One month as a whole: what began in it, whatever became of it.
+        let until = if back == 0 { i64::MAX } else { text::month_start(v.now, back - 1) };
+        let which = match v.sent.get("state") {
+            "open" => "ended IS NULL AND",
+            "ended" => "ended IS NOT NULL AND",
+            _ => "",
+        };
+        let mut all = load(v, &format!("{which} began>=?1 AND began<?2 ORDER BY began DESC, id DESC"), [text::month_start(v.now, back), until])?;
+        all.retain(fits);
+        return Ok(all);
+    }
     let days: i64 = v.sent.get("days").parse().unwrap_or(30);
     let since = if days == 0 { 0 } else { v.now - days.clamp(1, 3660) * DAY };
     let which = match v.sent.get("state") {
@@ -200,10 +234,18 @@ fn chosen(v: &Visit) -> Result<Vec<Full>> {
         // What is still open is never hidden by the length of time.
         _ => "(ended IS NULL OR began>=?1)",
     };
-    let words = fold(v.sent.get("q"));
     let mut all = load(v, &format!("{which} ORDER BY ended IS NOT NULL, began DESC, id DESC"), [since])?;
-    all.retain(|k| found(v, k, &words));
+    all.retain(fits);
     Ok(all)
+}
+
+/// How a month is written in an address: "2026-12".
+fn month_key(v: &Visit, back: u32) -> String {
+    text::local(text::month_start(v.now, back)).format("%Y-%m").to_string()
+}
+
+fn levels<'a>(v: &Visit) -> [(String, &'a str); 4] {
+    [URGENT, HIGH, NORMAL, LOWEST].map(|n| (n.to_string(), level_name(v, n)))
 }
 
 fn found(v: &Visit, k: &Full, words: &str) -> bool {
@@ -242,22 +284,30 @@ fn list(v: &Visit) -> Result<Answer> {
         say!(v, "Người nhận", "Taken by"),
     ];
     let states = [("", say!(v, "Tất cả", "All")), ("open", say!(v, "Đang mở", "Open")), ("ended", say!(v, "Đã kết thúc", "Ended"))];
-    let lengths = [
+    let mut lengths: Vec<(String, String)> = [
         ("7", say!(v, "7 ngày", "7 days")),
         ("30", say!(v, "30 ngày", "30 days")),
         ("90", say!(v, "90 ngày", "90 days")),
         ("365", say!(v, "1 năm", "1 year")),
         ("0", say!(v, "Từ trước đến nay", "Everything")),
-    ];
+    ]
+    .map(|(k, t)| (k.to_string(), t))
+    .into();
+    lengths.extend((0..=LONG_AGO).map(|back| {
+        let month = text::local(text::month_start(v.now, back)).format("%m/%Y").to_string();
+        (month_key(v, back), say!(v, "Tháng {month}", "Month {month}"))
+    }));
+    let every = say!(v, "Tất cả", "All");
     let days = if v.sent.get("days").is_empty() { "30" } else { v.sent.get("days") };
     let find = html!(
-        "<form method=\"get\" class=\"inline\"><div>{}</div><div>{}</div><div>{}</div>{}</form>",
+        "<form method=\"get\" class=\"inline\"><div>{}</div><div>{}</div><div>{}</div><div>{}</div>{}</form>",
         field("q", &say!(v, "Tìm", "Find"), v.sent.get("q"), ""),
+        choice("level", &say!(v, "Mức", "Level"), v.sent.get("level"), std::iter::once((String::new(), every.as_str())).chain(levels(v))),
         choice("state", &say!(v, "Trạng thái", "State"), v.sent.get("state"), states.iter().map(|(k, t)| (k.to_string(), t.as_str()))),
-        choice("days", &say!(v, "Thời gian", "Time"), days, lengths.iter().map(|(k, t)| (k.to_string(), t.as_str()))),
+        choice("days", &say!(v, "Thời gian", "Time"), days, lengths.iter().map(|(k, t)| (k.clone(), t.as_str()))),
         button(&say!(v, "Lọc", "Filter"), false)
     );
-    let again = query(&[("q", v.sent.get("q")), ("state", v.sent.get("state")), ("days", days)]);
+    let again = query(&[("q", v.sent.get("q")), ("level", v.sent.get("level")), ("state", v.sent.get("state")), ("days", days)]);
     let mut right = link_button("/incidents/months", &say!(v, "Theo tháng", "By month"));
     right.push(link_button(&format!("/incidents/export?{again}"), &say!(v, "Xuất danh sách", "Export the list")));
     if v.may(Role::Operator) {
@@ -283,7 +333,9 @@ fn list(v: &Visit) -> Result<Answer> {
 
 /// How quickly incidents were taken and ended, month by month.
 fn months(v: &Visit) -> Result<Answer> {
-    let all = load(v, "began>=?1", [text::month_start(v.now, 11)])?;
+    let mut all = load(v, "began>=?1", [text::month_start(v.now, 11)])?;
+    let level = v.sent.get("level");
+    all.retain(|k| level.parse::<i64>().map_or(true, |l| k.severity == l));
     let average = |of: Vec<i64>| if of.is_empty() { "–".into() } else { v.lang.span(of.iter().sum::<i64>() / of.len() as i64) };
     let by: Vec<Vec<&Full>> = (0..12)
         .map(|back| {
@@ -304,7 +356,10 @@ fn months(v: &Visit) -> Result<Answer> {
             let wide = |n: usize| n as f64 / most * 1000.0;
             let bars = [(0.0, wide(urgent), "much"), (wide(urgent), wide(n - urgent), "low")];
             row(&[
-                plain(&text::local(text::month_start(v.now, back as u32)).format("%m/%Y").to_string()),
+                link(
+                    &format!("/incidents/list?{}", query(&[("days", &month_key(v, back as u32)), ("level", level)])),
+                    &text::local(text::month_start(v.now, back as u32)).format("%m/%Y").to_string(),
+                ),
                 plain(&n.to_string()),
                 strip(&say!(v, "{n} sự cố, {urgent} khẩn", "{n} incidents, {urgent} urgent"), bars.into_iter()),
                 plain(&average(of.iter().filter_map(|k| k.taken.as_ref().map(|t| t.0 - k.began)).collect())),
@@ -321,6 +376,7 @@ fn months(v: &Visit) -> Result<Answer> {
         say!(v, "Trung bình đến khi kết thúc", "Average until ended"),
         say!(v, "Đúng hạn", "In time"),
     ];
+    let every = say!(v, "Tất cả", "All");
     let mut body = table(&heads.each_ref().map(String::as_str), rows, &say!(v, "Không có sự cố nào trong 12 tháng qua.", "No incident in the last 12 months."));
     body.push(html!(
         "<p class=\"keys\"><span class=\"much\">{}</span> <span class=\"low\">{}</span></p>",
@@ -331,7 +387,12 @@ fn months(v: &Visit) -> Result<Answer> {
         title: say!(v, "Sự cố theo tháng", "Incidents by month"),
         sub: plain(&say!(v, "12 tháng gần nhất, tính theo tháng bắt đầu", "The last 12 months, by the month in which they began")),
         right: link_button("/incidents/list", &say!(v, "Danh sách sự cố", "List of incidents")),
-        body: html!("<section class=\"card\">{}</section>", body),
+        body: html!(
+            "<section class=\"card\"><form method=\"get\" class=\"inline\"><div>{}</div>{}</form></section><section class=\"card\">{}</section>",
+            choice("level", &say!(v, "Mức", "Level"), level, std::iter::once((String::new(), every.as_str())).chain(levels(v))),
+            button(&say!(v, "Xem", "Show"), false),
+            body
+        ),
         ..Page::default()
     }))
 }
@@ -342,13 +403,27 @@ fn export(v: &Visit) -> Result<Answer> {
     out += &text::csv_line(
         &v.lang
             .pick((
-                "Mã|Mức|Sự cố|Nơi|Số thiết bị|Bắt đầu|Nhận lúc|Người nhận|Báo tuyến trên lúc|Phiếu tuyến trên|Kết thúc|Số phút|Đúng hạn|Cách khắc phục",
-                "Code|Level|Incident|Place|Devices|Began|Taken at|Taken by|Escalated at|Ticket of the next level|Ended|Minutes|In time|Solution",
+                "Mã|Mức|Sự cố|Nơi|Số thiết bị|Bắt đầu|Nhận lúc|Người nhận|Báo tuyến trên lúc|Phiếu tuyến trên|Kết thúc|Số phút|Đúng hạn|Cách khắc phục|Nhận đúng hạn|Tên thiết bị|Ghi chú|Giờ kết thúc ước tính",
+                "Code|Level|Incident|Place|Devices|Began|Taken at|Taken by|Escalated at|Ticket of the next level|Ended|Minutes|In time|Solution|Taken in time|Names of the devices|Notes|End estimated",
             ))
             .split('|')
             .collect::<Vec<_>>(),
     );
+    let yes = |b: bool| v.lang.pick(if b { ("có", "yes") } else { ("không", "no") });
+    let mut names = v.db.prepare_cached("SELECT a.name FROM incidents_device d JOIN base_asset a ON a.id=d.asset WHERE d.incident=?1 ORDER BY a.name")?;
+    let mut notes = v.db.prepare_cached("SELECT at,who,text FROM incidents_note WHERE incident=?1 AND kind='note' ORDER BY at,id")?;
     for k in chosen(v)? {
+        let names = names.query_map([k.id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?.join(", ");
+        let notes: Vec<String> = notes
+            .query_map([k.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))?
+            .map(|n| n.map(|(t, who, text)| format!("{} {who}: {text}", at(Some(t)))))
+            .collect::<rusqlite::Result<_>>()?;
+        // Nobody has taken it, and there is still time: neither yes nor no.
+        let taken_in_time = match (&k.taken, k.ended.unwrap_or(v.now) > k.take_by) {
+            (Some((t, _)), _) => yes(*t <= k.take_by),
+            (None, true) => yes(false),
+            (None, false) => "",
+        };
         let minutes = k.ended.map(|t| ((t - k.began) as f64 / 60_000.0).round().to_string()).unwrap_or_default();
         out += &text::csv_line(&[
             &k.code(),
@@ -363,11 +438,15 @@ fn export(v: &Visit) -> Result<Answer> {
             &k.ticket,
             &at(k.ended),
             &minutes,
-            v.lang.pick(if k.late(v.now) { ("không", "no") } else { ("có", "yes") }),
+            yes(!k.late(v.now)),
             &k.solution,
+            taken_in_time,
+            &names,
+            &notes.join("\n"),
+            if k.guessed { yes(true) } else { "" },
         ]);
     }
-    Ok(Answer::File { name: format!("su-co-{}.csv", text::day(v.now)), kind: "text/csv; charset=utf-8", bytes: out.into_bytes() })
+    Ok(Answer::File { name: format!("{}-{}.csv", say!(v, "su-co", "incidents"), text::day(v.now)), kind: "text/csv; charset=utf-8", bytes: out.into_bytes() })
 }
 
 /// What happened, oldest first: the marks of the incident itself and what people wrote.
@@ -392,10 +471,16 @@ fn story(v: &Visit, k: &Full) -> Result<Html> {
     let notes = notes
         .query_map([k.id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut aside = String::new();
     for (id, at, who, kind, words) in notes {
+        if kind == "aside" {
+            aside = v.lang.count(words.parse().unwrap_or(1), ("thiết bị", "device"));
+            continue;
+        }
         let did = match kind.as_str() {
             "level" => say!(v, "đổi mức:", "changed the level:"),
             "over" => say!(v, "nhận thay.", "took it over."),
+            "give" => say!(v, "giao cho", "gave it to"),
             _ => ":".into(),
         };
         let gap = if did == ":" { "" } else { " " };
@@ -404,6 +489,11 @@ fn story(v: &Visit, k: &Full) -> Result<Html> {
     if let Some(t) = k.ended {
         let how = match &k.ended_by {
             Some(who) => html!("<b>{}</b> {}", who, say!(v, "kết thúc sự cố.", "closed the incident.")),
+            None if !aside.is_empty() => plain(&say!(
+                v,
+                "Sự cố kết thúc. {aside} chưa phản hồi lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì).",
+                "The incident is over. {aside} did not answer again (paused, taken out, given another address or in maintenance)."
+            )),
             None => plain(&say!(v, "Mọi thiết bị đã phản hồi lại, sự cố kết thúc.", "All devices answer again; the incident is over.")),
         };
         all.push((t, i64::MAX, how));
@@ -583,7 +673,19 @@ fn work(v: &Visit, k: &Full) -> Result<Html> {
         ));
     }
     if k.ended.is_none() {
-        let levels = [URGENT, HIGH, NORMAL];
+        out.push(card(
+            &say!(v, "Giao cho người khác", "Give it to somebody"),
+            form(
+                "incidents/give",
+                html!(
+                    "{}<label for=\"who\">{}</label><input id=\"who\" name=\"who\" list=\"people\" autocomplete=\"off\"><datalist id=\"people\">{}</datalist>{}",
+                    id(),
+                    say!(v, "Tên người xử lý", "Name of the person"),
+                    people(v)?.iter().map(|n| html!("<option value=\"{}\"></option>", n)).collect::<Html>(),
+                    button(&say!(v, "Giao", "Give"), false)
+                ),
+            ),
+        ));
         out.push(card(
             &say!(v, "Đổi mức", "Change the level"),
             form(
@@ -591,7 +693,7 @@ fn work(v: &Visit, k: &Full) -> Result<Html> {
                 html!(
                     "{}{}{}{}",
                     id(),
-                    choice("severity", &say!(v, "Mức", "Level"), &k.severity.to_string(), levels.iter().map(|n| (n.to_string(), level_name(v, *n)))),
+                    choice("severity", &say!(v, "Mức", "Level"), &k.severity.to_string(), levels(v)),
                     field("why", &say!(v, "Lý do", "Reason"), "", ""),
                     button(&say!(v, "Đổi mức", "Change"), false)
                 ),
@@ -635,7 +737,6 @@ fn work(v: &Visit, k: &Full) -> Result<Html> {
 }
 
 fn new(v: &Visit) -> Result<Answer> {
-    let levels = [URGENT, HIGH, NORMAL];
     let begun = [
         (0, say!(v, "Bây giờ", "Now")),
         (15, say!(v, "15 phút trước", "15 min ago")),
@@ -652,7 +753,7 @@ fn new(v: &Visit) -> Result<Answer> {
             "",
             &say!(v, "Ví dụ: Máy in tòa A in mờ.", "For example: the printer in building A prints faintly.")
         ),
-        choice("severity", &say!(v, "Mức", "Level"), &severity, levels.iter().map(|n| (n.to_string(), level_name(v, *n)))),
+        choice("severity", &say!(v, "Mức", "Level"), &severity, levels(v)),
         choice("ago", &say!(v, "Bắt đầu", "Began"), "0", begun.iter().map(|(m, t)| (m.to_string(), t.as_str()))),
         field("device", &say!(v, "Tên thiết bị", "Name of the device"), v.sent.get("device"), &say!(v, "Có thể để trống.", "May stay empty.")),
         field("place", &say!(v, "Nơi", "Place"), "", &say!(v, "Để trống thì lấy khu vực của thiết bị.", "When empty, the area of the device is taken.")),
@@ -699,7 +800,7 @@ fn log(v: &Visit, k: &Full, action: &str, detail: &str) -> Result<()> {
 
 fn severity(v: &Visit) -> Result<i64> {
     let n = v.number("severity")?;
-    if (URGENT..=NORMAL).contains(&n) { Ok(n) } else { Err(refuse("Mức này không có.", "There is no such level.")) }
+    if (URGENT..=LOWEST).contains(&n) { Ok(n) } else { Err(refuse("Mức này không có.", "There is no such level.")) }
 }
 
 fn still_open(k: &Full) -> Result<()> {
@@ -712,6 +813,32 @@ fn take_it(v: &Visit) -> Result<Done> {
     if !take(v.db, v.now, &v.who.name, k.id)? && k.who() != v.who.name {
         v.db.execute("UPDATE incidents_case SET taken_by=?2 WHERE id=?1", params![k.id, v.who.name])?;
         write(v, &k, "over", "", "incident.over")?;
+    }
+    back(&k)
+}
+
+/// Who has worked on incidents before, the latest first.
+fn people(v: &Visit) -> Result<Vec<String>> {
+    Ok(v.db
+        .prepare_cached(
+            "SELECT taken_by FROM incidents_case WHERE taken_by IS NOT NULL AND taken_by NOT IN ('','?') GROUP BY taken_by ORDER BY MAX(taken) DESC LIMIT 100",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// Whoever is named works on it from now on. The time at which it was first taken stays.
+fn give(v: &Visit) -> Result<Done> {
+    let k = wanted(v)?;
+    still_open(&k)?;
+    let who = v.sent.get("who");
+    if who.is_empty() || who.chars().count() > 120 || who.chars().any(char::is_control) {
+        return Err(refuse("Hãy ghi tên người xử lý, tối đa 120 ký tự.", "Enter the name of the person, at most 120 characters."));
+    }
+    if who != k.who() {
+        v.db.execute("UPDATE incidents_case SET taken=COALESCE(taken,MAX(began,?2)),taken_by=?3 WHERE id=?1", params![k.id, v.now, who])?;
+        v.db.execute("INSERT INTO incidents_note(incident,at,who,kind,text) VALUES(?1,?2,?3,'give',?4)", params![k.id, v.now, v.who.name, who])?;
+        log(v, &k, "incident.give", who)?;
     }
     back(&k)
 }
@@ -762,7 +889,7 @@ fn level(v: &Visit) -> Result<Done> {
     still_open(&k)?;
     let (to, why) = (severity(v)?, words(v, "why", true)?);
     if to != k.severity {
-        v.db.execute("UPDATE incidents_case SET severity=?2,level_by=?3 WHERE id=?1", params![k.id, to, v.who.name])?;
+        v.db.execute("UPDATE incidents_case SET severity=?2,low=?4,level_by=?3 WHERE id=?1", params![k.id, stored(to).0, v.who.name, stored(to).1])?;
         write(v, &k, "level", &format!("{} → {}. {why}", level_name(v, k.severity), level_name(v, to)), "incident.level")?;
     }
     back(&k)
@@ -787,8 +914,8 @@ fn open(v: &Visit) -> Result<Done> {
     }
     let began = v.now - v.number("ago")?.clamp(0, 7 * 1440) * base::MINUTE;
     v.db.execute(
-        "INSERT INTO incidents_case(place,title,severity,began,opened_by) VALUES(?1,?2,?3,?4,?5)",
-        params![place, title, severity(v)?, began, v.who.name],
+        "INSERT INTO incidents_case(place,title,severity,began,opened_by,low) VALUES(?1,?2,?3,?4,?5,?6)",
+        params![place, title, stored(severity(v)?).0, began, v.who.name, stored(severity(v)?).1],
     )?;
     let id = v.db.last_insert_rowid();
     if let Some((asset, _)) = device {

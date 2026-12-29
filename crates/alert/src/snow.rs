@@ -250,6 +250,7 @@ fn weight(level: i64) -> (&'static str, &'static str) {
     match level {
         1 => ("1", "1"),
         2 => ("2", "1"),
+        4 => ("3", "3"),
         _ => ("2", "2"),
     }
 }
@@ -273,7 +274,7 @@ pub fn send(c: &Config, proxy: &str, t: &Text) -> Result<Sent> {
         (None, "found") if !t.make => return Err(stuck(LOOKED_FOR, true)),
         (None, _) => return Ok(Sent { note: Some("the ticket is not there any more".into()), ..Sent::default() }),
         (Some(f), "began" | "ticket" | "found") => return Ok(sent(f)),
-        (Some(f), "ended" | "joined") if f.ticket.closed => return Ok(sent(f)),
+        (Some(f), "ended" | "aside" | "joined") if f.ticket.closed => return Ok(sent(f)),
         (Some(f), _) if f.ticket.closed => return Ok(Sent { note: Some("the ticket is closed: nothing was written into it".into()), ..sent(f) }),
         (Some(f), kind) => (f, kind),
     };

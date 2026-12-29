@@ -162,7 +162,30 @@ fn plain_names(c: &base::rusqlite::Connection) -> base::Result<()> {
     c.execute_batch(
         "UPDATE base_asset SET kind=CASE substr(name,1,2) WHEN 'SR' THEN 'Máy chủ' WHEN 'AP' THEN 'Điểm phát Wi-Fi' ELSE 'Thiết bị chuyển mạch' END;",
     )?;
+    more(c, now())?;
     db::set(c, "setup.done", "1")
+}
+
+/// What people did in the example: planned work, a pause, incidents of every level, one of them handed on.
+fn more(c: &base::rusqlite::Connection, t: i64) -> base::Result<()> {
+    c.execute_batch(
+        "INSERT OR IGNORE INTO incidents_device SELECT k.id,l.asset FROM incidents_case k JOIN monitor_loss l ON k.ref='fault:'||l.fault;
+         UPDATE incidents_case SET low=1 WHERE severity=3 AND id%5=2;
+         INSERT INTO incidents_note(incident,at,who,kind,text) SELECT id,began+20*60000,'An Nguyễn','give',taken_by FROM incidents_case WHERE severity=2 AND taken_by<>'An Nguyễn' AND ended IS NOT NULL LIMIT 2;
+         UPDATE risk_item SET area=CASE id%3 WHEN 0 THEN 'Tòa A' WHEN 1 THEN 'Phòng máy' ELSE '' END,domain=CASE id%4 WHEN 0 THEN 'Operations' WHEN 1 THEN '' ELSE 'IT / Cyber' END;
+         UPDATE base_asset SET every=60,misses=5 WHERE id=(SELECT MAX(id) FROM base_asset WHERE kind='Điểm phát Wi-Fi');",
+    )?;
+    c.execute("UPDATE base_asset SET paused=?1 WHERE id=(SELECT MIN(id)+4 FROM base_asset WHERE kind='Thiết bị chuyển mạch')", [t - 3 * DAY])?;
+    for (title, from, hours, kind) in [("Thay bộ chuyển mạch tầng 2", 26, 3, "Thiết bị chuyển mạch"), ("Cập nhật điểm phát Wi-Fi", 74, 2, "Điểm phát Wi-Fi")]
+    {
+        let began = t - t.rem_euclid(HOUR) + from * HOUR;
+        c.execute("INSERT INTO base_work(title,began,until,by,made) VALUES(?1,?2,?3,'Bình Trần',?4)", params![title, began, began + hours * HOUR, t - DAY])?;
+        c.execute(
+            "INSERT INTO base_work_asset(work,asset) SELECT ?1,id FROM base_asset WHERE kind=?2 ORDER BY id LIMIT 6",
+            params![c.last_insert_rowid(), kind],
+        )?;
+    }
+    Ok(())
 }
 
 fn main() -> Result<()> {

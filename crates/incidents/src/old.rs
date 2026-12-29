@@ -61,6 +61,7 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
             "P2" => HIGH,
             _ => NORMAL,
         };
+        let low = w.severity.trim() == "P4";
         // Who took it; an old incident may name only the person it was given to.
         let (by, owner) = (w.by.trim(), w.owner.trim());
         let who = if by.is_empty() { owner } else { by };
@@ -78,16 +79,17 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
             // It went on in the old program. What is still open here is filled in, nothing that was written here is replaced.
             Seen::Changed(id) => (db.execute(
                 "UPDATE incidents_case SET ended=COALESCE(ended,?3),ended_by=CASE WHEN ended IS NULL AND ?3 IS NOT NULL THEN 'kuma-dash' ELSE ended_by END,
-                   taken=COALESCE(taken,?4),taken_by=CASE WHEN taken IS NULL AND ?4 IS NOT NULL THEN ?5 ELSE taken_by END,ticket=CASE WHEN ticket='' THEN ?6 ELSE ticket END
+                   taken=COALESCE(taken,?4),taken_by=CASE WHEN taken IS NULL AND ?4 IS NOT NULL THEN ?5 ELSE taken_by END,ticket=CASE WHEN ticket='' THEN ?6 ELSE ticket END,
+                   low=CASE WHEN level_by IS NULL THEN ?9 ELSE low END,guessed=?10
                  WHERE id=?1 AND began=?2 AND title=?7 AND (severity=?8 OR level_by IS NOT NULL) AND (ended IS NULL OR ended=?3) AND (ticket='' OR ?6='' OR ticket=?6)",
-                params![id, w.began, ended, w.acked, person, w.ticket.trim(), w.name, severity],
+                params![id, w.began, ended, w.acked, person, w.ticket.trim(), w.name, severity, low, w.guessed],
             )? > 0)
                 .then_some(id),
             Seen::New => {
                 let added = db.execute(
-                    "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began,taken,taken_by,ended,title,ticket,opened_by,ended_by)
-                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'kuma-dash',CASE WHEN ?7 IS NOT NULL THEN 'kuma-dash' END)",
-                    params![format!("kuma-dash:{key}"), w.area, severity, w.began, w.acked, w.acked.map(|_| person), ended, w.name, w.ticket.trim()],
+                    "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began,taken,taken_by,ended,title,ticket,opened_by,ended_by,low,guessed)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'kuma-dash',CASE WHEN ?7 IS NOT NULL THEN 'kuma-dash' END,?10,?11)",
+                    params![format!("kuma-dash:{key}"), w.area, severity, w.began, w.acked, w.acked.map(|_| person), ended, w.name, w.ticket.trim(), low, w.guessed],
                 )?;
                 (added > 0).then(|| db.last_insert_rowid())
             }
@@ -203,6 +205,9 @@ mod tests {
             ["1|1000000|1060000|an|1600000|SW-1|INC1|1|2", "3|2000000|-|-|2000000|PC-1||1|1", "2|3000000|-|-|-|PC-2|TIC-9|0|0"],
             "an end before the beginning is the beginning"
         );
+        let marks: String =
+            db.query_row("SELECT group_concat(low||guessed,' ') FROM (SELECT low,guessed FROM incidents_case ORDER BY id)", [], |r| r.get(0)).unwrap();
+        assert_eq!(marks, "00 11 00", "the fourth level and the guessed end come along");
         let text = old::take(&mut db, &modules, &path, &folder, now + 1, true).unwrap();
         assert_eq!((line(&text, "incidents"), count(&db)), (vec![3, 0, 3, 0], 3), "again: nothing twice");
         assert_eq!(std::fs::read(&path).unwrap(), same, "the old file is not changed");
@@ -225,10 +230,16 @@ mod tests {
         assert_eq!(one, "5000000|kuma-dash|chi|TIC-9|Thay dây");
         assert_eq!(count(&db), 3);
 
+        // The level and the kind of end follow the old program too.
+        c.execute_batch("UPDATE incidents SET name='PC-1',started=2000,severity='P3',estimated=0 WHERE id=2").unwrap();
+        old::take(&mut db, &modules, &path, &folder, now + 3, true).unwrap();
+        let marks: String = db.query_row("SELECT low||guessed FROM incidents_case WHERE title='PC-1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(marks, "00");
+
         // A file without one of the tables says which part is missing.
         c.execute_batch("DROP TABLE snow").unwrap();
         drop(c);
-        let text = old::take(&mut db, &modules, &path, &folder, now + 3, true).unwrap();
+        let text = old::take(&mut db, &modules, &path, &folder, now + 4, true).unwrap();
         assert!(text.contains("NOT READ: incidents, snow") && text.contains("no table snow"), "{text}");
         assert!(old::take(&mut db, &modules, &folder.join("none.db"), &folder, now, true).is_err());
         std::fs::write(folder.join("text.db"), "not a database, only some text that is long enough to look at").unwrap();

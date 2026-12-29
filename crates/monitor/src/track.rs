@@ -18,6 +18,8 @@ pub struct Track {
     pub last_ms: Option<f64>,
     pub usual: Option<f64>,
     pub slow_since: Option<i64>,
+    /// Lost answers in a row that make a loss; [`LOST`] when nobody said otherwise.
+    pub misses: Option<u32>,
     slow_minutes: u32,
     row: u32,
     row_from: i64,
@@ -73,7 +75,7 @@ impl Track {
             self.row_from = at;
         }
         self.row += 1;
-        if self.row < if good { BACK } else { LOST } {
+        if self.row < if good { BACK } else { self.misses.unwrap_or(LOST) } {
             return false;
         }
         (self.up, self.since, self.row) = (Some(good), self.row_from, 0);
@@ -81,6 +83,14 @@ impl Track {
             (self.slow_since, self.slow_minutes) = (None, 0);
         }
         true
+    }
+
+    /// Goes on after a time in which nobody asked: what was true before says nothing now, so the device
+    /// counts as connected until it is silent again.
+    pub fn resume(&mut self, now: i64) {
+        self.up = self.first_up.map(|_| true);
+        (self.since, self.row, self.last_ms) = (now, 0, None);
+        (self.slow_since, self.slow_minutes) = (None, 0);
     }
 
     /// The next question comes sooner while the answer is in doubt.
