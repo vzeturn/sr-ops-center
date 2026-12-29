@@ -10,6 +10,8 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 
 *Photographed from the running program. All names and figures are invented.*
 
+![The first working page with example data](docs/pictures/desk-overview.png)
+
 ## What works
 | Part | State |
 |---|---|
