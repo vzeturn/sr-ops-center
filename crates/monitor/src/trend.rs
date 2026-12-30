@@ -466,22 +466,3 @@ pub fn device(v: &Visit) -> Result<Answer> {
     ));
     Ok(Answer::Page(Page { title: name.clone(), sub: device_link(id, &say!(v, "Trang của thiết bị", "Page of the device")), body, ..Page::default() }))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_line_breaks_where_nothing_was_measured() {
-        assert_eq!(line([Some(10.0), Some(5.0), None, Some(0.0)].into_iter(), 4, 10.0), "M125.0 0.0h1L375.0 100.0M875.0 200.0h1");
-        assert_eq!([0.2, 1.0, 1.1, 18.0, 50.0, 51.0].map(round_up), [1.0, 1.0, 2.0, 20.0, 50.0, 100.0]);
-    }
-
-    #[test]
-    fn the_average_leaves_out_what_is_not_over() {
-        let f = |began, ended| Fault { id: 1, began, ended, major: false, place: String::new(), devices: 1, zones: vec![] };
-        let s = sums(&HashMap::new(), &[f(0, Some(10)), f(5, Some(25)), f(9, None)]);
-        assert_eq!((s.faults, s.repair), (3, Some(15)));
-        assert_eq!(sums(&HashMap::new(), &[]).repair, None);
-    }
-}

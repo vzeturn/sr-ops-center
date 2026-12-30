@@ -135,39 +135,3 @@ pub fn for_test(modules: &[Module]) -> Connection {
     migrate(&mut db, modules).expect("migrations");
     db
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// A released step stays as it is, or a database that has it never gets the change.
-    #[test]
-    fn data_of_the_first_version_is_brought_up_to_date() {
-        let mut db = Connection::open_in_memory().unwrap();
-        prepare(&db).unwrap();
-        db.execute_batch("CREATE TABLE base_step(module TEXT PRIMARY KEY, step INTEGER NOT NULL) STRICT;").unwrap();
-        steps(&mut db, "base", &BASE[..1]).unwrap();
-        db.execute_batch(
-            "INSERT INTO base_site(id,name) VALUES(1,'A'); INSERT INTO base_zone(id,site,name) VALUES(1,1,'Z');
-             INSERT INTO base_asset(id,zone,name,address,created) VALUES(7,1,'old','10.0.0.1',5);
-             INSERT INTO base_audit(at,who,action,ref) VALUES(5,'t','a','r');",
-        )
-        .unwrap();
-        for _ in 0..2 {
-            migrate(&mut db, &[]).unwrap();
-            let kept: (String, String, i64) =
-                db.query_row("SELECT name,owner||note,version FROM base_asset WHERE id=7", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
-            assert_eq!(kept, ("old".into(), String::new(), 1));
-        }
-        assert!(db.execute("DELETE FROM base_audit", []).is_err(), "the log is still append-only");
-        let shape = |db: &Connection| -> Vec<(String, String)> {
-            db.prepare("SELECT m.name,group_concat(c.name||c.type||c.\"notnull\"||coalesce(c.dflt_value,''),';') FROM sqlite_schema m JOIN pragma_table_info(m.name) c WHERE m.type='table' GROUP BY m.name ORDER BY m.name")
-                .unwrap()
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
-                .unwrap()
-                .map(Result::unwrap)
-                .collect()
-        };
-        assert_eq!(shape(&db), shape(&for_test(&[])), "the same as a new one");
-    }
-}

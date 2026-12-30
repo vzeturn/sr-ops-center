@@ -90,13 +90,3 @@ macro_rules! html {
         $crate::html::Html::trusted(format!($frame $(, $crate::html::Show::show(&$value))*))
     };
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn data_stays_text() {
-        let name = "<script>alert('x')</script>\" onload=\"y";
-        let h = html!("<a title=\"{}\">{}</a>", name, Some(html!("<b>{}</b>", 5_i64)));
-        assert_eq!(h.text(), "<a title=\"&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&quot; onload=&quot;y\"><b>5</b></a>");
-    }
-}

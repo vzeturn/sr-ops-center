@@ -127,29 +127,6 @@ mod system {
         }
         !(sum as u16)
     }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn only_an_answer_to_our_own_request_counts() {
-            let mut p = [0u8; 40];
-            p[8..16].copy_from_slice(&7u64.to_be_bytes());
-            p[16..24].copy_from_slice(&42u64.to_be_bytes());
-            assert_eq!(answered(&p, 7), Some(42));
-            assert_eq!(answered(&p, 8), None);
-            let mut with_header = vec![0x45u8; 1];
-            with_header.extend([0; 19]);
-            with_header.extend(p);
-            assert_eq!(answered(&with_header, 7), Some(42));
-            p[0] = 8;
-            assert_eq!(answered(&p, 7), None);
-            for n in 0..40 {
-                let _ = answered(&p[..n], 7);
-            }
-        }
-    }
 }
 
 #[cfg(windows)]

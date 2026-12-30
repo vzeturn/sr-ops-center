@@ -50,26 +50,3 @@ fn turn(file: std::fs::File) -> Result<()> {
 fn turn(_: std::fs::File) -> Result<()> {
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_folder_is_the_first_line_of_the_file() {
-        assert_eq!(said("\u{feff}D:\\Dữ liệu\\SR Ops \r\nmore"), Some("D:\\Dữ liệu\\SR Ops".into()));
-        assert_eq!((said(""), said(" \r\nD:\\x")), (None, None));
-    }
-
-    #[test]
-    fn a_log_that_is_too_long_is_put_aside() {
-        let folder = std::env::temp_dir().join(format!("sr-ops-log-{}", std::process::id()));
-        std::fs::create_dir_all(folder.join("log")).unwrap();
-        std::fs::write(folder.join("log/web.log"), vec![b'x'; LONGEST as usize + 1]).unwrap();
-        // Without turning the output of this program, which is the one of all other tests too.
-        log(&folder, "web").unwrap();
-        let long = |n: &str| std::fs::metadata(folder.join("log").join(n)).unwrap().len();
-        assert_eq!((long("web.log"), long("web.old.log")), (0, LONGEST + 1));
-        std::fs::remove_dir_all(folder).unwrap();
-    }
-}

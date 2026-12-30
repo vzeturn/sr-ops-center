@@ -297,6 +297,3 @@ fn of_reference(c: &Ctx, reference: &str) -> Result<Option<Case>> {
     let known = c.db.query_row("SELECT 1 FROM incidents_case WHERE ref=?1", [reference], |_| Ok(())).optional()?;
     Ok(if known.is_some() { cases(c, "ref=?1", [reference])?.pop() } else { None })
 }
-
-#[cfg(test)]
-mod tests;

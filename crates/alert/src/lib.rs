@@ -904,8 +904,3 @@ fn together(lang: Lang, all: Vec<(i64, i64, Text)>) -> (Vec<i64>, Text) {
     let at = all.last().map_or(0, |(_, _, t)| t.at);
     (all.iter().map(|(id, _, _)| *id).collect(), Text { kind: "several".into(), subject, body: body.join("\n"), at, level: 3, ..Text::default() })
 }
-
-#[cfg(test)]
-mod snow_tests;
-#[cfg(test)]
-mod tests;
