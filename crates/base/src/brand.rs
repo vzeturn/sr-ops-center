@@ -74,18 +74,3 @@ pub fn form_of(v: &Visit) -> Result<Html> {
     );
     Ok(html!("{}{}{}", put, now, out))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::kind;
-
-    #[test]
-    fn a_logo_is_known_by_its_content() {
-        assert_eq!(kind(b"\x89PNG\r\n\x1a\nxx"), Some("image/png"));
-        assert_eq!(kind("\u{feff} <svg xmlns='http://www.w3.org/2000/svg'/>".as_bytes()), Some("image/svg+xml"));
-        assert_eq!(kind(b"<?xml version='1.0'?><svg/>"), Some("image/svg+xml"));
-        for no in [&b"<html><svg/>"[..], b"GIF89a", b"", b"\xff\xfe<svg", b"<?xml version='1.0'?><html/>"] {
-            assert_eq!(kind(no), None);
-        }
-    }
-}

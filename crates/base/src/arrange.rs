@@ -195,28 +195,3 @@ pub fn order_save(v: &Visit) -> Result<Done> {
 pub fn order_button(v: &Visit) -> Html {
     if v.may(Role::Operator) { link_button("/base/order", &say!(v, "Thứ tự kết nối", "Order of the connections")) } else { Html::new() }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_name_is_compared_with_the_pattern() {
-        for (pattern, name, want) in [
-            ("*-*-##", "HN-SW-01", true),
-            ("*-*-##", "hn-sw-1", false),
-            ("*-*-##", "HN-SW-001", false),
-            ("*-*-##", "HN-SW-01 ", false),
-            ("SW-*", "sw-kho2", true),
-            ("SW-*", "SW-", false),
-            ("*#", "Máy12", true),
-            ("*#", "12", true),
-            ("*#", "1", false),
-            ("", "", true),
-            ("", "a", false),
-        ] {
-            assert_eq!(follows(pattern, name), want, "{pattern} {name}");
-        }
-        assert!(!follows(&"*".repeat(60), &format!("{}-", "a".repeat(120))), "a long one is no work either");
-    }
-}

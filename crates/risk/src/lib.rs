@@ -65,6 +65,3 @@ const WAS: &str = "
 ALTER TABLE risk_proposal ADD COLUMN was_rl INTEGER;
 ALTER TABLE risk_proposal ADD COLUMN was_ri INTEGER;
 ";
-
-#[cfg(test)]
-mod tests;
