@@ -1,13 +1,17 @@
 //! MikroTik RouterOS 7 by its REST interface, with an account of a group that may only read.
 
-use super::{Config, Field, Kind, Seen, State, Thing, Tried, percent, text};
+use super::{By, Config, Field, Kind, Seen, State, Thing, Tried, percent, text};
 use crate::reach::{Line, STRANGE, Trouble, other};
 use base::{Value, desk, json};
 
 pub const KIND: Kind = Kind {
     id: "mikrotik",
     name: "MikroTik RouterOS 7",
-    fields: &[Field { key: "user", name: ("Tài khoản", "Account"), secret: false }, Field { key: "password", name: ("Mật khẩu", "Password"), secret: true }],
+    by: By::Https,
+    fields: &[
+        Field { key: "user", name: ("Tài khoản", "Account"), secret: false, choice: &[] },
+        Field { key: "password", name: ("Mật khẩu", "Password"), secret: true, choice: &[] },
+    ],
     account: (
         "Trên router: bật dịch vụ www-ssl, tạo nhóm chỉ đọc bằng lệnh /user/group/add name=rest-read policy=read,api,rest-api rồi tạo một người dùng thuộc nhóm đó.",
         "On the router: switch on the service www-ssl, make a group that only reads with /user/group/add name=rest-read policy=read,api,rest-api and make a user of that group.",
@@ -90,7 +94,7 @@ pub async fn read(line: &mut Line) -> Result<Seen, Trouble> {
         detail: Some(json!({"ports": ports, "radios": []})),
         ..Thing::default()
     };
-    Ok(Seen { version, clients: None, things: vec![thing] })
+    Ok(Seen { version, clients: None, things: vec![thing], ..Seen::default() })
 }
 
 #[test]

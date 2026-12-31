@@ -4,11 +4,12 @@
 mod desk;
 mod make;
 mod reach;
+mod talk;
 #[cfg(test)]
 mod tests;
 
 use base::{MINUTE, Module, Result, SECOND, job::Job, job::Work, rusqlite::Connection, rusqlite::params, secret, serde_json};
-use make::{Config, Known, Seen};
+use make::{By, Config, Known, Seen};
 use reach::{Line, Trouble, other};
 use std::{sync::Mutex, time::Duration};
 
@@ -76,6 +77,9 @@ fn place(address: &str) -> Option<(&str, u16)> {
 
 async fn ask(d: &Due, known: &Known, own: bool) -> std::result::Result<Seen, Trouble> {
     let config = open(&d.config).map_err(|_| Trouble::Denied(UNREADABLE))?;
+    if make::kind(&d.kind).is_some_and(|k| k.by == By::Snmp) {
+        return reach::within(MOST, make::snmp::read(&d.kind, &d.address, &config, known, own)).await;
+    }
     let (host, port) = place(&d.address).ok_or_else(|| other(reach::NO_NAME))?;
     let sign = make::sign(&d.kind, &config).ok_or_else(|| other("unknown kind"))?;
     let mut line = Line::new(host, port, d.pin.clone(), sign, own)?;
@@ -101,10 +105,18 @@ fn round(db: &mut Connection, now: i64, own: bool, missed: &Missed) -> Result<()
     for d in due {
         // Written first: a stop of this program in between does not make it ask again and again.
         db.execute("UPDATE connect_link SET next=?2 WHERE id=?1", [d.id, now + EVERY])?;
-        let known: Known = db
-            .prepare_cached("SELECT key,detailed FROM connect_thing WHERE link=?1 AND detailed IS NOT NULL")?
-            .query_map([d.id], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<_, _>>()?;
+        let mut known = Known::default();
+        let mut had = db.prepare_cached("SELECT key,detailed,state='refused' FROM connect_thing WHERE link=?1")?;
+        let mut had = had.query([d.id])?;
+        while let Some(r) = had.next()? {
+            let key: String = r.get(0)?;
+            if let Some(at) = r.get(1)? {
+                known.detailed.insert(key.clone(), at);
+            }
+            if r.get(2)? {
+                known.refused.insert(key);
+            }
+        }
         asked.push((d, known));
     }
     let work = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
@@ -181,7 +193,14 @@ fn keep(db: &mut Connection, now: i64, (id, rev): (i64, i64), seen: &Heard) -> R
             id, t.key, t.name, t.kind, t.model, t.address, t.version, t.place, t.state.word(), now, t.cpu, t.memory, t.uptime, t.newer, detail
         ])?;
     }
-    let keys = serde_json::to_string(&seen.things.iter().map(|t| &t.key).collect::<Vec<_>>())?;
+    for b in &seen.bare {
+        tx.prepare_cached(
+            "INSERT INTO connect_thing(link,key,name,kind,model,address,version,place,state,since,newer) VALUES(?1,?2,?2,'device','','','','',?3,?4,0)
+             ON CONFLICT(link,key) DO UPDATE SET since=CASE WHEN state=excluded.state THEN since ELSE excluded.since END,state=excluded.state",
+        )?
+        .execute(params![id, b.key, b.state.word(), now])?;
+    }
+    let keys = serde_json::to_string(&seen.things.iter().map(|t| &t.key).chain(seen.bare.iter().map(|b| &b.key)).collect::<Vec<_>>())?;
     tx.execute("DELETE FROM connect_thing WHERE link=?1 AND key NOT IN (SELECT value FROM json_each(?2))", params![id, keys])?;
     Ok(tx.commit()?)
 }
