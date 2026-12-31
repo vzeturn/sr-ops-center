@@ -1,6 +1,6 @@
 //! UniFi Network by its official local interface ("integration", version 1), with an API key.
 
-use super::{By, Config, Field, Kind, Known, Seen, State, Thing, Tried, percent, text};
+use super::{By, Field, Kind, Known, Seen, State, Thing, Tried, percent, text};
 use crate::reach::{Line, STRANGE, Trouble, other};
 use base::{Value, json};
 use std::time::{Duration, Instant};
@@ -27,10 +27,6 @@ const PAGE: usize = 200;
 const PAGES: usize = 25;
 /// After this time no more details are asked for; the next reading begins with the ones that are missing.
 const DETAILS: Duration = Duration::from_secs(20);
-
-pub fn sign(c: &Config) -> (&'static str, String) {
-    ("x-api-key", c.get("key").to_string())
-}
 
 fn bad(status: u16, _: &Value) -> Trouble {
     match status {

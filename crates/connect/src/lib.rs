@@ -81,9 +81,8 @@ async fn ask(d: &Due, known: &Known, own: bool) -> std::result::Result<Seen, Tro
         return reach::within(MOST, make::snmp::read(&d.kind, &d.address, &config, known, own)).await;
     }
     let (host, port) = place(&d.address).ok_or_else(|| other(reach::NO_NAME))?;
-    let sign = make::sign(&d.kind, &config).ok_or_else(|| other("unknown kind"))?;
-    let mut line = Line::new(host, port, d.pin.clone(), sign, own)?;
-    reach::within(MOST, make::read(&d.kind, &mut line, known)).await
+    let mut line = Line::new(host, port, d.pin.clone(), own);
+    reach::within(MOST, make::read(&d.kind, &mut line, &config, known)).await
 }
 
 /// Reads every connection that is due, side by side, and holds no lock on the data meanwhile.

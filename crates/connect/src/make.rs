@@ -2,6 +2,7 @@
 //! of the maker, and every question only reads.
 
 mod mikrotik;
+mod omada;
 pub mod snmp;
 mod unifi;
 
@@ -57,7 +58,7 @@ pub struct Kind {
     pub tried: Tried,
 }
 
-pub const KINDS: &[Kind] = &[unifi::KIND, mikrotik::KIND, snmp::CLOSED, snmp::OPEN];
+pub const KINDS: &[Kind] = &[unifi::KIND, omada::KIND, mikrotik::KIND, snmp::CLOSED, snmp::OPEN];
 
 pub fn kind(id: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.id == id)
@@ -139,19 +140,17 @@ pub struct Known {
     pub met: HashSet<String>,
 }
 
-/// The header that carries the account.
-pub fn sign(kind: &str, c: &Config) -> Option<(&'static str, String)> {
+pub async fn read(kind: &str, line: &mut Line, c: &Config, known: &Known) -> Result<Seen, Trouble> {
     match kind {
-        "unifi" => Some(unifi::sign(c)),
-        "mikrotik" => Some(mikrotik::sign(c)),
-        _ => None,
-    }
-}
-
-pub async fn read(kind: &str, line: &mut Line, known: &Known) -> Result<Seen, Trouble> {
-    match kind {
-        "unifi" => unifi::read(line, known).await,
-        "mikrotik" => mikrotik::read(line).await,
+        "unifi" => {
+            line.sign("x-api-key", c.get("key").to_string())?;
+            unifi::read(line, known).await
+        }
+        "omada" => omada::read(line, c, known).await,
+        "mikrotik" => {
+            line.sign("authorization", mikrotik::basic(c))?;
+            mikrotik::read(line).await
+        }
         _ => Err(other("unknown kind")),
     }
 }

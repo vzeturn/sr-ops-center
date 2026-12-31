@@ -108,6 +108,7 @@ impl Thing {
                 let (name, left) = (n["name"].as_str().unwrap_or(""), n["n"].as_i64());
                 let n_or = left.unwrap_or(0);
                 match n["what"].as_str().unwrap_or("") {
+                    "wan_down" => say!(v, "{name}: mất Internet", "{name}: no Internet"),
                     "supply_low" => say!(v, "{name} còn {n_or} %", "{name} {n_or} % left"),
                     "box_full" => say!(v, "{name} sắp đầy", "{name} nearly full"),
                     "volume_full" => say!(v, "{name} đã dùng {n_or} %", "{name} {n_or} % used"),
@@ -183,10 +184,14 @@ pub(super) fn things(v: &Visit) -> Result<Answer> {
     let rows = all.iter().map(|t| {
         let ports = t.ports().map(|(up, of)| say!(v, "{up} trên {of} cổng có tín hiệu", "{up} of {of} ports up")).unwrap_or_default();
         let since = moment(v, t.since);
+        let state = match t.need(v) {
+            Some(mark) => two(mark.html(), &t.notes(v)),
+            None => two(t.mark(v).html(), &say!(v, "từ {since}", "since {since}")),
+        };
         row(&[
             two(link(&format!("/connect/thing/{}", t.id), &t.name), &[t.what(v), &t.model].join(" ")),
             two(plain(&t.link), &t.place),
-            two(t.mark(v).html(), &say!(v, "từ {since}", "since {since}")),
+            state,
             two(plain(&t.load(v)), &ports),
             two(plain(&t.version), &if t.newer { say!(v, "Có firmware mới", "Newer firmware") } else { String::new() }),
         ])
