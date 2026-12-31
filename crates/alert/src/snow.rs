@@ -4,7 +4,7 @@ use crate::{
     Sent,
     send::{Config, Text, agent, gone},
 };
-use base::{Result, Value, anyhow, bail, json, serde_json};
+use base::{Result, Value, anyhow, bail, desk::base64, json, serde_json};
 use ureq::http::{Method, Request};
 
 /// How a ticket is.
@@ -86,18 +86,6 @@ impl From<Refused> for base::Error {
             Refused::Other(e) => e,
         }
     }
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const SIGNS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for three in bytes.chunks(3) {
-        let n = three.iter().fold(0u32, |n, b| n << 8 | u32::from(*b)) << (8 * (3 - three.len()));
-        for i in 0..4 {
-            out.push(if i <= three.len() { SIGNS[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    out
 }
 
 fn get<'a>(c: &'a Config, key: &str) -> &'a str {
