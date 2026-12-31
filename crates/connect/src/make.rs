@@ -132,6 +132,8 @@ pub struct Seen {
 pub struct Known {
     /// When the details of a thing were read last.
     pub detailed: HashMap<String, i64>,
+    /// Whose details are not old yet.
+    pub fresh: HashSet<String>,
     pub refused: HashSet<String>,
     /// It answered before, so its silence is news.
     pub met: HashSet<String>,

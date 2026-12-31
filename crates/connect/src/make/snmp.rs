@@ -144,10 +144,10 @@ pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own
             seen.bare.push(Bare { key: t.key, state: State::Refused });
             continue;
         }
-        let (access, room) = (access.clone(), room.clone());
+        let (access, room, fresh) = (access.clone(), room.clone(), known.fresh.contains(&t.key));
         asked.spawn(async move {
             let _room = room.acquire_owned().await;
-            let heard = one(&t, access, own).await;
+            let heard = one(&t, access, own, fresh).await;
             (t, heard)
         });
     }
@@ -184,8 +184,8 @@ pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own
     Ok(seen)
 }
 
-async fn one(t: &Target, access: Arc<Access>, own: bool) -> Heard {
-    let mut talk = match Talk::new(&t.host, t.port, access, own).await {
+async fn one(t: &Target, access: Arc<Access>, own: bool, fresh: bool) -> Heard {
+    let mut talk = match Talk::new(&t.host, t.port, access, own, fresh).await {
         Ok(talk) => talk,
         Err(why) => return Heard::Silent(why),
     };

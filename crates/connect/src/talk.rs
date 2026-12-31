@@ -58,17 +58,19 @@ pub struct Talk {
     open: Option<AsyncSession>,
     /// It answered at least one question.
     pub heard: bool,
+    /// An error of the device ends the reading, because better news is at hand. Otherwise it only ends that part.
+    strict: bool,
 }
 
 impl Talk {
-    pub async fn new(host: &str, port: u16, access: Arc<Access>, own: bool) -> Result<Talk, Trouble> {
+    pub async fn new(host: &str, port: u16, access: Arc<Access>, own: bool, strict: bool) -> Result<Talk, Trouble> {
         let found = timeout(WAIT, tokio::net::lookup_host((host, port))).await;
         let mut all = found.map_err(|_| other(NO_NAME))?.map_err(|_| other(NO_NAME))?;
         let to = all.next().ok_or_else(|| other(NO_NAME))?;
         if !own && no_device(to.ip().to_canonical()) {
             return Err(other(NEAR));
         }
-        Ok(Talk { to, access, open: None, heard: false })
+        Ok(Talk { to, access, open: None, heard: false, strict })
     }
 
     async fn start(&self) -> Result<AsyncSession, Error> {
@@ -96,7 +98,7 @@ impl Talk {
                     Some(s) => s,
                     None => self.start().await?,
                 };
-                let rows = ask(&mut s, name, many).await;
+                let rows = ask(&mut s, name, many, self.strict).await;
                 Ok((s, rows))
             };
             match timeout(WAIT, one).await {
@@ -146,7 +148,7 @@ impl Talk {
     }
 }
 
-async fn ask(s: &mut AsyncSession, name: &[u64], many: u32) -> Result<Vec<(Vec<u64>, Got)>, Error> {
+async fn ask(s: &mut AsyncSession, name: &[u64], many: u32, strict: bool) -> Result<Vec<(Vec<u64>, Got)>, Error> {
     let oid = Oid::from(name).map_err(|_| Error::AsnParse)?;
     let (old, closed) = (s.version() == snmp2::Version::V1, s.version() == snmp2::Version::V3);
     let said = if old { s.getnext(&oid).await? } else { s.getbulk(&[&oid], 0, many).await? };
@@ -156,9 +158,9 @@ async fn ask(s: &mut AsyncSession, name: &[u64], many: u32) -> Result<Vec<(Vec<u
     }
     match said.error_status {
         0 => {}
-        END => return Ok(Vec::new()),
-        // Not "nothing there": what was read before stays.
-        _ => return Err(Error::AsnParse),
+        // Another error is not "nothing there": what was read before stays, for a while.
+        n if strict && n != END => return Err(Error::AsnParse),
+        _ => return Ok(Vec::new()),
     }
     let mut rows = Vec::new();
     for (name, value) in said.varbinds {

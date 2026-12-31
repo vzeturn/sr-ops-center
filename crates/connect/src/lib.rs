@@ -113,6 +113,9 @@ fn round(db: &mut Connection, now: i64, own: bool, missed: &Missed) -> Result<()
             let key: String = r.get(0)?;
             if let Some(at) = r.get(1)? {
                 known.detailed.insert(key.clone(), at);
+                if now - at < OLD {
+                    known.fresh.insert(key.clone());
+                }
             }
             if r.get(3)? {
                 known.met.insert(key.clone());

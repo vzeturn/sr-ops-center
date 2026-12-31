@@ -236,6 +236,14 @@ fn a_printer_says_what_it_needs() {
     round(&mut db, now, true).unwrap();
     assert!(todo(&db, now).contains("PRN-LOBBY Black toner 4 % left, Cover open"), "{}", todo(&db, now));
 
+    // If it stays, the rest is read without it.
+    let later = now + 16 * MINUTE;
+    round(&mut db, later, true).unwrap();
+    assert_eq!(one::<i64>(&db, "SELECT detailed FROM connect_thing"), later);
+    it.broken.lock().unwrap().clear();
+    let now = later + 6 * MINUTE;
+    round(&mut db, now, true).unwrap();
+
     it.mute.store(true, Ordering::Relaxed);
     let now = now + 6 * MINUTE;
     round(&mut db, now, true).unwrap();
