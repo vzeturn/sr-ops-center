@@ -88,7 +88,7 @@ impl ServerCertVerifier for Pin {
 }
 
 /// Where no device is: this server, the place where a cloud gives its machines their keys, and addresses of many.
-fn no_device(ip: IpAddr) -> bool {
+pub fn no_device(ip: IpAddr) -> bool {
     let near = match ip {
         IpAddr::V4(ip) => ip.is_link_local() || ip.is_broadcast(),
         IpAddr::V6(ip) => ip.is_unicast_link_local(),

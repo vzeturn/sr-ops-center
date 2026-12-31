@@ -1,27 +1,32 @@
 //! The pages where an administrator adds an account of a device, and where everybody sees what it says.
 
+mod things;
+
 use crate::{
     CERTIFICATE, EVERY, OLD, UNREADABLE,
-    make::{Config, KINDS, Kind, State, Tried, kind},
+    make::{By, Config, KINDS, Kind, Tried, kind, snmp},
     open, place, reach,
 };
 use base::{
-    Lang, MINUTE, Result, Value, db,
+    Lang, MINUTE, Result, db,
     desk::{
-        Act, Answer, Done, Fact, Hit, Line, Look, Mark, Page, Part, Todo, View, Visit, button, card, field, form, hidden, link, link_button, moment, plain,
+        Act, Answer, Done, Fact, Look, Mark, Page, Part, Todo, View, Visit, area, button, card, choice, field, form, hidden, link, link_button, moment, plain,
         refuse, row, table, two,
     },
     html,
     html::Html,
     rusqlite::{self, OptionalExtension, params},
-    say, secret, serde_json, text,
+    say, secret, serde_json,
     user::Role,
 };
+
+use things::{LISTED, Thing, about, by, each, gear, search, thing, things};
 
 pub const DESK: Part = Part {
     group: ("Vận hành", "Operations"),
     views: &[
         View { path: "things", menu: Some(("Mạng và Wi-Fi", "Network and Wi-Fi")), need: Role::Reader, build: things },
+        View { path: "gear", menu: Some(("Máy in, UPS, lưu trữ", "Printers, UPS, storage")), need: Role::Reader, build: gear },
         View { path: "thing", menu: None, need: Role::Reader, build: thing },
         View { path: "links", menu: Some(("Kết nối thiết bị", "Device connections")), need: Role::Admin, build: links },
         View { path: "new", menu: None, need: Role::Admin, build: new },
@@ -97,6 +102,7 @@ fn reason(v: &Visit, why: &str) -> String {
         (reach::NEAR, "địa chỉ này là của chính máy chủ hoặc không phải của thiết bị"),
         (reach::NO_TLS, "không tạo được kết nối bảo mật"),
         (reach::STRANGE, "trả lời không giống loại thiết bị này"),
+        (crate::talk::REFUSED, "người dùng hoặc mật khẩu bị từ chối"),
         ("the API key is refused", "API key bị từ chối"),
         ("the API key may not read this", "API key không có quyền đọc"),
         ("the account or its password is refused", "tài khoản hoặc mật khẩu bị từ chối"),
@@ -114,7 +120,15 @@ fn reason(v: &Visit, why: &str) -> String {
 }
 
 fn state(v: &Visit, w: &Row) -> (Mark, String) {
-    let why = w.why.as_deref().map(|t| reason(v, t)).unwrap_or_default();
+    let mut why = w.why.as_deref().map(|t| reason(v, t)).unwrap_or_default();
+    // By SNMP a device does not say that a word is wrong.
+    if w.kind.starts_with("snmp") && w.why.as_deref() == Some(reach::NO_ANSWER) {
+        why = say!(
+            v,
+            "không có trả lời: SNMP đang tắt, máy chủ này không được phép hỏi, hoặc community hay mật khẩu mã hóa sai",
+            "no answer: SNMP is off, this server may not ask, or the community or the privacy password is wrong"
+        );
+    }
     if !w.active {
         return (Mark(Look::Quiet, say!(v, "Đang tắt", "Switched off")), String::new());
     }
@@ -159,224 +173,30 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
         // Old news is no alarm.
         if let (true, Some(first)) = (w.ran.is_some_and(|at| v.now - at <= OLD), first) {
             let what = if off == 1 {
-                say!(v, "{name} báo {first} mất kết nối", "{name} says that {first} is offline")
+                if by(&w.kind) == By::Snmp {
+                    say!(v, "{first} không trả lời SNMP", "{first} does not answer SNMP")
+                } else {
+                    say!(v, "{name} báo {first} mất kết nối", "{name} says that {first} is offline")
+                }
             } else {
                 say!(v, "{name} báo {off} thiết bị mất kết nối", "{name} says that {off} devices are offline")
             };
-            out.push(item(Mark(Look::Bad, say!(v, "Mất kết nối", "Offline")), what, String::new(), "/connect/things".into()));
+            let page = if by(&w.kind) == By::Snmp { "/connect/gear" } else { "/connect/things" };
+            out.push(item(Mark(Look::Bad, say!(v, "Mất kết nối", "Offline")), what, String::new(), page.into()));
         }
+    }
+    // The worst first, and never a list that nobody reads.
+    let mut needing: Vec<(Mark, Thing)> = each(v, "l.active AND t.state='on'", [])?.into_iter().filter_map(|t| Some((t.need(v)?, t))).collect();
+    needing.sort_by_key(|(mark, _)| mark.0 != Look::Bad);
+    let rest = needing.len().saturating_sub(LISTED);
+    for (mark, t) in needing.into_iter().take(LISTED) {
+        out.push(item(mark, t.name.clone(), t.notes(v), format!("/connect/thing/{}", t.id)));
+    }
+    if rest > 0 {
+        let what = say!(v, "{rest} thiết bị khác cần xử lý", "{rest} more devices need attention");
+        out.push(item(Mark(Look::Warn, say!(v, "Cần xử lý", "Needs attention")), what, String::new(), "/connect/gear".into()));
     }
     Ok(out)
-}
-
-struct Thing {
-    id: i64,
-    link: String,
-    name: String,
-    kind: String,
-    model: String,
-    address: String,
-    version: String,
-    place: String,
-    state: State,
-    since: i64,
-    cpu: Option<f64>,
-    memory: Option<f64>,
-    uptime: Option<i64>,
-    newer: bool,
-    detail: Value,
-    detailed: Option<i64>,
-    ran: Option<i64>,
-}
-
-const THING: &str =
-    "SELECT t.id,l.name,t.name,t.kind,t.model,t.address,t.version,t.place,t.state,t.since,t.cpu,t.memory,t.uptime,t.newer,t.detail,t.detailed,l.ran
-  FROM connect_thing t JOIN connect_link l ON l.id=t.link";
-
-fn one_thing(r: &rusqlite::Row) -> rusqlite::Result<Thing> {
-    Ok(Thing {
-        id: r.get(0)?,
-        link: r.get(1)?,
-        name: r.get(2)?,
-        kind: r.get(3)?,
-        model: r.get(4)?,
-        address: r.get(5)?,
-        version: r.get(6)?,
-        place: r.get(7)?,
-        state: State::of(&r.get::<_, String>(8)?),
-        since: r.get(9)?,
-        cpu: r.get(10)?,
-        memory: r.get(11)?,
-        uptime: r.get(12)?,
-        newer: r.get(13)?,
-        detail: r.get::<_, Option<String>>(14)?.and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default(),
-        detailed: r.get(15)?,
-        ran: r.get(16)?,
-    })
-}
-
-impl Thing {
-    fn mark(&self, v: &Visit) -> Mark {
-        if self.ran.is_none_or(|at| v.now - at > OLD) {
-            return Mark(Look::Quiet, say!(v, "Tin cũ", "Old news"));
-        }
-        match self.state {
-            State::On => Mark(Look::Good, say!(v, "Đang chạy", "Online")),
-            State::Off => Mark(Look::Bad, say!(v, "Mất kết nối", "Offline")),
-            State::Busy => Mark(Look::Info, say!(v, "Đang khởi động hoặc cập nhật", "Starting or updating")),
-            State::Unknown => Mark(Look::Quiet, say!(v, "Không rõ", "Not known")),
-        }
-    }
-    fn what(&self, v: &Visit) -> &'static str {
-        v.lang.pick(match self.kind.as_str() {
-            "ap" => ("Access point", "Access point"),
-            "switch" => ("Switch", "Switch"),
-            "gateway" => ("Gateway", "Gateway"),
-            _ => ("Router", "Router"),
-        })
-    }
-    fn load(&self, v: &Visit) -> String {
-        let part = |name: String, n: Option<f64>| n.map(|n| format!("{name} {n:.0} %"));
-        [part("CPU".into(), self.cpu), part(say!(v, "bộ nhớ", "memory"), self.memory)].into_iter().flatten().collect::<Vec<_>>().join(", ")
-    }
-    /// Ports with a link, and all of them.
-    fn ports(&self) -> Option<(usize, usize)> {
-        let all = self.detail["ports"].as_array().filter(|p| !p.is_empty())?;
-        Some((all.iter().filter(|p| p["up"] == true).count(), all.len()))
-    }
-}
-
-fn things(v: &Visit) -> Result<Answer> {
-    let all: Vec<Thing> =
-        v.db.prepare(&format!("{THING} WHERE l.active ORDER BY t.state<>'off',l.name,t.place,t.kind,t.name"))?
-            .query_map([], one_thing)?
-            .collect::<Result<_, _>>()?;
-    let rows = all.iter().map(|t| {
-        let ports = t.ports().map(|(up, of)| say!(v, "{up} trên {of} cổng có tín hiệu", "{up} of {of} ports up")).unwrap_or_default();
-        let since = moment(v, t.since);
-        row(&[
-            two(link(&format!("/connect/thing/{}", t.id), &t.name), &[t.what(v), &t.model].join(" ")),
-            two(plain(&t.link), &t.place),
-            two(t.mark(v).html(), &say!(v, "từ {since}", "since {since}")),
-            two(plain(&t.load(v)), &ports),
-            two(plain(&t.version), &if t.newer { say!(v, "Có firmware mới", "Newer firmware") } else { String::new() }),
-        ])
-    });
-    let heads = [
-        say!(v, "Thiết bị", "Device"),
-        say!(v, "Kết nối", "Connection"),
-        say!(v, "Trạng thái", "State"),
-        say!(v, "Tải", "Load"),
-        say!(v, "Phiên bản", "Version"),
-    ];
-    let nothing = if v.may(Role::Admin) {
-        say!(
-            v,
-            "Chưa có gì. Thêm một tài khoản chỉ đọc ở trang Kết nối thiết bị.",
-            "Nothing yet. Add an account that only reads on the page Device connections."
-        )
-    } else {
-        say!(v, "Chưa có gì. Quản trị viên thêm kết nối.", "Nothing yet. An administrator adds connections.")
-    };
-    let clients: Option<i64> = v.db.query_row("SELECT sum(clients) FROM connect_link WHERE active AND ran>=?1", [v.now - OLD], |r| r.get(0))?;
-    Ok(Answer::Page(Page {
-        title: say!(v, "Mạng và Wi-Fi", "Network and Wi-Fi"),
-        sub: clients.map_or_else(Html::new, |n| plain(&say!(v, "{n} máy đang kết nối", "{n} clients connected"))),
-        right: if v.may(Role::Admin) { link_button("/connect/links", &say!(v, "Kết nối", "Connections")) } else { Html::new() },
-        body: card(
-            &say!(v, "Theo hệ thống của nhà sản xuất", "As the system of the maker says"),
-            table(&heads.each_ref().map(String::as_str), rows.collect(), &nothing),
-        ),
-        ..Page::default()
-    }))
-}
-
-fn long(v: &Visit, seconds: i64) -> String {
-    let (days, hours, minutes) = (seconds / 86_400, seconds / 3600 % 24, seconds / 60 % 60);
-    if days > 0 { say!(v, "{days} ngày {hours} giờ", "{days} d {hours} h") } else { say!(v, "{hours} giờ {minutes} phút", "{hours} h {minutes} min") }
-}
-
-fn thing(v: &Visit) -> Result<Answer> {
-    let Some(id) = v.id else { return Ok(Answer::Missing) };
-    let Some(t) = v.db.query_row(&format!("{THING} WHERE t.id=?1"), [id], one_thing).optional()? else { return Ok(Answer::Missing) };
-    let mut facts = vec![
-        (say!(v, "Loại", "Kind"), t.what(v).to_string()),
-        (say!(v, "Model", "Model"), t.model.clone()),
-        (say!(v, "Địa chỉ", "Address"), t.address.clone()),
-        (say!(v, "Phiên bản", "Version"), t.version.clone()),
-        (say!(v, "Nơi", "Site"), t.place.clone()),
-        (say!(v, "Tải", "Load"), t.load(v)),
-        (say!(v, "Chạy liên tục", "Running for"), t.uptime.map(|s| long(v, s)).unwrap_or_default()),
-        (say!(v, "Trạng thái từ", "State since"), moment(v, t.since)),
-        (say!(v, "Chi tiết đọc lúc", "Details read at"), t.detailed.map(|at| moment(v, at)).unwrap_or_default()),
-    ];
-    facts.retain(|f| !f.1.is_empty());
-    let facts = facts.iter().map(|(name, value)| row(&[plain(name), plain(value)])).collect();
-    let none = Vec::new();
-    let ports = t.detail["ports"].as_array().unwrap_or(&none).iter().map(|p| {
-        let mark = match p["up"].as_bool() {
-            Some(true) => Mark(Look::Good, say!(v, "Có tín hiệu", "Link up")),
-            Some(false) => Mark(Look::Quiet, say!(v, "Không có tín hiệu", "No link")),
-            None => Mark(Look::Quiet, say!(v, "Không rõ", "Not known")),
-        };
-        let speed = p["speed"].as_i64().filter(|_| p["up"] == true).map(|n| format!("{n} Mbps")).unwrap_or_default();
-        let more = match p["poe"].as_str() {
-            Some("up") => say!(v, "đang cấp PoE", "gives PoE"),
-            Some("limited") => say!(v, "PoE bị giới hạn", "PoE limited"),
-            _ => p["type"].as_str().unwrap_or("").to_string(),
-        };
-        let about: Vec<&str> = [speed.as_str(), &more].into_iter().filter(|s| !s.is_empty()).collect();
-        row(&[plain(p["name"].as_str().unwrap_or("")), mark.html(), plain(&about.join(", "))])
-    });
-    let ports: Vec<Html> = ports.collect();
-    let radios = t.detail["radios"].as_array().unwrap_or(&none).iter().filter_map(|r| {
-        let retries = r["retries"].as_f64().map(|n| format!("{n:.0} %")).unwrap_or_default();
-        Some(row(&[plain(&format!("{} GHz", r["band"].as_f64()?)), plain(&retries)]))
-    });
-    let radios: Vec<Html> = radios.collect();
-    let mut body = card(&say!(v, "Thiết bị", "Device"), table(&[&say!(v, "Mục", "Item"), &say!(v, "Giá trị", "Value")], facts, ""));
-    if !radios.is_empty() {
-        body.push(card(&say!(v, "Sóng Wi-Fi", "Radios"), table(&[&say!(v, "Băng tần", "Band"), &say!(v, "Phải gửi lại", "Sent again")], radios, "")));
-    }
-    if !ports.is_empty() {
-        body.push(card(
-            &say!(v, "Cổng", "Ports"),
-            table(&[&say!(v, "Cổng", "Port"), &say!(v, "Trạng thái", "State"), &say!(v, "Chi tiết", "Details")], ports, ""),
-        ));
-    }
-    let from = &t.link;
-    Ok(Answer::Page(Page { title: t.name.clone(), sub: plain(&say!(v, "Theo {from}", "As {from} says")), mark: t.mark(v).html(), body, ..Page::default() }))
-}
-
-/// What the maker says about a device of the list, found by its address.
-fn about(v: &Visit, asset: i64) -> Result<Vec<Line>> {
-    let address: Option<String> = v.db.query_row("SELECT address FROM base_asset WHERE id=?1", [asset], |r| r.get(0)).optional()?;
-    let host = match address.as_deref().and_then(base::asset::way) {
-        Some(base::asset::Way::Ping(h) | base::asset::Way::Port { host: h, .. } | base::asset::Way::Web { host: h, .. }) => h.to_string(),
-        None => return Ok(Vec::new()),
-    };
-    let all: Vec<Thing> = v.db.prepare_cached(&format!("{THING} WHERE l.active AND t.address=?1"))?.query_map([host], one_thing)?.collect::<Result<_, _>>()?;
-    Ok(all
-        .iter()
-        .map(|t| Line {
-            kind: t.link.clone(),
-            text: format!("{} {}", t.what(v), t.model),
-            sub: [t.load(v), t.version.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", "),
-            link: Some(format!("/connect/thing/{}", t.id)),
-            mark: Some(t.mark(v)),
-        })
-        .collect())
-}
-
-fn search(v: &Visit, wanted: &str) -> Result<Vec<Hit>> {
-    let all: Vec<Thing> = v.db.prepare_cached(&format!("{THING} WHERE l.active ORDER BY t.name"))?.query_map([], one_thing)?.collect::<Result<_, _>>()?;
-    let hit = |t: &&Thing| [&t.name, &t.model, &t.address].iter().any(|s| text::fold(s).contains(wanted));
-    Ok(all
-        .iter()
-        .filter(hit)
-        .take(20)
-        .map(|t| Hit { kind: t.what(v).into(), text: t.name.clone(), sub: format!("{} {}", t.model, t.address), link: format!("/connect/thing/{}", t.id) })
-        .collect())
 }
 
 fn facts(v: &Visit) -> Result<Vec<Fact>> {
@@ -391,8 +211,8 @@ fn facts(v: &Visit) -> Result<Vec<Fact>> {
     if !out.is_empty() {
         let text = say!(
             v,
-            "Tài khoản được mã hóa, không hiện lại, và chỉ gửi tới chứng chỉ mà quản trị viên đã xác nhận. Chỉ đọc. Chỉ lưu số máy đang kết nối, không lưu đó là máy của ai.",
-            "Accounts are encrypted, never shown again, and only sent to the certificate that an administrator confirmed. It only reads. The number of clients is kept, not who they are."
+            "Tài khoản được mã hóa khi lưu và không hiện lại. Qua HTTPS, chỉ gửi tới chứng chỉ mà quản trị viên đã xác nhận; SNMP 3 được ký và mã hóa; SNMP 1 và 2c gửi community không mã hóa. Chỉ đọc. Chỉ lưu số máy đang kết nối, không lưu đó là máy của ai.",
+            "Accounts are stored encrypted and never shown again. By HTTPS they only go to the certificate that an administrator confirmed; SNMP 3 is signed and encrypted; SNMP 1 and 2c send the community unencrypted. It only reads. The number of clients is kept, not who they are."
         );
         out.push(Fact { goes_out: false, what: say!(v, "Tài khoản của thiết bị", "Accounts of devices"), text });
     }
@@ -405,7 +225,7 @@ fn links(v: &Visit) -> Result<Answer> {
         let count: i64 = v.db.query_row("SELECT count(*) FROM connect_thing WHERE link=?1", [w.id], |r| r.get(0))?;
         Ok(row(&[
             two(link(&format!("/connect/link/{}", w.id), &w.name), kind(&w.kind).map_or("", |k| k.name)),
-            plain(&w.address),
+            plain(&short(&w.address)),
             plain(&count.to_string()),
             two(mark.html(), &why),
         ]))
@@ -430,6 +250,11 @@ fn links(v: &Visit) -> Result<Answer> {
         ),
         ..Page::default()
     }))
+}
+
+/// A long list of addresses would push everything else off the page.
+fn short(t: &str) -> String {
+    if t.chars().count() <= 60 { t.to_string() } else { format!("{}…", t.chars().take(59).collect::<String>()) }
 }
 
 fn new(v: &Visit) -> Result<Answer> {
@@ -462,6 +287,7 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Html {
         .map(|f| {
             let label = v.lang.pick(f.name);
             match (f.secret, had.get(f.key)) {
+                (false, now) if !f.choice.is_empty() => choice(f.key, label, now, f.choice.iter().map(|c| (c.to_string(), *c))),
                 (false, now) => field(f.key, label, now, ""),
                 (true, "") => covered(f.key, label, &say!(v, "Được mã hóa khi lưu và không hiện lại.", "Encrypted when it is stored, and never shown again.")),
                 (true, _) => covered(f.key, label, &say!(v, "Đã lưu; để trống để giữ nguyên.", "Stored; leave it empty to keep it.")),
@@ -478,16 +304,25 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Html {
             w.map_or("", |w| &w.name),
             &say!(v, "Ví dụ: Wi-Fi tòa nhà chính.", "For example: Wi-Fi main building.")
         ),
-        field(
-            "address",
-            &say!(v, "Địa chỉ", "Address"),
-            w.map_or("https://", |w| &w.address),
-            &say!(
+        if k.by == By::Snmp {
+            let hint = say!(
                 v,
-                "Bắt đầu bằng https://. Đổi địa chỉ thì phải nhập lại tài khoản.",
-                "It begins with https://. After a change of the address the account is typed in again."
+                "Tối đa 254 địa chỉ hoặc tên, cách nhau bằng dấu phẩy; được dùng dải, ví dụ 192.168.1.31, 192.168.1.40-60. Đổi địa chỉ thì phải nhập lại tài khoản.",
+                "At most 254 addresses or names with commas between; ranges are allowed, for example 192.168.1.31, 192.168.1.40-60. After a change of the addresses the account is typed in again."
+            );
+            html!("{}<p class=\"hint\">{}</p>", area("address", &say!(v, "Các địa chỉ", "Addresses"), w.map_or("", |w| &w.address)), hint)
+        } else {
+            field(
+                "address",
+                &say!(v, "Địa chỉ", "Address"),
+                w.map_or("https://", |w| &w.address),
+                &say!(
+                    v,
+                    "Bắt đầu bằng https://. Đổi địa chỉ thì phải nhập lại tài khoản.",
+                    "It begins with https://. After a change of the address the account is typed in again."
+                ),
             )
-        ),
+        },
         fields,
         button(&if w.is_some() { say!(v, "Lưu", "Save") } else { say!(v, "Lưu và thử kết nối", "Save and test") }, true)
     );
@@ -544,6 +379,7 @@ fn one_link(v: &Visit) -> Result<Answer> {
     if w.ran.is_some() {
         let count: i64 = v.db.query_row("SELECT count(*) FROM connect_thing WHERE link=?1", [w.id], |r| r.get(0))?;
         let mut read = vec![(say!(v, "Phiên bản", "Version"), w.version.clone()), (say!(v, "Thiết bị", "Devices"), count.to_string())];
+        read.retain(|r| !r.1.is_empty());
         read.extend(w.clients.map(|n| (say!(v, "Máy đang kết nối", "Clients"), n.to_string())));
         read.extend(w.pin.clone().map(|p| (say!(v, "Chứng chỉ đã xác nhận", "Confirmed certificate"), p)));
         let rows = read.iter().map(|(a, b)| row(&[plain(a), plain(b)])).collect();
@@ -552,7 +388,7 @@ fn one_link(v: &Visit) -> Result<Answer> {
             html!(
                 "{}{}",
                 table(&[&say!(v, "Mục", "Item"), &say!(v, "Giá trị", "Value")], rows, ""),
-                link_button("/connect/things", &say!(v, "Xem thiết bị", "Show the devices"))
+                link_button(if k.by == By::Snmp { "/connect/gear" } else { "/connect/things" }, &say!(v, "Xem thiết bị", "Show the devices"))
             ),
         ));
     }
@@ -578,16 +414,26 @@ fn save(v: &Visit) -> Result<Done> {
         return Err(refuse("Tên này đã được dùng.", "This name is in use."));
     }
     let address = v.sent.get("address").trim_end_matches('/');
-    let to = place(address).ok_or_else(|| {
-        refuse("Địa chỉ phải có dạng https://tên-hoặc-IP, có thể thêm :cổng.", "The address must look like https://name-or-IP, with :port if needed.")
+    let to = where_to(k, address).ok_or_else(|| match k.by {
+        By::Https => {
+            refuse("Địa chỉ phải có dạng https://tên-hoặc-IP, có thể thêm :cổng.", "The address must look like https://name-or-IP, with :port if needed.")
+        }
+        By::Snmp => refuse(
+            "Hãy ghi từ 1 đến 254 địa chỉ, ví dụ 192.168.1.31, 192.168.1.40-60.",
+            "Write between 1 and 254 addresses, for example 192.168.1.31, 192.168.1.40-60.",
+        ),
     })?;
-    let moved = old.as_ref().is_some_and(|w| place(&w.address) != Some(to));
+    let moved = old.as_ref().is_some_and(|w| where_to(k, &w.address).as_ref() != Some(&to));
     let had = old.as_ref().and_then(|w| open(&w.config).ok()).unwrap_or_default();
     let mut config = Config::default();
     for f in k.fields {
         // A space at the end of a password belongs to it; at the end of a copied key it does not.
-        let said = if f.key == "password" { v.sent.raw(f.key) } else { v.sent.get(f.key) };
-        if said.chars().count() > 500 || said.chars().any(char::is_control) || f.key == "user" && said.contains(':') {
+        let said = if matches!(f.key, "password" | "privacy") { v.sent.raw(f.key) } else { v.sent.get(f.key) };
+        if said.chars().count() > 500
+            || said.chars().any(char::is_control)
+            || f.key == "user" && said.contains(':')
+            || !f.choice.is_empty() && !f.choice.contains(&said)
+        {
             return Err(refuse("Tài khoản hoặc key có ký tự không dùng được.", "The account or key has signs that cannot be used."));
         }
         config.0.insert(f.key.into(), said.into());
@@ -622,10 +468,12 @@ fn save(v: &Visit) -> Result<Done> {
                 "UPDATE connect_link SET name=?2,address=?3,config=?4,rev=rev+1,next=0,stopped=NULL,why=NULL,failed=NULL,offered=NULL,pin=CASE WHEN ?5 THEN NULL ELSE pin END WHERE id=?1",
                 params![w.id, name, address, sealed, moved],
             )?;
-            if moved {
+            // Of a list only what is no longer in it goes, with the next reading.
+            if moved && k.by == By::Https {
                 v.db.execute("DELETE FROM connect_thing WHERE link=?1", [w.id])?;
                 v.db.execute("UPDATE connect_link SET ran=NULL,version='',clients=NULL WHERE id=?1", [w.id])?;
             }
+            again(v, w.id)?;
             w.id
         }
         None => {
@@ -633,8 +481,23 @@ fn save(v: &Visit) -> Result<Done> {
             v.db.last_insert_rowid()
         }
     };
-    note(v, if old.is_some() { "connect.change" } else { "connect.add" }, id, &format!("{name}, {address}"))?;
+    note(v, if old.is_some() { "connect.change" } else { "connect.add" }, id, &format!("{name}, {}", short(address)))?;
     Ok(Done::Go(format!("/connect/link/{id}")))
+}
+
+/// Where the account goes, however it was written.
+fn where_to(k: &Kind, address: &str) -> Option<Vec<String>> {
+    match k.by {
+        By::Https => place(address).map(|(host, port)| vec![format!("{host}:{port}")]),
+        By::Snmp if address.len() > 5000 => None,
+        By::Snmp => snmp::targets(address).map(|all| all.into_iter().map(|t| t.key).collect()),
+    }
+}
+
+/// A person looked, so the devices that refused are asked once more.
+fn again(v: &Visit, link: i64) -> Result<()> {
+    v.db.execute("UPDATE connect_thing SET state='unknown',since=?2 WHERE link=?1 AND state='refused'", [link, v.now])?;
+    Ok(())
 }
 
 fn gone() -> base::Error {
@@ -656,6 +519,7 @@ fn test(v: &Visit) -> Result<Done> {
         return Err(refuse("Kết nối này đang tắt.", "This connection is switched off."));
     }
     v.db.execute("UPDATE connect_link SET next=0,stopped=NULL,rev=rev+1 WHERE id=?1 AND offered IS NULL", [w.id])?;
+    again(v, w.id)?;
     note(v, "connect.test", w.id, &w.name)?;
     Ok(Done::Go(format!("/connect/link/{}", w.id)))
 }

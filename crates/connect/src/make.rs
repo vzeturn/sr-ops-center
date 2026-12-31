@@ -2,11 +2,12 @@
 //! of the maker, and every question only reads.
 
 mod mikrotik;
+pub mod snmp;
 mod unifi;
 
 use crate::reach::{Line, Trouble, other};
 use base::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What was typed in, by the key of the field. It is only stored sealed, and has no Debug on purpose.
 #[derive(Clone, Default, PartialEq)]
@@ -24,6 +25,17 @@ pub struct Field {
     pub key: &'static str,
     pub name: Words,
     pub secret: bool,
+    /// Only one of these, if there are any.
+    pub choice: &'static [&'static str],
+}
+
+/// How the devices of a kind are asked.
+#[derive(Clone, Copy, PartialEq)]
+pub enum By {
+    /// One address, and only with a certificate that a person confirmed.
+    Https,
+    /// Many addresses that share one account.
+    Snmp,
 }
 
 /// How far the reading of a maker was tried.
@@ -36,6 +48,7 @@ pub enum Tried {
 pub struct Kind {
     pub id: &'static str,
     pub name: &'static str,
+    pub by: By,
     pub fields: &'static [Field],
     /// What the person does at the device first.
     pub account: Words,
@@ -44,7 +57,7 @@ pub struct Kind {
     pub tried: Tried,
 }
 
-pub const KINDS: &[Kind] = &[unifi::KIND, mikrotik::KIND];
+pub const KINDS: &[Kind] = &[unifi::KIND, mikrotik::KIND, snmp::CLOSED, snmp::OPEN];
 
 pub fn kind(id: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.id == id)
@@ -57,12 +70,15 @@ pub enum State {
     Off,
     /// It starts, updates or is being set up.
     Busy,
+    /// It refused the account, so it is left alone until a person looked.
+    Refused,
     #[default]
     Unknown,
 }
 
 impl State {
-    pub const ALL: [(State, &'static str); 4] = [(State::On, "on"), (State::Off, "off"), (State::Busy, "busy"), (State::Unknown, "unknown")];
+    pub const ALL: [(State, &'static str); 5] =
+        [(State::On, "on"), (State::Off, "off"), (State::Busy, "busy"), (State::Refused, "refused"), (State::Unknown, "unknown")];
     pub fn word(self) -> &'static str {
         Self::ALL.iter().find(|s| s.0 == self).map_or("unknown", |s| s.1)
     }
@@ -77,7 +93,7 @@ pub struct Thing {
     /// By this it is known again.
     pub key: String,
     pub name: String,
-    /// "gateway", "switch", "ap" or "router".
+    /// "gateway", "switch", "ap", "router", "printer", "ups", "storage" or "device".
     pub kind: &'static str,
     pub model: String,
     pub address: String,
@@ -91,8 +107,15 @@ pub struct Thing {
     pub uptime: Option<i64>,
     /// A newer firmware is there.
     pub newer: bool,
-    /// Ports and radios; nothing if there was no time to ask for them.
+    /// Ports, radios, supplies and so on; nothing if there was no time to ask for them.
     pub detail: Option<Value>,
+}
+
+/// A device of which only this is known now; what was read before stays.
+#[derive(Debug, PartialEq)]
+pub struct Bare {
+    pub key: String,
+    pub state: State,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -101,10 +124,20 @@ pub struct Seen {
     /// So many are connected. Who they are is not kept.
     pub clients: Option<i64>,
     pub things: Vec<Thing>,
+    pub bare: Vec<Bare>,
 }
 
-/// When the details of a thing were read last.
-pub type Known = HashMap<String, i64>;
+/// What was heard before.
+#[derive(Default)]
+pub struct Known {
+    /// When the details of a thing were read last.
+    pub detailed: HashMap<String, i64>,
+    /// Whose details are not old yet.
+    pub fresh: HashSet<String>,
+    pub refused: HashSet<String>,
+    /// It answered before, so its silence is news.
+    pub met: HashSet<String>,
+}
 
 /// The header that carries the account.
 pub fn sign(kind: &str, c: &Config) -> Option<(&'static str, String)> {

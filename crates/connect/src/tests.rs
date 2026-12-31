@@ -1,5 +1,7 @@
 //! Two devices that answer as the descriptions of their makers say, over real TLS on this computer.
 
+mod snmp;
+
 use crate::{MODULE, Missed, reach::Trouble};
 use base::{
     Ctx, Lang, MINUTE, Value,

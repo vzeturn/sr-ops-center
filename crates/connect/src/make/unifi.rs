@@ -1,6 +1,6 @@
 //! UniFi Network by its official local interface ("integration", version 1), with an API key.
 
-use super::{Config, Field, Kind, Known, Seen, State, Thing, Tried, percent, text};
+use super::{By, Config, Field, Kind, Known, Seen, State, Thing, Tried, percent, text};
 use crate::reach::{Line, STRANGE, Trouble, other};
 use base::{Value, json};
 use std::time::{Duration, Instant};
@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 pub const KIND: Kind = Kind {
     id: "unifi",
     name: "UniFi Network",
-    fields: &[Field { key: "key", name: ("API key", "API key"), secret: true }],
+    by: By::Https,
+    fields: &[Field { key: "key", name: ("API key", "API key"), secret: true, choice: &[] }],
     account: (
         "Trong UniFi Network: tạo một quản trị viên chỉ có quyền xem, đăng nhập bằng người đó, mở Integrations và tạo API key.",
         "In UniFi Network: make an administrator who may only view, sign in as that person, open Integrations and create an API key.",
@@ -124,7 +125,7 @@ pub async fn read(line: &mut Line, known: &Known) -> Result<Seen, Trouble> {
         }
     }
     let mut turn: Vec<usize> = (0..things.len()).filter(|i| things[*i].state == State::On).collect();
-    turn.sort_by_key(|i| known.get(&things[*i].key).copied().unwrap_or(0));
+    turn.sort_by_key(|i| known.detailed.get(&things[*i].key).copied().unwrap_or(0));
     for i in turn {
         if began.elapsed() > DETAILS {
             break;
@@ -137,5 +138,5 @@ pub async fn read(line: &mut Line, known: &Known) -> Result<Seen, Trouble> {
             detail(&mut things[i], &about, &now);
         }
     }
-    Ok(Seen { version, clients: Some(clients), things })
+    Ok(Seen { version, clients: Some(clients), things, ..Seen::default() })
 }

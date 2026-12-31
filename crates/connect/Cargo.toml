@@ -14,6 +14,7 @@ aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"]
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
+snmp2 = { version = "=0.5.2", default-features = false, features = ["tokio", "crypto-rust", "heap_buffers"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util"] }
