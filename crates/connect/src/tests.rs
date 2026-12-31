@@ -235,7 +235,11 @@ fn a_refusal_that_could_not_be_written_down_still_stops_and_an_old_answer_is_dro
     act(&db, now, "remove", &[("id", "1")]).unwrap();
     add(&db, now, "mikrotik", it.port, &account).unwrap();
     db.execute("UPDATE connect_link SET rev=?1", [was.1]).unwrap();
-    crate::keep(&mut db, now, was, &Err(Trouble::Certificate("AA:OLD".into()))).unwrap();
+    let old = || Err(Trouble::Certificate("AA:OLD".into()));
+    crate::keep(&mut db, now, was, &old()).unwrap();
+    // The same connection, changed by a person while it was being read.
+    let id = one(&db, "SELECT id FROM connect_link");
+    crate::keep(&mut db, now, (id, was.1 - 1), &old()).unwrap();
     assert_eq!(one::<Option<String>>(&db, "SELECT offered FROM connect_link"), None);
 }
 

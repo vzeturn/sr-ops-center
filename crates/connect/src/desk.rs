@@ -325,7 +325,8 @@ fn thing(v: &Visit) -> Result<Answer> {
             Some("limited") => say!(v, "PoE bị giới hạn", "PoE limited"),
             _ => p["type"].as_str().unwrap_or("").to_string(),
         };
-        row(&[plain(p["name"].as_str().unwrap_or("")), mark.html(), two(plain(&speed), &more)])
+        let about: Vec<&str> = [speed.as_str(), &more].into_iter().filter(|s| !s.is_empty()).collect();
+        row(&[plain(p["name"].as_str().unwrap_or("")), mark.html(), plain(&about.join(", "))])
     });
     let ports: Vec<Html> = ports.collect();
     let radios = t.detail["radios"].as_array().unwrap_or(&none).iter().filter_map(|r| {
@@ -338,7 +339,10 @@ fn thing(v: &Visit) -> Result<Answer> {
         body.push(card(&say!(v, "Sóng Wi-Fi", "Radios"), table(&[&say!(v, "Băng tần", "Band"), &say!(v, "Phải gửi lại", "Sent again")], radios, "")));
     }
     if !ports.is_empty() {
-        body.push(card(&say!(v, "Cổng", "Ports"), table(&[&say!(v, "Cổng", "Port"), &say!(v, "Trạng thái", "State"), &say!(v, "Tốc độ", "Speed")], ports, "")));
+        body.push(card(
+            &say!(v, "Cổng", "Ports"),
+            table(&[&say!(v, "Cổng", "Port"), &say!(v, "Trạng thái", "State"), &say!(v, "Chi tiết", "Details")], ports, ""),
+        ));
     }
     let from = &t.link;
     Ok(Answer::Page(Page { title: t.name.clone(), sub: plain(&say!(v, "Theo {from}", "As {from} says")), mark: t.mark(v).html(), body, ..Page::default() }))

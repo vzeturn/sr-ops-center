@@ -1,4 +1,4 @@
-//! Example data for pictures and for looking at a page on a PC: seventy devices in three buildings, one week, no network.
+//! Example data for pictures and for looking at a page on a PC: seventy devices in three buildings, one week. Only a device connection that somebody adds is really asked.
 //! `cargo run -p sr-ops-web --example demo -- FOLDER STATE [SITES]` writes it and keeps it fresh until it is stopped.
 //! STATE: ok, warn (a building is slow), one (one device is silent), fault, faults, all (nothing answers), order (ok with an entered order), first, nodata, stale.
 
@@ -241,6 +241,11 @@ fn main() -> Result<()> {
                 }
             }
             tx.commit()?;
+        }
+        for j in connect::MODULE.jobs {
+            if let base::job::Work::Short(run) = j.work {
+                run(&mut c, at)?;
+            }
         }
         n += 1;
         std::thread::sleep(std::time::Duration::from_millis(5 * SECOND as u64));
