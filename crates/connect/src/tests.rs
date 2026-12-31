@@ -1,6 +1,6 @@
 //! Two devices that answer as the descriptions of their makers say, over real TLS on this computer.
 
-use crate::{MODULE, round};
+use crate::{MODULE, Missed, reach::Trouble};
 use base::{
     Ctx, Lang, MINUTE, Value,
     db::for_test,
@@ -21,6 +21,10 @@ use tokio_rustls::{
 };
 
 type Reply = Arc<Mutex<Box<dyn Fn(&str) -> (u16, Value) + Send>>>;
+
+fn round(db: &mut Connection, now: i64, own: bool) -> base::Result<()> {
+    crate::round(db, now, own, &Missed::default())
+}
 
 struct Device {
     port: u16,
@@ -196,9 +200,43 @@ fn after_one_refused_sign_in_nothing_is_asked_until_a_person_looked() {
     }
     assert_eq!(it.count(), 1);
     assert!(page(&db, now, "link", Some(1)).contains("the account or its password is refused"));
+    // Another name is no reason to ask again, a look of a person is.
+    let address = format!("https://127.0.0.1:{}", it.port);
+    act(&db, now, "save", &[("id", "1"), ("name", "Other"), ("address", &address), ("user", "watch"), ("password", "")]).unwrap();
+    round(&mut db, now, true).unwrap();
+    assert_eq!(it.count(), 1);
     act(&db, now, "test", &[("id", "1")]).unwrap();
     round(&mut db, now, true).unwrap();
     assert_eq!(it.count(), 2);
+}
+
+#[test]
+fn a_refusal_that_could_not_be_written_down_still_stops_and_an_old_answer_is_dropped() {
+    let work = Runtime::new().unwrap();
+    let (it, _) = Device::start(&work, 0, |_| (401, json!({})));
+    let (mut db, now) = (for_test(&[MODULE]), 1_800_000_000_000);
+    let account = [("user", "watch"), ("password", " sample ")];
+    add(&db, now, "mikrotik", it.port, &account).unwrap();
+    round(&mut db, now, true).unwrap();
+    trust(&db, now);
+    let missed = Missed::default();
+    db.execute_batch("CREATE TRIGGER full BEFORE UPDATE OF stopped ON connect_link BEGIN SELECT RAISE(ABORT,'full'); END").unwrap();
+    for n in 0..3 {
+        assert!(crate::round(&mut db, now + n * 10 * MINUTE, true, &missed).is_err());
+    }
+    db.execute_batch("DROP TRIGGER full").unwrap();
+    crate::round(&mut db, now + 60 * MINUTE, true, &missed).unwrap();
+    assert_eq!(it.count(), 1);
+    assert!(it.asked.lock().unwrap()[0].contains(&base::desk::base64(b"watch: sample ")), "the password goes as it was typed");
+    assert!(one::<Option<i64>>(&db, "SELECT stopped FROM connect_link").is_some());
+
+    // A connection was removed and another one added while the first was being read.
+    let was = (one(&db, "SELECT id FROM connect_link"), one(&db, "SELECT rev FROM connect_link"));
+    act(&db, now, "remove", &[("id", "1")]).unwrap();
+    add(&db, now, "mikrotik", it.port, &account).unwrap();
+    db.execute("UPDATE connect_link SET rev=?1", [was.1]).unwrap();
+    crate::keep(&mut db, now, was, &Err(Trouble::Certificate("AA:OLD".into()))).unwrap();
+    assert_eq!(one::<Option<String>>(&db, "SELECT offered FROM connect_link"), None);
 }
 
 #[test]

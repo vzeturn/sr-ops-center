@@ -207,8 +207,8 @@ Written before the code. The name in square brackets is the test that holds the 
 
 ## Device connections
 173. At the first contact nothing is asked and no account is sent; an administrator confirms the fingerprint of the certificate first. Another certificate later gets no account either, and only the fingerprint that stood on the page can be confirmed. [connect: a_controller_is_read_after_its_certificate_was_confirmed; another_certificate_gets_no_account_and_another_address_asks_for_it_again]
-174. After one refused sign-in nothing is asked until a person looked at it. [connect: after_one_refused_sign_in_nothing_is_asked_until_a_person_looked]
-175. A stored password or key is on no page and not in the log. Another address or another account asks for it again; an address without TLS and the server itself are refused. [connect: a_controller_is_read_after_its_certificate_was_confirmed; another_certificate_gets_no_account_and_another_address_asks_for_it_again]
+174. After one refused sign-in nothing is asked until a person looked at it, also when the refusal could not be written down at once; another name is no such look. An answer for a removed connection never reaches a new one. [connect: after_one_refused_sign_in_nothing_is_asked_until_a_person_looked; a_refusal_that_could_not_be_written_down_still_stops_and_an_old_answer_is_dropped]
+175. A stored password or key is on no page and not in the log. Another address or another account asks for it again; an address without TLS is refused, and loopback, link-local and multicast addresses are never asked. [connect: a_controller_is_read_after_its_certificate_was_confirmed; another_certificate_gets_no_account_and_another_address_asks_for_it_again]
 176. It only reads. A device that the maker reports as lost stands on the overview, not when the news is old; one that was taken out disappears. [connect: a_controller_is_read_after_its_certificate_was_confirmed]
 
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]

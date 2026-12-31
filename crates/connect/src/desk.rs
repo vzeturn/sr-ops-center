@@ -581,7 +581,8 @@ fn save(v: &Visit) -> Result<Done> {
     let had = old.as_ref().and_then(|w| open(&w.config).ok()).unwrap_or_default();
     let mut config = Config::default();
     for f in k.fields {
-        let said = v.sent.get(f.key);
+        // A space at the end of a password belongs to it; at the end of a copied key it does not.
+        let said = if f.key == "password" { v.sent.raw(f.key) } else { v.sent.get(f.key) };
         if said.chars().count() > 500 || said.chars().any(char::is_control) || f.key == "user" && said.contains(':') {
             return Err(refuse("Tài khoản hoặc key có ký tự không dùng được.", "The account or key has signs that cannot be used."));
         }
@@ -589,6 +590,7 @@ fn save(v: &Visit) -> Result<Done> {
     }
     // A stored secret never goes to another address or with another account.
     let same = !moved && k.fields.iter().filter(|f| !f.secret).all(|f| had.get(f.key) == config.get(f.key));
+    let typed = k.fields.iter().any(|f| f.secret && !config.get(f.key).is_empty());
     for f in k.fields {
         if f.secret && config.get(f.key).is_empty() && same {
             config.0.insert(f.key.into(), had.get(f.key).into());
@@ -606,6 +608,11 @@ fn save(v: &Visit) -> Result<Done> {
     }
     let sealed = secret::seal(&serde_json::to_string(&config.0)?)?;
     let id = match &old {
+        // Another name is no reason to ask again after a refusal.
+        Some(w) if same && !typed => {
+            v.db.execute("UPDATE connect_link SET name=?2,address=?3 WHERE id=?1", params![w.id, name, address])?;
+            w.id
+        }
         Some(w) => {
             v.db.execute(
                 "UPDATE connect_link SET name=?2,address=?3,config=?4,rev=rev+1,next=0,stopped=NULL,why=NULL,failed=NULL,offered=NULL,pin=CASE WHEN ?5 THEN NULL ELSE pin END WHERE id=?1",
@@ -644,7 +651,7 @@ fn test(v: &Visit) -> Result<Done> {
     if !w.active {
         return Err(refuse("Kết nối này đang tắt.", "This connection is switched off."));
     }
-    v.db.execute("UPDATE connect_link SET next=0,stopped=NULL WHERE id=?1 AND offered IS NULL", [w.id])?;
+    v.db.execute("UPDATE connect_link SET next=0,stopped=NULL,rev=rev+1 WHERE id=?1 AND offered IS NULL", [w.id])?;
     note(v, "connect.test", w.id, &w.name)?;
     Ok(Done::Go(format!("/connect/link/{}", w.id)))
 }

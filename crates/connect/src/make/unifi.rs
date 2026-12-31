@@ -95,7 +95,7 @@ fn detail(t: &mut Thing, about: &Value, now: &Value) {
     let ports = about["interfaces"]["ports"].as_array().unwrap_or(&none).iter().take(128).filter_map(|p| {
         Some(json!({
             "name": p["idx"].as_i64()?.to_string(), "up": p["state"].as_str().filter(|s| *s != "UNKNOWN").map(|s| s == "UP"),
-            "speed": p["speedMbps"].as_i64(), "poe": p["poe"]["state"].as_str().map(|s| s.to_ascii_lowercase()),
+            "speed": p["speedMbps"].as_i64(), "poe": Some(text(&p["poe"]["state"]).to_ascii_lowercase()).filter(|s| !s.is_empty()),
         }))
     });
     let retries = now["interfaces"]["radios"].as_array().unwrap_or(&none);
@@ -116,7 +116,8 @@ pub async fn read(line: &mut Line, known: &Known) -> Result<Seen, Trouble> {
         let path = format!("{ROOT}/sites/{}", id(site)?);
         let place = if sites.len() > 1 { text(&site["name"]) } else { String::new() };
         // Only how many there are is asked for: no client is named in the answer.
-        clients += line.json(&format!("{path}/clients?limit=0"), bad).await?["totalCount"].as_i64().unwrap_or(0);
+        let more = line.json(&format!("{path}/clients?limit=0"), bad).await?["totalCount"].as_i64();
+        clients += more.filter(|n| (0..=1_000_000).contains(n)).ok_or_else(|| other(STRANGE))?;
         for v in list(line, &format!("{path}/devices")).await? {
             things.push(thing(&v, &place)?);
             at.push(format!("{path}/devices/{}", id(&v)?));
