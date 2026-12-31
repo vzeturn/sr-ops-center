@@ -106,12 +106,16 @@ fn round(db: &mut Connection, now: i64, own: bool, missed: &Missed) -> Result<()
         // Written first: a stop of this program in between does not make it ask again and again.
         db.execute("UPDATE connect_link SET next=?2 WHERE id=?1", [d.id, now + EVERY])?;
         let mut known = Known::default();
-        let mut had = db.prepare_cached("SELECT key,detailed,state='refused' FROM connect_thing WHERE link=?1")?;
+        let mut had =
+            db.prepare_cached("SELECT key,detailed,state='refused',detailed IS NOT NULL OR state IN ('on','off') FROM connect_thing WHERE link=?1")?;
         let mut had = had.query([d.id])?;
         while let Some(r) = had.next()? {
             let key: String = r.get(0)?;
             if let Some(at) = r.get(1)? {
                 known.detailed.insert(key.clone(), at);
+            }
+            if r.get(3)? {
+                known.met.insert(key.clone());
             }
             if r.get(2)? {
                 known.refused.insert(key);

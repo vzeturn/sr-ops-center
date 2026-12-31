@@ -133,6 +133,8 @@ pub struct Known {
     /// When the details of a thing were read last.
     pub detailed: HashMap<String, i64>,
     pub refused: HashSet<String>,
+    /// It answered before, so its silence is news.
+    pub met: HashSet<String>,
 }
 
 /// The header that carries the account.

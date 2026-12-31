@@ -14,6 +14,11 @@ const TURNS: usize = 3;
 /// Values in one answer, and in one column of a table.
 const BULK: u32 = 20;
 const LONGEST: usize = 512;
+/// Of a text and of a name so much is kept, whatever a device sends.
+const TEXT: usize = 1024;
+const NAME: usize = 128;
+/// "No such name": the older version says it at the end of everything.
+const END: u32 = 2;
 
 pub const REFUSED: &str = "the user or a password is refused";
 
@@ -51,6 +56,8 @@ pub struct Talk {
     pub to: SocketAddr,
     access: Arc<Access>,
     open: Option<AsyncSession>,
+    /// It answered at least one question.
+    pub heard: bool,
 }
 
 impl Talk {
@@ -61,7 +68,7 @@ impl Talk {
         if !own && no_device(to.ip().to_canonical()) {
             return Err(other(NEAR));
         }
-        Ok(Talk { to, access, open: None })
+        Ok(Talk { to, access, open: None, heard: false })
     }
 
     async fn start(&self) -> Result<AsyncSession, Error> {
@@ -98,7 +105,10 @@ impl Talk {
                 Ok(Ok((s, rows))) => {
                     self.open = Some(s);
                     match rows {
-                        Ok(rows) => return Ok(rows),
+                        Ok(rows) => {
+                            self.heard = true;
+                            return Ok(rows);
+                        }
                         // The clock of the device went on; the next question has it right.
                         Err(Error::AuthUpdated) => {}
                         Err(e) => return Err(trouble(&e)),
@@ -138,22 +148,31 @@ impl Talk {
 
 async fn ask(s: &mut AsyncSession, name: &[u64], many: u32) -> Result<Vec<(Vec<u64>, Got)>, Error> {
     let oid = Oid::from(name).map_err(|_| Error::AsnParse)?;
-    let old = s.version() == snmp2::Version::V1;
+    let (old, closed) = (s.version() == snmp2::Version::V1, s.version() == snmp2::Version::V3);
     let said = if old { s.getnext(&oid).await? } else { s.getbulk(&[&oid], 0, many).await? };
-    // The older version says "no such name" at the end of everything.
-    if said.error_status != 0 {
-        return Ok(Vec::new());
+    // The library also takes an answer of an older version, without a signature: anybody could have sent that.
+    if closed && said.v3_msg_id == 0 {
+        return Err(Error::AsnParse);
+    }
+    match said.error_status {
+        0 => {}
+        END => return Ok(Vec::new()),
+        // Not "nothing there": what was read before stays.
+        _ => return Err(Error::AsnParse),
     }
     let mut rows = Vec::new();
     for (name, value) in said.varbinds {
         let Some(name) = name.iter().map(Iterator::collect::<Vec<u64>>) else { break };
+        if name.len() > NAME {
+            return Err(Error::AsnParse);
+        }
         let got = match value {
             Value::Integer(n) => Got::Number(n),
             Value::Counter32(n) | Value::Unsigned32(n) | Value::Timeticks(n) => Got::Number(n.into()),
             Value::Counter64(n) => Got::Number(i64::try_from(n).unwrap_or(i64::MAX)),
-            Value::OctetString(t) => Got::Text(t.to_vec()),
+            Value::OctetString(t) => Got::Text(t[..t.len().min(TEXT)].to_vec()),
             Value::IpAddress(ip) => Got::Text(ip.map(|b| b.to_string()).join(".").into_bytes()),
-            Value::ObjectIdentifier(id) => Got::Id(id.iter().map(Iterator::collect).unwrap_or_default()),
+            Value::ObjectIdentifier(id) => Got::Id(id.iter().map(|all| all.take(NAME).collect()).unwrap_or_default()),
             Value::EndOfMibView => break,
             _ => Got::Text(Vec::new()),
         };

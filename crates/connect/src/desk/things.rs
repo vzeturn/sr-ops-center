@@ -102,7 +102,8 @@ impl Thing {
     /// What somebody has to do something about, in words.
     pub(super) fn notes(&self, v: &Visit) -> String {
         let all = self.detail["notes"].as_array().map(Vec::as_slice).unwrap_or_default();
-        all.iter()
+        let all = all
+            .iter()
             .map(|n| {
                 let (name, left) = (n["name"].as_str().unwrap_or(""), n["n"].as_i64());
                 let n_or = left.unwrap_or(0);
@@ -131,7 +132,15 @@ impl Thing {
                 }
             })
             .collect::<Vec<_>>()
-            .join(", ")
+            .join(", ");
+        // It answers, but the details did not come again since then.
+        match self.detailed.filter(|at| !all.is_empty() && self.ran.is_some_and(|ran| ran - at > OLD)) {
+            Some(at) => {
+                let at = moment(v, at);
+                say!(v, "{all} (đọc lúc {at})", "{all} (read at {at})")
+            }
+            None => all,
+        }
     }
     /// The one number that says how it is: the lowest supply, the battery, the fullest volume.
     fn level(&self, v: &Visit) -> String {

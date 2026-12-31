@@ -154,7 +154,7 @@ pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own
     let mut silent = None;
     while let Some(done) = asked.join_next().await {
         let Ok((t, heard)) = done else { continue };
-        let had = known.detailed.contains_key(&t.key);
+        let had = known.met.contains(&t.key);
         let state = match heard {
             Heard::Full(thing) => {
                 seen.things.push(Thing { key: t.key, ..*thing });
@@ -185,17 +185,16 @@ pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own
 }
 
 async fn one(t: &Target, access: Arc<Access>, own: bool) -> Heard {
-    let start = async {
-        let mut talk = Talk::new(&t.host, t.port, access, own).await?;
-        let base = Base::read(&mut talk).await?;
-        Ok((talk, base))
-    };
-    let (mut talk, base) = match start.await {
-        Ok(ok) => ok,
-        Err(Trouble::Denied(_)) => return Heard::Refused,
+    let mut talk = match Talk::new(&t.host, t.port, access, own).await {
+        Ok(talk) => talk,
         Err(why) => return Heard::Silent(why),
     };
-    match timeout(LONGEST, more(&mut talk, base)).await {
+    let all = async {
+        let base = Base::read(&mut talk).await?;
+        more(&mut talk, base).await
+    };
+    // One end for everything: a slow device may not take the time of the others.
+    match timeout(LONGEST, all).await {
         Ok(Ok(mut thing)) => {
             if thing.name.is_empty() {
                 thing.name.clone_from(&t.key);
@@ -203,7 +202,9 @@ async fn one(t: &Target, access: Arc<Access>, own: bool) -> Heard {
             Heard::Full(Box::new(thing))
         }
         Ok(Err(Trouble::Denied(_))) => Heard::Refused,
-        _ => Heard::Half,
+        _ if talk.heard => Heard::Half,
+        Ok(Err(why)) => Heard::Silent(why),
+        Err(_) => Heard::Silent(other(NO_ANSWER)),
     }
 }
 
@@ -452,7 +453,7 @@ async fn ups(talk: &mut Talk, thing: &mut Thing) -> Result<Value, Trouble> {
 async fn computer(talk: &mut Talk, thing: &mut Thing) -> Result<(Vec<Value>, Vec<Value>), Trouble> {
     let loads: Vec<i64> = talk.column(PROCESSORS).await?.iter().filter_map(|r| r.1.number()).collect();
     if !loads.is_empty() {
-        thing.cpu = percent(loads.iter().sum::<i64>() as f64 / loads.len() as f64);
+        thing.cpu = percent(loads.iter().map(|n| *n as f64).sum::<f64>() / loads.len() as f64);
     }
     let stores = Table::read(talk, STORES, &[2, 3, 4, 5, 6]).await?;
     let sizes = |r: &Row| {
@@ -466,7 +467,7 @@ async fn computer(talk: &mut Talk, thing: &mut Thing) -> Result<(Vec<Value>, Vec
     let own = |c| own.iter().find(|r| r.0 == [c, 0]).and_then(|r| r.1.number());
     let linux = || {
         let all = own(5).filter(|n| *n > 0)?;
-        percent(part((all, all - own(6)? - own(14).unwrap_or(0) - own(15).unwrap_or(0))))
+        percent(part((all, all.saturating_sub(own(6)?).saturating_sub(own(14).unwrap_or(0)).saturating_sub(own(15).unwrap_or(0)))))
     };
     thing.memory = linux().or_else(|| stores.rows().find(|r| r.is(2, RAM)).and_then(|r| sizes(&r)).and_then(|s| percent(part(s))));
     // An image that nobody can write to is full by nature.

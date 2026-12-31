@@ -68,13 +68,27 @@ struct Agent {
     asked: Arc<Mutex<Vec<u8>>>,
     says: Arc<Mutex<Says>>,
     mute: Arc<AtomicBool>,
+    /// What lies below this name ends in an error of the device.
+    broken: Arc<Mutex<Vec<u64>>>,
+    /// It answers only every third time, and then late.
+    slow: Arc<AtomicBool>,
+    /// It knows no password and answers without a signature, as an older version.
+    lies: Arc<AtomicBool>,
 }
 
 impl Agent {
     fn start(word: &'static str, says: Says) -> Agent {
         let door = UdpSocket::bind("127.0.0.1:0").unwrap();
-        let it = Agent { port: door.local_addr().unwrap().port(), asked: Arc::default(), says: Arc::new(Mutex::new(says)), mute: Arc::default() };
-        let (asked, says, mute) = (it.asked.clone(), it.says.clone(), it.mute.clone());
+        let it = Agent {
+            port: door.local_addr().unwrap().port(),
+            asked: Arc::default(),
+            says: Arc::new(Mutex::new(says)),
+            mute: Arc::default(),
+            broken: Arc::default(),
+            slow: Arc::default(),
+            lies: Arc::default(),
+        };
+        let (asked, says, mute, broken, slow, lies) = (it.asked.clone(), it.says.clone(), it.mute.clone(), it.broken.clone(), it.slow.clone(), it.lies.clone());
         std::thread::spawn(move || {
             let mut b = [0; 4096];
             while let Ok((n, from)) = door.recv_from(&mut b) {
@@ -86,12 +100,29 @@ impl Agent {
                 let answer = if number(version) == 3 {
                     let (_, head, _) = part(rest);
                     let (_, id, flags) = part(head);
-                    asked.lock().unwrap().push(part(part(flags).2).1[0]);
-                    refuse(number(id))
+                    let flags = part(part(flags).2).1[0];
+                    asked.lock().unwrap().push(flags);
+                    if flags & 1 == 1 && lies.load(Ordering::Relaxed) {
+                        let row = tlv(0x30, &[oid(&[1, 3, 6, 1, 2, 1, 1, 1, 0]), tlv(4, b"I am your switch")].concat());
+                        let pdu = tlv(0xa2, &[int(2, number(id)), int(2, 0), int(2, 0), tlv(0x30, &row)].concat());
+                        tlv(0x30, &[int(2, 1), tlv(4, b"watch"), pdu].concat())
+                    } else {
+                        refuse(number(id))
+                    }
                 } else {
                     let (_, said, rest) = part(rest);
                     let (kind, ask, _) = part(rest);
-                    asked.lock().unwrap().push(kind);
+                    let turn = {
+                        let mut asked = asked.lock().unwrap();
+                        asked.push(kind);
+                        asked.len()
+                    };
+                    if slow.load(Ordering::Relaxed) {
+                        if turn % 3 != 0 {
+                            continue;
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(1800));
+                    }
                     if said != word.as_bytes() {
                         continue;
                     }
@@ -105,7 +136,10 @@ impl Agent {
                     if rows.is_empty() {
                         rows.push(tlv(0x30, &[oid(&at), vec![0x82, 0]].concat()));
                     }
-                    let pdu = tlv(0xa2, &[int(2, number(id)), int(2, 0), int(2, 0), tlv(0x30, &rows.concat())].concat());
+                    let root = broken.lock().unwrap().clone();
+                    // 5 is genErr.
+                    let wrong = if !root.is_empty() && at.starts_with(&root) { 5 } else { 0 };
+                    let pdu = tlv(0xa2, &[int(2, number(id)), int(2, wrong), int(2, 0), tlv(0x30, &rows.concat())].concat());
                     tlv(0x30, &[int(2, number(version)), tlv(4, said), pdu].concat())
                 };
                 door.send_to(&answer, from).unwrap();
@@ -196,6 +230,12 @@ fn a_printer_says_what_it_needs() {
     let moved = [("id", "1"), ("name", "Printers"), ("address", "192.0.2.5"), ("version", "2c"), ("community", "")];
     assert!(act(&db, now, "save", &moved).is_err());
 
+    // An error of the device is not "nothing there".
+    *it.broken.lock().unwrap() = vec![1, 3, 6, 1, 2, 1, 43];
+    let now = now + 6 * MINUTE;
+    round(&mut db, now, true).unwrap();
+    assert!(todo(&db, now).contains("PRN-LOBBY Black toner 4 % left, Cover open"), "{}", todo(&db, now));
+
     it.mute.store(true, Ordering::Relaxed);
     let now = now + 6 * MINUTE;
     round(&mut db, now, true).unwrap();
@@ -219,4 +259,39 @@ fn a_device_that_refuses_is_left_alone_until_a_person_looked() {
     act(&db, now, "test", &[("id", "1")]).unwrap();
     round(&mut db, now + 300 * MINUTE, true).unwrap();
     assert_eq!(signed(), 2);
+}
+
+/// A connection to some addresses, with version 2c or 3.
+fn save(db: &Connection, now: i64, kind: &str, to: &str) {
+    let base = [("id", "0"), ("kind", kind), ("name", "All"), ("address", to)];
+    let open = [("version", "2c"), ("community", "sample-word")];
+    let closed = [("user", "watch"), ("safety", "SHA-256, AES-128"), ("password", "sample-one"), ("privacy", "sample-two")];
+    act(db, now, "save", &[&base[..], if kind == "snmp" { &open } else { &closed }].concat()).unwrap();
+}
+
+#[test]
+fn an_answer_without_a_signature_is_no_device_of_version_3() {
+    let it = Agent::start("", Says::new());
+    it.lies.store(true, Ordering::Relaxed);
+    let (mut db, now) = (for_test(&[MODULE]), 1_800_000_000_000);
+    save(&db, now, "snmp3", &format!("127.0.0.1:{}", it.port));
+    round(&mut db, now, true).unwrap();
+    assert!(it.asked.lock().unwrap().iter().any(|flags| flags & 1 == 1));
+    assert_eq!(one::<i64>(&db, "SELECT count(*) FROM connect_thing WHERE state='on' OR detail IS NOT NULL"), 0);
+}
+
+#[test]
+fn a_slow_device_holds_back_no_other_and_its_end_is_told() {
+    let (slow, good) = (Agent::start("sample-word", printer()), Agent::start("sample-word", printer()));
+    slow.slow.store(true, Ordering::Relaxed);
+    let (mut db, now) = (for_test(&[MODULE]), 1_800_000_000_000);
+    save(&db, now, "snmp", &format!("127.0.0.1:{}, 127.0.0.1:{}", slow.port, good.port));
+    round(&mut db, now, true).unwrap();
+    let all = "SELECT group_concat(state||' '||(detail IS NOT NULL),', ') FROM (SELECT * FROM connect_thing ORDER BY key<>'127.0.0.1:";
+    let all = format!("{all}{}')", slow.port);
+    assert_eq!(one::<String>(&db, &all), "on 0, on 1");
+    // It never came through, and it is missed all the same.
+    slow.mute.store(true, Ordering::Relaxed);
+    round(&mut db, now + 6 * MINUTE, true).unwrap();
+    assert_eq!(one::<String>(&db, &all), "off 0, on 1");
 }
