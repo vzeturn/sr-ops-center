@@ -37,7 +37,7 @@ Everything is in Vietnamese and English.
 ## Try it
 Built and tested with Rust 1.100. This makes example data, without network, and shows it on port 3274:
 
-    cargo run --release -p sr-ops-web --example demo -- demo-data warn     # leave it running
+    DEMO_NAMES=1 cargo run --release -p sr-ops-web --example demo -- demo-data fault     # leave it running
     SR_OPS_DATA=demo-data cargo run --release -p sr-ops-service -- screen add TV en
     SR_OPS_DATA=demo-data cargo run --release -p sr-ops-web
 

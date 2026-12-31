@@ -1208,6 +1208,20 @@ fn back(v: &Visit) -> Result<Done> {
     Ok(Done::Go(if user::setup_done(v.db)? { "/base/access" } else { "/base/setup" }.into()))
 }
 
+/// What to do next when Windows does not know the name. Who typed the domain already is not told to type it.
+fn not_found(name: &str) -> (String, String) {
+    if name.contains('\\') || name.contains('@') {
+        return (
+            format!("Windows không tìm thấy \"{name}\". Hãy xem lại tên miền và tên tài khoản hoặc nhóm."),
+            format!("Windows does not find \"{name}\". Check the domain and the name of the account or group."),
+        );
+    }
+    (
+        format!("Windows không tìm thấy \"{name}\". Hãy gõ cả phần trước dấu \\, ví dụ CONGTY\\{name}."),
+        format!("Windows does not find \"{name}\". Type the part before the \\ too, for example COMPANY\\{name}."),
+    )
+}
+
 fn role_give(v: &Visit) -> Result<Done> {
     let name = v.sent.get("name");
     let role = Role::of(v.number("role")?).ok_or_else(|| refuse("Hãy chọn quyền.", "Choose a role."))?;
@@ -1216,10 +1230,8 @@ fn role_give(v: &Visit) -> Result<Done> {
     }
     let found = v.found.as_ref().map_err(|e| crate::anyhow!("{e:#}"))?;
     let Some(account) = found else {
-        return Err(refuse(
-            format!("Windows không tìm thấy \"{name}\". Hãy gõ cả phần trước dấu \\, ví dụ CONGTY\\{name}."),
-            format!("Windows does not find \"{name}\". Type the part before the \\ too, for example COMPANY\\{name}."),
-        ));
+        let (vi, en) = not_found(name);
+        return Err(refuse(vi, en));
     };
     user::grant(v.db, v.now, v.who, v.me, account, role)?;
     back(v)
@@ -1538,4 +1550,16 @@ fn module_switch(v: &Visit) -> Result<Done> {
     db::set(v.db, &format!("module.{id}"), to)?;
     db::audit(v.db, v.now, &v.who.name, &format!("module.{to}"), id, "")?;
     Ok(Done::Go("/base/settings".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn who_typed_the_domain_is_not_told_to_type_it() {
+        assert!(super::not_found("nhom-it").0.contains("CONGTY\\nhom-it"));
+        for name in ["DEMO\\it", "it@demo.local"] {
+            let (vi, en) = super::not_found(name);
+            assert!(!vi.contains("CONGTY") && !en.contains("COMPANY"), "{vi} {en}");
+        }
+    }
 }
