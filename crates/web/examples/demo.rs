@@ -197,7 +197,7 @@ fn main() -> Result<()> {
     let file = folder.join("sr-ops-center.db");
     let _ = std::fs::remove_file(&file);
     let mut c = db::open(&file)?;
-    db::migrate(&mut c, &[monitor::MODULE, incidents::MODULE, alert::MODULE, risk::MODULE])?;
+    db::migrate(&mut c, &[monitor::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE])?;
     let t = now();
     let pages = std::env::var("DEMO_PAGES").unwrap_or_default();
     let pages: Vec<String> = pages.split(',').filter(|p| !p.is_empty()).map(String::from).collect();

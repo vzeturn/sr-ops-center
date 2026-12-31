@@ -1,0 +1,214 @@
+//! One conversation with one device: HTTPS only, reading only, and nothing secret before its certificate is the one that a person
+//! confirmed.
+
+use aws_lc_rs::digest::{SHA256, digest};
+use base::{Value, serde_json};
+use http_body_util::{BodyExt, Empty, Limited};
+use hyper::{
+    Request,
+    body::Bytes,
+    client::conn::http1::{SendRequest, handshake},
+    header::{ACCEPT, HOST, HeaderName, HeaderValue, USER_AGENT},
+};
+use hyper_util::rt::TokioIo;
+use std::{
+    future::Future,
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+use tokio::{net::TcpStream, time::timeout};
+use tokio_rustls::{
+    TlsConnector,
+    rustls::{
+        CertificateError, ClientConfig, DigitallySignedStruct, Error, SignatureScheme,
+        client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+        crypto::{WebPkiSupportedAlgorithms, aws_lc_rs::default_provider, verify_tls12_signature, verify_tls13_signature},
+        pki_types::{CertificateDer, ServerName, UnixTime},
+    },
+};
+
+/// For one address to take the connection, and for one answer.
+const CONNECT: Duration = Duration::from_secs(5);
+const ANSWER: Duration = Duration::from_secs(10);
+/// An answer that is longer is not one of these programs.
+const MOST: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, PartialEq)]
+pub enum Trouble {
+    /// The account is refused, or may not read. Asking again could lock it, so a person looks first.
+    Denied(&'static str),
+    /// Not the certificate that was confirmed, or none was confirmed yet. Nothing secret was sent.
+    Certificate(String),
+    /// Asked too often.
+    Slower,
+    /// It may be better the next time.
+    Other(String),
+}
+
+pub fn other(why: impl Into<String>) -> Trouble {
+    Trouble::Other(why.into())
+}
+
+pub const NO_ANSWER: &str = "no answer";
+pub const NO_NAME: &str = "the name is not known";
+pub const NEAR: &str = "this address belongs to the server itself or is none of a device";
+pub const NO_TLS: &str = "no secure connection";
+pub const STRANGE: &str = "the answer is not the one of this kind of device";
+
+/// Knows one certificate by its fingerprint. The device proves in the handshake that it has the key to it.
+#[derive(Debug)]
+struct Pin {
+    known: Option<String>,
+    seen: Arc<Mutex<Option<String>>>,
+    ways: WebPkiSupportedAlgorithms,
+}
+
+/// SHA-256 as browsers show it: AB:CD:…
+fn print(cert: &[u8]) -> String {
+    digest(&SHA256, cert).as_ref().iter().map(|b| format!("{b:02X}")).collect::<Vec<_>>().join(":")
+}
+
+impl ServerCertVerifier for Pin {
+    fn verify_server_cert(&self, cert: &CertificateDer, _: &[CertificateDer], _: &ServerName, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, Error> {
+        let print = print(cert);
+        let same = self.known.as_ref() == Some(&print);
+        *self.seen.lock().unwrap_or_else(|e| e.into_inner()) = Some(print);
+        if same { Ok(ServerCertVerified::assertion()) } else { Err(Error::InvalidCertificate(CertificateError::ApplicationVerificationFailure)) }
+    }
+    fn verify_tls12_signature(&self, text: &[u8], cert: &CertificateDer, signed: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+        verify_tls12_signature(text, cert, signed, &self.ways)
+    }
+    fn verify_tls13_signature(&self, text: &[u8], cert: &CertificateDer, signed: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, Error> {
+        verify_tls13_signature(text, cert, signed, &self.ways)
+    }
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.ways.supported_schemes()
+    }
+}
+
+/// Where no device is: this server, the place where a cloud gives its machines their keys, and addresses of many.
+fn no_device(ip: IpAddr) -> bool {
+    let near = match ip {
+        IpAddr::V4(ip) => ip.is_link_local() || ip.is_broadcast(),
+        IpAddr::V6(ip) => ip.is_unicast_link_local(),
+    };
+    near || ip.is_loopback() || ip.is_unspecified() || ip.is_multicast()
+}
+
+pub struct Line {
+    host: String,
+    port: u16,
+    pin: Option<String>,
+    sign: (HeaderName, HeaderValue),
+    /// Only a test talks to its own computer.
+    own: bool,
+    open: Option<SendRequest<Empty<Bytes>>>,
+    /// The address that answered.
+    pub ip: Option<IpAddr>,
+}
+
+impl Line {
+    /// `sign` is the header with the account in it.
+    pub fn new(host: &str, port: u16, pin: Option<String>, sign: (&'static str, String), own: bool) -> Result<Line, Trouble> {
+        // What stands in the error of the library may be the secret, so it is not repeated.
+        let mut value = HeaderValue::from_str(&sign.1).map_err(|_| other("the account or key has signs that cannot be sent"))?;
+        value.set_sensitive(true);
+        Ok(Line { host: host.into(), port, pin, sign: (HeaderName::from_static(sign.0), value), own, open: None, ip: None })
+    }
+
+    async fn connect(&mut self) -> Result<SendRequest<Empty<Bytes>>, Trouble> {
+        let found = timeout(CONNECT, tokio::net::lookup_host((self.host.as_str(), self.port))).await;
+        let all: Vec<IpAddr> = found.map_err(|_| other(NO_NAME))?.map_err(|_| other(NO_NAME))?.map(|a| a.ip().to_canonical()).collect();
+        let asked: Vec<IpAddr> = all.iter().copied().filter(|ip| self.own || !no_device(*ip)).take(4).collect();
+        if asked.is_empty() {
+            return Err(other(if all.is_empty() { NO_NAME } else { NEAR }));
+        }
+        let mut stream = None;
+        for ip in asked {
+            if let Ok(Ok(s)) = timeout(CONNECT, TcpStream::connect((ip, self.port))).await {
+                stream = Some((ip, s));
+                break;
+            }
+        }
+        let (ip, stream) = stream.ok_or_else(|| other(NO_ANSWER))?;
+        self.ip = Some(ip);
+        let seen = Arc::new(Mutex::new(None));
+        let provider = default_provider();
+        let ways = provider.signature_verification_algorithms;
+        let pin = Pin { known: self.pin.clone(), seen: seen.clone(), ways };
+        let tls = ClientConfig::builder_with_provider(provider.into())
+            .with_safe_default_protocol_versions()
+            .map_err(|_| other(NO_TLS))?
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(pin))
+            .with_no_client_auth();
+        let name = ServerName::try_from(self.host.clone()).unwrap_or(ServerName::IpAddress(ip.into()));
+        let stream = match timeout(ANSWER, TlsConnector::from(Arc::new(tls)).connect(name, stream)).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(_)) => {
+                let seen = seen.lock().unwrap_or_else(|e| e.into_inner()).take();
+                return Err(match seen {
+                    Some(print) if self.pin.as_ref() != Some(&print) => Trouble::Certificate(print),
+                    _ => other(NO_TLS),
+                });
+            }
+            Err(_) => return Err(other(NO_ANSWER)),
+        };
+        let (send, work) = handshake(TokioIo::new(stream)).await.map_err(|_| other(NO_ANSWER))?;
+        tokio::spawn(async move {
+            let _ = work.await;
+        });
+        Ok(send)
+    }
+
+    async fn once(&mut self, path: &str) -> Result<(u16, Vec<u8>), Trouble> {
+        let mut send = match self.open.take() {
+            Some(s) => s,
+            None => self.connect().await?,
+        };
+        let place = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
+        let place = if self.port == 443 { place } else { format!("{place}:{}", self.port) };
+        let ask = Request::get(path)
+            .header(HOST, place)
+            .header(USER_AGENT, "sr-ops-center")
+            .header(ACCEPT, "application/json")
+            .header(&self.sign.0, &self.sign.1)
+            .body(Empty::new())
+            .map_err(|_| other(STRANGE))?;
+        let whole = async {
+            send.ready().await.map_err(|_| other(NO_ANSWER))?;
+            let answer = send.send_request(ask).await.map_err(|_| other(NO_ANSWER))?;
+            let status = answer.status().as_u16();
+            let body = Limited::new(answer.into_body(), MOST).collect().await.map_err(|_| other(STRANGE))?;
+            Ok((status, body.to_bytes().to_vec()))
+        };
+        let heard = timeout(ANSWER, whole).await.map_err(|_| other(NO_ANSWER))??;
+        self.open = Some(send);
+        Ok(heard)
+    }
+
+    /// Asks once more if the device had closed the connection in between. A page that sends elsewhere is not followed.
+    pub async fn get(&mut self, path: &str) -> Result<(u16, Vec<u8>), Trouble> {
+        let used = self.open.is_some();
+        match self.once(path).await {
+            Err(Trouble::Other(why)) if used && why == NO_ANSWER => self.once(path).await,
+            heard => heard,
+        }
+    }
+
+    /// The answer as data, if all is well. `bad` says what another status means.
+    pub async fn json(&mut self, path: &str, bad: fn(u16, &Value) -> Trouble) -> Result<Value, Trouble> {
+        let (status, body) = self.get(path).await?;
+        let value = serde_json::from_slice(&body);
+        match status {
+            200 => value.map_err(|_| other(STRANGE)),
+            _ => Err(bad(status, &value.unwrap_or_default())),
+        }
+    }
+}
+
+/// Ends the work after `most`.
+pub async fn within<T>(most: Duration, work: impl Future<Output = Result<T, Trouble>>) -> Result<T, Trouble> {
+    timeout(most, work).await.unwrap_or_else(|_| Err(other(NO_ANSWER)))
+}

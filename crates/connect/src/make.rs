@@ -1,0 +1,133 @@
+//! The makers: which account a person has to add there, what is read with it, and how. Every path stands in the public description
+//! of the maker, and every question only reads.
+
+mod mikrotik;
+mod unifi;
+
+use crate::reach::{Line, Trouble, other};
+use base::Value;
+use std::collections::{BTreeMap, HashMap};
+
+/// What was typed in, by the key of the field. It is only stored sealed, and has no Debug on purpose.
+#[derive(Clone, Default, PartialEq)]
+pub struct Config(pub BTreeMap<String, String>);
+
+impl Config {
+    pub fn get(&self, key: &str) -> &str {
+        self.0.get(key).map_or("", String::as_str)
+    }
+}
+
+pub type Words = (&'static str, &'static str);
+
+pub struct Field {
+    pub key: &'static str,
+    pub name: Words,
+    pub secret: bool,
+}
+
+/// How far the reading of a maker was tried.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Tried {
+    /// Against answers written after the description of the maker.
+    Sample,
+}
+
+pub struct Kind {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub fields: &'static [Field],
+    /// What the person does at the device first.
+    pub account: Words,
+    /// What is seen with it.
+    pub sees: Words,
+    pub tried: Tried,
+}
+
+pub const KINDS: &[Kind] = &[unifi::KIND, mikrotik::KIND];
+
+pub fn kind(id: &str) -> Option<&'static Kind> {
+    KINDS.iter().find(|k| k.id == id)
+}
+
+/// How the maker says that a device is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum State {
+    On,
+    Off,
+    /// It starts, updates or is being set up.
+    Busy,
+    #[default]
+    Unknown,
+}
+
+impl State {
+    pub const ALL: [(State, &'static str); 4] = [(State::On, "on"), (State::Off, "off"), (State::Busy, "busy"), (State::Unknown, "unknown")];
+    pub fn word(self) -> &'static str {
+        Self::ALL.iter().find(|s| s.0 == self).map_or("unknown", |s| s.1)
+    }
+    pub fn of(word: &str) -> State {
+        Self::ALL.iter().find(|s| s.1 == word).map_or(State::Unknown, |s| s.0)
+    }
+}
+
+/// One device as its maker describes it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Thing {
+    /// By this it is known again.
+    pub key: String,
+    pub name: String,
+    /// "gateway", "switch", "ap" or "router".
+    pub kind: &'static str,
+    pub model: String,
+    pub address: String,
+    pub version: String,
+    pub place: String,
+    pub state: State,
+    /// Percent.
+    pub cpu: Option<f64>,
+    pub memory: Option<f64>,
+    /// Seconds.
+    pub uptime: Option<i64>,
+    /// A newer firmware is there.
+    pub newer: bool,
+    /// Ports and radios; nothing if there was no time to ask for them.
+    pub detail: Option<Value>,
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Seen {
+    pub version: String,
+    /// So many are connected. Who they are is not kept.
+    pub clients: Option<i64>,
+    pub things: Vec<Thing>,
+}
+
+/// When the details of a thing were read last.
+pub type Known = HashMap<String, i64>;
+
+/// The header that carries the account.
+pub fn sign(kind: &str, c: &Config) -> Option<(&'static str, String)> {
+    match kind {
+        "unifi" => Some(unifi::sign(c)),
+        "mikrotik" => Some(mikrotik::sign(c)),
+        _ => None,
+    }
+}
+
+pub async fn read(kind: &str, line: &mut Line, known: &Known) -> Result<Seen, Trouble> {
+    match kind {
+        "unifi" => unifi::read(line, known).await,
+        "mikrotik" => mikrotik::read(line).await,
+        _ => Err(other("unknown kind")),
+    }
+}
+
+/// A short text without signs that no name has.
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or("").chars().filter(|c| !c.is_control()).take(120).collect::<String>().trim().to_string()
+}
+
+fn percent(n: f64) -> Option<f64> {
+    (0.0..=100.0).contains(&n).then_some(n)
+}

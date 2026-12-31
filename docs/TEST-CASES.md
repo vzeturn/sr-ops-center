@@ -205,6 +205,12 @@ Written before the code. The name in square brackets is the test that holds the 
 171. A pace in the list that cannot be read is named and leaves no device out. [base: a_pace_that_cannot_be_read_leaves_no_device_out]
 172. A building without devices stays chosen for a way to alert. [web: a_way_to_alert_has_its_own_wait_and_buildings]
 
+## Device connections
+173. At the first contact nothing is asked and no account is sent; an administrator confirms the fingerprint of the certificate first. Another certificate later gets no account either, and only the fingerprint that stood on the page can be confirmed. [connect: a_controller_is_read_after_its_certificate_was_confirmed; another_certificate_gets_no_account_and_another_address_asks_for_it_again]
+174. After one refused sign-in nothing is asked until a person looked at it. [connect: after_one_refused_sign_in_nothing_is_asked_until_a_person_looked]
+175. A stored password or key is on no page and not in the log. Another address or another account asks for it again; an address without TLS and the server itself are refused. [connect: a_controller_is_read_after_its_certificate_was_confirmed; another_certificate_gets_no_account_and_another_address_asks_for_it_again]
+176. It only reads. A device that the maker reports as lost stands on the overview, not when the news is old; one that was taken out disappears. [connect: a_controller_is_read_after_its_certificate_was_confirmed]
+
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 86. What is missing is named and nothing is changed: the module, a port in use, a certificate.
 87. A folder that an ordinary user filled, or can replace, is refused for the programs and for the data; so are a link, a folder in use for something else and a whole drive. An empty one is made anew.
