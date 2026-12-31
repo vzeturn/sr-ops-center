@@ -7,14 +7,16 @@ use std::path::PathBuf;
 
 type Device = (i64, usize, usize, i32);
 
+/// Devices in each zone of each building.
+const SIZES: [[i32; 3]; 5] = [[14, 8, 12], [10, 8, 2], [10, 8, 2], [6, 40, 3], [5, 4, 3]];
+
 /// Buildings, devices, a week of history, incidents and the register, as `state` needs them. The tests of the web program use it too.
 pub fn fill(c: &mut base::rusqlite::Connection, state: &str, many: usize, t: i64) -> Result<Vec<Device>> {
     let mut ids = Vec::new();
     if state != "first" {
         let tx = c.transaction()?;
-        let sizes = [[14, 8, 12], [10, 8, 2], [10, 8, 2], [6, 40, 3], [5, 4, 3]];
         let names = ["Tòa A", "Tòa B", "Tòa C", "Chi nhánh có một cái tên rất dài để thử", "Tòa <i>E</i>"];
-        for (s, zones) in sizes.iter().enumerate().take(many) {
+        for (s, zones) in SIZES.iter().enumerate().take(many) {
             let site = asset::site(&tx, names[s])?;
             for (z, count) in zones.iter().enumerate() {
                 let zone = asset::zone(&tx, site, ["Văn phòng", "Kho", "Phòng máy"][z])?;
@@ -188,6 +190,31 @@ fn more(c: &base::rusqlite::Connection, t: i64) -> base::Result<()> {
     Ok(())
 }
 
+fn new(c: &mut base::rusqlite::Connection, state: &str, many: usize, t: i64) -> Result<Vec<Device>> {
+    let pages = std::env::var("DEMO_PAGES").unwrap_or_default();
+    let pages: Vec<String> = pages.split(',').filter(|p| !p.is_empty()).map(String::from).collect();
+    let (_, address) = screen::create(
+        c,
+        t,
+        "demo",
+        &screen::Wish { name: "Demo", lang: base::Lang::parse(&std::env::var("DEMO_LANG").unwrap_or_default()), pages: &pages, pin: None, seconds: 20 },
+    )?;
+    println!("/tv/{address}");
+    let ids = fill(c, state, many, t)?;
+    if std::env::var_os("DEMO_NAMES").is_some() {
+        plain_names(c)?;
+        checks(c)?;
+    }
+    Ok(ids)
+}
+
+/// The devices that `fill` made at the first start, in the same order.
+fn again(many: usize) -> Vec<Device> {
+    let zones = SIZES.iter().enumerate().take(many).flat_map(|(s, zones)| zones.iter().enumerate().map(move |(z, count)| (s, z, *count)));
+    let all = zones.flat_map(|(s, z, count)| (0..count).map(move |i| (s, z, i)));
+    all.zip(1..).map(|((s, z, i), id)| (id, s, z, i)).collect()
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let folder = PathBuf::from(&args[0]);
@@ -195,24 +222,15 @@ fn main() -> Result<()> {
     let many: usize = args.get(2).map_or(Ok(3), |s| s.parse())?;
     std::fs::create_dir_all(&folder)?;
     let file = folder.join("sr-ops-center.db");
-    let _ = std::fs::remove_file(&file);
+    // With DEMO_KEEP what somebody added stays, as a restart of the real programs would keep it.
+    let keep = std::env::var_os("DEMO_KEEP").is_some() && file.is_file();
+    if !keep {
+        let _ = std::fs::remove_file(&file);
+    }
     let mut c = db::open(&file)?;
     db::migrate(&mut c, &[monitor::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE])?;
     let t = now();
-    let pages = std::env::var("DEMO_PAGES").unwrap_or_default();
-    let pages: Vec<String> = pages.split(',').filter(|p| !p.is_empty()).map(String::from).collect();
-    let (_, address) = screen::create(
-        &c,
-        t,
-        "demo",
-        &screen::Wish { name: "Demo", lang: base::Lang::parse(&std::env::var("DEMO_LANG").unwrap_or_default()), pages: &pages, pin: None, seconds: 20 },
-    )?;
-    println!("/tv/{address}");
-    let ids = fill(&mut c, state, many, t)?;
-    if std::env::var_os("DEMO_NAMES").is_some() {
-        plain_names(&c)?;
-        checks(&c)?;
-    }
+    let ids = if keep { again(many) } else { new(&mut c, state, many, t)? };
     // Only the file: the real service goes on with it.
     if std::env::var_os("DEMO_ONCE").is_some() {
         return Ok(());
