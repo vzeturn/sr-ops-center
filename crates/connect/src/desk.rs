@@ -103,6 +103,7 @@ fn reason(v: &Visit, why: &str) -> String {
         (reach::NO_TLS, "không tạo được kết nối bảo mật"),
         (reach::STRANGE, "trả lời không giống loại thiết bị này"),
         (crate::talk::REFUSED, "người dùng hoặc mật khẩu bị từ chối"),
+        ("the client ID or its secret is refused", "Client ID hoặc Client Secret bị từ chối"),
         ("the API key is refused", "API key bị từ chối"),
         ("the API key may not read this", "API key không có quyền đọc"),
         ("the account or its password is refused", "tài khoản hoặc mật khẩu bị từ chối"),

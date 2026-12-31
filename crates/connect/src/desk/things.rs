@@ -180,7 +180,8 @@ impl Thing {
 }
 
 pub(super) fn things(v: &Visit) -> Result<Answer> {
-    let all = each(v, "l.active AND t.kind IN ('gateway','switch','ap','router')", [])?;
+    let mut all = each(v, "l.active AND t.kind IN ('gateway','switch','ap','router')", [])?;
+    all.sort_by_key(|t| (t.state != State::Off, t.need(v).is_none()));
     let rows = all.iter().map(|t| {
         let ports = t.ports().map(|(up, of)| say!(v, "{up} trên {of} cổng có tín hiệu", "{up} of {of} ports up")).unwrap_or_default();
         let since = moment(v, t.since);
