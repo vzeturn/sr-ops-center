@@ -194,7 +194,8 @@ pub const RULES: &[Rule] = &[
         window: 5 * MINUTE,
         quiet: 30 * MINUTE,
         major: false,
-        patterns: &[&["fan", "fail"], &["%envmon", "fan"]],
+        // " fan", not "fan": a person called Stefan whose sign-in failed is no fan.
+        patterns: &[&[" fan", "fail"], &["%envmon", "fan"]],
     },
     Rule {
         id: "temperature",

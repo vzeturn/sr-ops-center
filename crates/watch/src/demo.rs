@@ -30,6 +30,6 @@ pub fn pretend(db: &mut Connection, now: i64) -> Result<()> {
         })
         .collect();
     store::write(db, &heard)?;
-    let found = |last: u8, name: &str, ports: Vec<u16>| monitor::Answered { ip: Ipv4Addr::new(192, 0, 2, last), name: name.into(), kind: monitor::guess(&ports), ports };
-    crate::seen::keep(db, now - 20 * MINUTE, &[found(231, "android-4f2a", vec![]), found(232, "", vec![80, 554])], &[])
+    let found = |last: u8, name: &str, ports: Vec<u16>| monitor::Answered { ip: Ipv4Addr::new(198, 51, 100, last), name: name.into(), kind: monitor::guess(&ports), ports };
+    crate::seen::keep(db, now - 20 * MINUTE, &[found(31, "android-4f2a", vec![]), found(32, "", vec![80, 554])], &[])
 }

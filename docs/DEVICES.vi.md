@@ -32,3 +32,18 @@ Trang của mỗi loại chỉ rõ phải bấm gì trên thiết bị. Lưu xon
 
 ## Đã thử trên cái gì
 Tất cả đã thử với thiết bị giả lập và câu trả lời ghi sẵn. **Chưa loại nào được thử trên thiết bị thật hoặc tài khoản thật.** Trang của từng loại cũng ghi như vậy. Nếu thiết bị nào đọc sai, bản đồ vẫn cho biết nó còn trả lời hay không.
+
+## Tin nhắn của thiết bị (syslog)
+1. Thiết bị phải có trong danh sách, đúng địa chỉ nó gửi đi. Tin của máy khác chỉ được đếm.
+2. Trong **Settings** đặt **Receive syslog** thành `on` (cổng 514, UDP và TCP). Trên Windows phải cho phép cổng này của dịch vụ trong Windows Firewall.
+3. Trên thiết bị, gửi nhật ký đến địa chỉ của máy chủ này (ví dụ `192.0.2.10`):
+
+| Thiết bị | Gõ gì |
+|---|---|
+| Cisco IOS | `logging host 192.0.2.10` và `logging trap informational` |
+| MikroTik | `/system logging action add name=ops target=remote remote=192.0.2.10` rồi `/system logging add topics=info action=ops` |
+| Fortinet | `config log syslogd setting`, `set status enable`, `set server "192.0.2.10"`, `end` |
+| UniFi | Trong bộ điều khiển, phần thiết lập nhật ký hệ thống cho máy chủ SIEM hoặc syslog |
+| Linux | Trong rsyslog: `*.* @192.0.2.10:514` |
+
+Các dòng lệnh này chưa được thử trên thiết bị thật. Tin nhận được nằm ở **Device messages**.

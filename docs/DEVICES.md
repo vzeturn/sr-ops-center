@@ -32,3 +32,18 @@ Each kind shows on its page what to click in the device. After saving press **Te
 
 ## What was tried on what
 All of these were tried against stand-ins and recorded answers. **None has been tried on a real device or a real account yet.** The page of each kind says the same. If one of yours is read wrongly, the map still shows whether it answers.
+
+## Messages of the devices (syslog)
+1. The device must be in the device list with the address it sends from. Messages of others are only counted.
+2. In **Settings** switch **Receive syslog** to `on` (port 514, UDP and TCP). On Windows allow that port for the service in Windows Firewall.
+3. In the device, send the log to the address of this server (here `192.0.2.10`):
+
+| Device | What to type |
+|---|---|
+| Cisco IOS | `logging host 192.0.2.10` and `logging trap informational` |
+| MikroTik | `/system logging action add name=ops target=remote remote=192.0.2.10` then `/system logging add topics=info action=ops` |
+| Fortinet | `config log syslogd setting`, `set status enable`, `set server "192.0.2.10"`, `end` |
+| UniFi | In the controller, the system log settings for a SIEM or syslog server |
+| Linux | In rsyslog: `*.* @192.0.2.10:514` |
+
+These lines have not been tried on a real device. What arrives is under **Device messages**.

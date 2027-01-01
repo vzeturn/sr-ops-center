@@ -272,3 +272,13 @@ Written before the code. The name in square brackets is the test that holds the 
 216. With fewer than 5 days, no clear direction or more than 180 days to go no date is given, and the page says why. [history: too_little_or_no_direction_gives_no_date]
 217. Readings are kept by the hour for 14 days and by the day for 3 years; older rows go. [history: hours_become_days_and_the_old_ones_go]
 218. The same reading counts once; old readings and devices that do not answer are not written down. [history: the_same_reading_counts_once_and_old_or_silent_devices_none]
+
+## Messages of devices and new devices
+219. Messages of RFC 5424 and RFC 3164 are read; control characters are taken out; broken bytes and too long messages do no harm, over TCP cut by lines or by length. [watch: both_formats_are_read_and_broken_bytes_are_harmless]
+220. A sender that is not in the device list keeps nothing and is counted by address; 50 messages a second from one sender and 500 in all are the most, the rest is counted. [watch: a_stranger_keeps_nothing_and_a_flood_is_held_and_counted]
+221. Ten failed sign-ins from one address open one incident and no second one; it ends after 15 quiet minutes. The oldest messages go first, by age and by number. [watch: ten_failed_sign_ins_are_one_fault_that_ends]
+222. A listed device is never new; the new ones of a round open one low incident, which ends when each is registered or left. [watch: a_known_device_is_never_new_and_new_ones_share_one_low_fault]
+223. The receiver, switched on, takes messages over real UDP and TCP on this machine. [watch: heard_over_udp_and_tcp]
+224. With demo data, messages and two new devices are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
+225. A real switch, router or firewall points its syslog at the server and its messages show under Device messages. Not tried yet.
+226. The hourly look in a real range finds an unknown device. Not tried yet.

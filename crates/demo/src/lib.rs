@@ -170,6 +170,7 @@ mod tests {
         assert_eq!(count(made, "SELECT COUNT(*) FROM probe_state WHERE up"), 3, "checks of services");
         assert_eq!(count(made, "SELECT COUNT(DISTINCT title) FROM incidents_case WHERE title<>''"), 5, "all five stories were told");
         assert_eq!(count(made, "SELECT COUNT(*) FROM alert_message"), 0);
+        assert_eq!(count(made, "SELECT COUNT(*) FROM watch_new"), 2, "two strangers");
         for table in ["base_asset", "incidents_case", "connect_link", "probe_check", "base_audit"] {
             assert_eq!(count(&real, &format!("SELECT COUNT(*) FROM {table}")), 0, "{table}");
         }
