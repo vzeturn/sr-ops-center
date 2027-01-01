@@ -1,9 +1,11 @@
 //! Incidents and response: opens an incident for every fault that is reported, and keeps who did what and when.
 
+mod card;
 mod desk;
 mod old;
 mod pages;
 
+pub use card::{Card, card, open};
 pub use pages::steps;
 
 use base::{

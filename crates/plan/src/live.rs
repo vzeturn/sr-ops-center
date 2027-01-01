@@ -43,8 +43,10 @@ pub fn answer(v: &Visit) -> Result<Value> {
         let Some(d) = by.get(key.as_str()) else { continue };
         let reference = format!("fault:{}", f.id);
         let (mut title, mut ack, mut steps, mut incident, mut sev) = (String::new(), None, Vec::new(), None, "crit");
+        let mut card = incidents::Card::default();
         if on("incidents") {
             if let Some(case) = incidents::of_fault(v.db, &reference)? {
+                card = incidents::card(v.db, case.id)?;
                 (title, ack, incident) = (case.title, case.taken_by, Some(case.id));
                 if case.level > 3 {
                     sev = "warn";
@@ -52,6 +54,11 @@ pub fn answer(v: &Visit) -> Result<Value> {
             }
             steps = incidents::steps(&v.c, &reference)?.into_iter().map(|s| json!({"text": s.text, "at": s.at, "state": s.state})).collect();
         }
+        // What people wrote comes first, then what always helps, then how far the alert got.
+        let front = behind.get(&root).copied().flatten().and_then(|f| by.get(format!("a{f}").as_str()).map(|d| d.name.clone()));
+        let first = if card.steps.is_empty() { usual_steps(v, front.as_deref()) } else { std::mem::take(&mut card.steps) };
+        let mut steps: Vec<Value> = first.into_iter().map(|text| json!({"text": text})).chain(steps).collect();
+        steps.truncate(6);
         if ack.is_some() && words.get(&root) == Some(&"crit") {
             words.insert(root, "ack");
         }
@@ -72,7 +79,12 @@ pub fn answer(v: &Visit) -> Result<Value> {
         if lost.len() > 1 {
             put("lost", json!(f.lost.iter().filter(|id| **id != root).map(|id| format!("a{id}")).collect::<Vec<_>>()));
         }
-        if let Some((_, cause)) = live.state.get(&root).filter(|s| !s.1.is_empty()) {
+        if !card.impact.is_empty() {
+            put("impact", json!(card.impact));
+        }
+        if !card.cause.is_empty() {
+            put("cause", json!(card.cause));
+        } else if let Some((_, cause)) = live.state.get(&root).filter(|s| !s.1.is_empty()) {
             put("cause", json!(cause));
         }
         if !steps.is_empty() {
@@ -86,11 +98,47 @@ pub fn answer(v: &Visit) -> Result<Value> {
         }
         alarms.push(Value::Object(alarm));
     }
+    for case in if on("incidents") { incidents::open(v.db)? } else { vec![] } {
+        let Some((id, d)) = case.devices.iter().find_map(|id| by.get(format!("a{id}").as_str()).map(|d| (*id, *d))) else { continue };
+        let sev = if case.level > 3 { "warn" } else { "crit" };
+        for device in &case.devices {
+            if matches!(words.get(device), None | Some(&"ok")) {
+                words.insert(*device, if case.taken_by.is_some() { "ack" } else { sev });
+            }
+        }
+        let card = incidents::card(v.db, case.id)?;
+        let others: Vec<&str> = case.devices.iter().filter(|o| **o != id).filter_map(|o| by.get(format!("a{o}").as_str()).map(|d| d.name.as_str())).collect();
+        let impact = match (card.impact.is_empty(), others.len()) {
+            (false, _) => card.impact,
+            (true, 0) => String::new(),
+            (true, _) => {
+                let others = others.join(", ");
+                say!(v, "Cũng về: {others}", "Also about: {others}")
+            }
+        };
+        let key = format!("a{id}");
+        alarms.push(json!({
+            "id": format!("case:{}", case.id), "incident": case.id, "device": key, "title": if case.title.is_empty() { &d.name } else { &case.title }, "since": case.began, "sev": sev,
+            "where": spot(v, &plan, &by, &key), "impact": impact, "cause": card.cause, "steps": card.steps.iter().map(|s| json!({"text": s})).collect::<Vec<_>>(), "owner": d.owner, "ack": case.taken_by,
+        }));
+    }
     for (id, word) in words {
         states.insert(format!("a{id}"), json!(word));
     }
     let read: Map<String, Value> = live.ms.iter().map(|(id, ms)| (format!("a{id}"), json!([["Answers in", format!("{ms:.0} ms")]]))).collect();
     Ok(json!({"at": v.now, "version": version, "count": all.len(), "state": states, "alarms": alarms, "read": read}))
+}
+
+/// What to do first when a device falls silent and nobody wrote down more.
+fn usual_steps(v: &Visit, front: Option<&str>) -> Vec<String> {
+    vec![
+        say!(v, "Xem thiết bị có điện không: đèn, ổ cắm, UPS", "Look whether it has power: lights, socket, UPS"),
+        match front {
+            Some(name) => say!(v, "Kiểm tra dây mạng và cổng của nó trên {name}", "Check its cable and its port on {name}"),
+            None => say!(v, "Kiểm tra dây mạng ở cả hai đầu", "Check its cable at both ends"),
+        },
+        say!(v, "Khởi động lại nếu vẫn không trả lời", "Restart it if it still does not answer"),
+    ]
 }
 
 fn inside(points: &[[f64; 2]], x: f64, y: f64) -> bool {

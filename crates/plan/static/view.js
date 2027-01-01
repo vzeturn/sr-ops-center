@@ -37,7 +37,7 @@
     $('side').innerHTML = '<h2>Open alarms: ' + l.length + '</h2>' + (l.length ? '<ul class="inc">' + l.map(function (a) {
       var v = U.sev(a), first = a.steps.filter(function (x) { return x.state !== 'done'; })[0];
       return '<li><button type="button" data-inc="' + esc(a.key) + '"' + (open && open.id === a.key ? ' aria-current="true"' : '') + '>' + icon(v) + '<span><strong>' + whole(a.short) + '</strong><small>' + esc(U.place(a)) + '</small><small>' + WORD[v] + ' since ' + M.clock(a.since) + (M.acked[a.key] ? ' · ' + esc(M.acked[a.key]) : '') + '</small>' + (first ? '<small><b>Do now:</b> ' + whole(first.text) + '</small>' : '') + '</span></button></li>';
-    }).join('') + '</ul>' : '<div class="empty"><b>' + (s.total ? 'Nothing is open' : 'No devices yet') + '</b>' + (s.total ? s.ok + ' devices answer' + (s.none ? ', ' + s.none + ' are not monitored' : '') + '.' : 'Add devices, or switch on demo data, then place them on the map.') + '</div>');
+    }).join('') + '</ul>' : '<div class="empty"><b>' + (s.total ? 'Nothing is open' : 'No devices yet') + '</b>' + (s.total ? (s.ok === 1 ? '1 device answers' : s.ok + ' devices answer') + (s.none ? ', ' + s.none + ' are not monitored' : '') + '.' : 'Add devices, or switch on demo data, then place them on the map.') + '</div>');
   }
 
   /* ---------- details ---------- */
