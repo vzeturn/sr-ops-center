@@ -131,3 +131,23 @@ impl Track {
 pub fn slow_from(usual: f64) -> f64 {
     (usual * 2.0).max(usual + 5.0)
 }
+
+/// One minute in which a device answered.
+pub struct Answered {
+    pub asset: i64,
+    pub address: String,
+    pub minute: i64,
+    pub ms: f64,
+    /// Percent of the questions of this minute without an answer.
+    pub loss: f64,
+}
+
+/// The whole minutes after `since` in which devices answered, the oldest first.
+pub fn answers(db: &base::rusqlite::Connection, since: i64, now: i64) -> base::Result<Vec<Answered>> {
+    let mut query = db.prepare_cached(
+        "SELECT m.asset,a.address,m.minute,m.avg_ms,100.0*m.lost/m.sent FROM monitor_minute m JOIN base_asset a ON a.id=m.asset
+         WHERE m.minute>?1 AND m.minute<=?2 AND m.avg_ms IS NOT NULL AND m.sent>0 ORDER BY m.minute",
+    )?;
+    let all = query.query_map([since, now - base::MINUTE], |r| Ok(Answered { asset: r.get(0)?, address: r.get(1)?, minute: r.get(2)?, ms: r.get(3)?, loss: r.get(4)? }))?;
+    Ok(all.collect::<base::rusqlite::Result<_>>()?)
+}

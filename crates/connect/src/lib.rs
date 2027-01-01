@@ -3,6 +3,7 @@
 
 mod cable;
 mod desk;
+mod figures;
 mod make;
 mod reach;
 mod talk;
@@ -12,6 +13,7 @@ mod worry;
 
 use base::{MINUTE, Module, Result, SECOND, job::Job, job::Work, rusqlite::Connection, rusqlite::params, secret, serde_json};
 pub use cable::{Cable, End, cables};
+pub use figures::{Figure, figures, thing};
 pub use make::{Bare, Seen, State, Thing};
 use make::{By, Config, Known};
 use reach::{Line, Trouble, other};
