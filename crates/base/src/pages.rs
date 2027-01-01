@@ -557,6 +557,7 @@ fn device(v: &Visit) -> Result<Answer> {
         mark,
         right,
         body: html!("<div class=\"grid g3\"><div>{}</div><div>{}</div></div>", main, side),
+        ..Page::default()
     }))
 }
 
@@ -1350,6 +1351,8 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "device.add" => ("thêm thiết bị", "added the device"),
         "device.change" => ("sửa thiết bị", "changed the device"),
         "device.out" => ("gỡ thiết bị", "took the device out"),
+        "plan.publish" => ("công bố sơ đồ", "published the map"),
+        "plan.picture" => ("thêm ảnh sơ đồ", "added a floor picture"),
         "device.back" => ("dùng lại thiết bị", "used the device again"),
         "device.rest" => ("báo bảo trì", "announced maintenance"),
         "device.rest-end" => ("kết thúc bảo trì", "ended maintenance"),

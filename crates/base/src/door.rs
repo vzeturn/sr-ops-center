@@ -38,6 +38,7 @@ pub fn router() -> Router<Shared> {
         .route("/leave", axum::routing::post(leave))
         .route("/language/{code}", get(language))
         .route("/desk-files/{build}/{file}", get(file))
+        .route("/{module}", get(module_page))
         .route("/{module}/{path}", get(view).post(act))
         .route("/{module}/{path}/{id}", get(view_of))
 }
@@ -187,9 +188,9 @@ fn missing(v: &Visit, app: &App, here: &str) -> Result<Response> {
 
 fn show(app: &App, ask: &Ask) -> Result<Response> {
     with(app, ask, false, |v| {
-        let here = if ask.path.is_empty() { "/".into() } else { format!("/{}/{}", ask.module, ask.path) };
+        let here = if ask.module.is_empty() { "/".into() } else { desk::address(&ask.module, &ask.path) };
         const HOME: View = View { path: "", menu: None, need: user::Role::Reader, build: pages::overview };
-        let found = if ask.path.is_empty() { Some(&HOME) } else { part(v, &ask.module).and_then(|p| p.views.iter().find(|w| w.path == ask.path)) };
+        let found = if ask.module.is_empty() { Some(&HOME) } else { part(v, &ask.module).and_then(|p| p.views.iter().find(|w| w.path == ask.path)) };
         let Some(view) = found else { return missing(v, app, &here) };
         if !v.may(view.need) {
             return sentence(v, app, &here, StatusCode::FORBIDDEN, MAY_NOT.0, MAY_NOT.1);
@@ -209,6 +210,7 @@ fn show(app: &App, ask: &Ask) -> Result<Response> {
             }
             Ok(Answer::Go(to)) => Ok(go(&to)),
             Ok(Answer::Missing) => missing(v, app, &here),
+            Ok(Answer::Json(value)) => Ok(Json(value).into_response()),
             Err(e) => {
                 eprintln!("{here}: {e:#}");
                 sentence(
@@ -261,6 +263,7 @@ fn change(app: &App, ask: &Ask) -> Result<Response> {
             Ok(Done::Go(to)) => Ok(go(&to)),
             Ok(Done::Show(p)) if ask.script => Ok(Json(crate::json!({"page": desk::inner(v, &p).text()})).into_response()),
             Ok(Done::Show(p)) => whole(v, app, &here, StatusCode::OK, &p),
+            Ok(Done::Json(value)) => Ok(Json(value).into_response()),
             Err(e) => match e.downcast_ref::<Refused>() {
                 Some(r) => refused(v, app, StatusCode::UNPROCESSABLE_ENTITY, r.text(v.lang), ask),
                 None => {
@@ -362,6 +365,16 @@ fn done(result: Result<Response>) -> Response {
 
 async fn home(State(app): State<Shared>, Extension(caller): Extension<Caller>, headers: HeaderMap) -> Response {
     let ask = Ask::new(caller, &headers, String::new(), String::new());
+    done(blocking(&app, move |app| show(app, &ask)).await)
+}
+
+/// `/module` alone, for a module that has such a page.
+async fn module_page(State(app): State<Shared>, Extension(caller): Extension<Caller>, headers: HeaderMap, Path(module): Path<String>) -> Response {
+    let page = |m: &Module| m.id == module && m.desk.as_ref().is_some_and(|p| p.views.iter().any(|w| w.path.is_empty()));
+    if !app.modules.iter().any(page) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let ask = Ask::new(caller, &headers, module, String::new());
     done(blocking(&app, move |app| show(app, &ask)).await)
 }
 

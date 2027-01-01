@@ -214,6 +214,7 @@ fn one(v: &Visit, id: i64) -> Result<Answer> {
         title: w.title,
         right,
         body: card(&say!(v, "{n} thiết bị", "{n} devices"), html!("<ul class=\"side\">{}</ul>", list)),
+        ..Page::default()
     }))
 }
 

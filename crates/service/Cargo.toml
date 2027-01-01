@@ -13,6 +13,7 @@ demo.workspace = true
 incidents.workspace = true
 risk.workspace = true
 probe.workspace = true
+plan.workspace = true
 tokio.workspace = true
 
 [target.'cfg(windows)'.dependencies]

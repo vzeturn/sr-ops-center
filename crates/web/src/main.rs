@@ -8,7 +8,7 @@ use std::{env, net::SocketAddr};
 
 /// The list of modules; this and the same list in the service are the only places that name them.
 fn modules() -> Vec<base::Module> {
-    vec![monitor::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE]
+    vec![monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE]
 }
 
 #[cfg(windows)]

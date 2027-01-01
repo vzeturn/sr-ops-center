@@ -23,6 +23,9 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Devices read with an account that only reads: UniFi, MikroTik, TP-Link Omada, Cisco Meraki, Home Assistant; by SNMP 1, 2c and 3 printers, UPS, storage, switches and the own tables of Cisco, HP, FortiGate, Aruba Instant, Ruckus, Synology, QNAP and APC | works; proven against simulators, not yet on a real device of any maker |
 | Maintenance planned ahead for many devices, a pause for one, an own pace of asking for the few that need it | works |
 | A map of the network that shows where a loss begins and what it takes with it | works |
+| Map of buildings, floors, rooms and racks with the live state of every device in its place, virtual machines in their server, and the way from the whole site to the fault; the same map on a TV, which goes to the place of an alarm by itself and says what to do | works |
+| Plan editor: buildings, floors, rooms and their layout, racks with the units of each device, a list of all devices (also by CSV) to put on the map or take off it; draft, undo, versions | works; see [the use test](docs/USE-TEST.md) |
+| What plain answers tell of a device that gives nothing else: lost packets, delay, drops in a day and a week, what goes down together with it | works |
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
 | Find devices in a range of the own network and take in the ticked ones | new, tried in tests only |
 | Incidents from faults and by hand, four levels with limits, handed to a person, with steps and solutions; a list for Excel by month | works |
@@ -50,7 +53,7 @@ Open `http://127.0.0.1:3274` with the `/tv/...` address that the second command 
 Tests: `cargo test --workspace`
 
 ## Documents
-[Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [How a module is made](docs/MODULES.md) · [Test cases](docs/TEST-CASES.md) · [Beside the leading products](docs/LEADERS.md) ·
+[Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [How a module is made](docs/MODULES.md) · [Your devices](docs/DEVICES.md) · [Thiết bị](docs/DEVICES.vi.md) · [Test cases](docs/TEST-CASES.md) · [Use test](docs/USE-TEST.md) · [Beside the leading products](docs/LEADERS.md) ·
 [Decisions](docs/adr)
 
 ## Licence

@@ -1,10 +1,10 @@
 # SR Ops Center beside leading network and security operations products
 
-Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 22 are there (4 tried only against simulators), 2 better, 32 missing.
+Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 25 are there (4 tried only against simulators), 2 better, 29 missing.
 Gap 1: security operations - no syslog, Windows events, CVE match, unknown-device alarm or MITRE ATT&CK mapping.
 Gap 2: on call - no timed escalation or schedules, and readings from devices raise no alarm.
 Gap 3: network depth - no LLDP/CDP links and no copies of device configurations.
-Better: a whole area that goes silent is one fault before any dependency is entered, and a TV address shows the state without device names or addresses.
+Better: a whole area that goes silent is one fault before any dependency is entered, and a TV address shows the state without addresses, and without device names where you choose so.
 
 Notes: "Leaders" lists only what a maker's page, opened for this comparison, says; no entry means no claim. Order letters are steps of the plan: a editor and device list; b discovery, LLDP/CDP; c one cause, maintenance, on call, acknowledge; d do-now card; e history, forecasts; f configuration copies; g syslog, Windows events, unknown devices, CVE, cases, ATT&CK; h SSO, MFA, roles, action log, reports; "-" outside the plan or nothing to do. LogicMonitor documentation and the Auvik help centre could not be opened, so LogicMonitor is not compared and Auvik rests on one public product page.
 
@@ -13,15 +13,15 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Buildings, areas, what stands behind what, shown as a tree | PRTG [dep] | have | crates/monitor/src/map.rs, crates/base/src/asset.rs | high | a | S |
-| Drawn map edited by hand (shapes, links, background) | SolarWinds [swmap]; PRTG [pmap]; Zabbix [zmap] | missing | map.rs makes a tree from data; no drawing editor | middle | a | L |
-| Wall display for TVs with own read-only address, no device names or addresses on it | PRTG can publish live overviews publicly [pmap] | better | crates/base/src/screen.rs, wall.rs; TEST-CASES 12-14: names and addresses never leave on a TV address | high | a | - |
+| Drawn map edited by hand (shapes, links, background) | SolarWinds [swmap]; PRTG [pmap]; Zabbix [zmap] | have | crates/plan: buildings, floors, rooms, racks with their devices, drafts, versions, undo; USE-TEST.md is the list of what was tried. Links between devices are typed, not found by themselves | middle | a | - |
+| Wall display for TVs with own read-only address, never an address of a device, names only on the map and only if wanted | PRTG can publish live overviews publicly [pmap] | better | crates/base/src/screen.rs, wall.rs; TEST-CASES 12-14: names and addresses never leave on a TV address | high | a | - |
 
 ## Device list
 
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Add, change, remove by hand; import from Excel/CSV | Zabbix templates/hosts [ztpl]; NetBox [nbdev] | have | crates/base/src/park.rs, asset.rs: preview first, all or nothing | high | a | S |
-| Hardware inventory: types, components, cables, racks | NetBox [nbdev] | missing | asset.rs holds place, address and order only | middle | a | L |
+| Hardware inventory: types, components, cables, racks | NetBox [nbdev] | have | crates/plan/src/devices.rs, types.rs: type, maker, model, serial, rack and unit, port of the switch, virtual machines of a host; no parts inside a device and no cable records | middle | a | M |
 | IP address management | NetBox [ipam] | missing | no such table or page in crates/base | low | - | L |
 
 ## Discovery
@@ -69,7 +69,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Steps and solutions on the incident, kept for next time | Sentinel: incident record with chronology of evidence [sinc] | have | crates/incidents/src/pages.rs, desk.rs | high | d | - |
-| One card with cause, effect and next action | Sentinel [sinc] | missing | map.rs marks where a loss begins; no card joins it with past solutions | high | d | M |
+| One card with cause, effect and next action | Sentinel [sinc] | have | crates/plan/src/live.rs, static/tv.js, view.js: what, where, since, effect, likely cause, steps, who has it; past solutions are not on it yet | high | d | S |
 | Automated response actions | Sentinel playbooks [splay]; Wazuh [war] | missing | product only reads devices (connect/src/reach.rs) | low | - | L |
 
 ## History and forecast

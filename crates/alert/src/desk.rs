@@ -373,6 +373,7 @@ fn way(v: &Visit) -> Result<Answer> {
         mark: mark.html(),
         right: act,
         body: edit(v, k, Some(&w))?,
+        ..Page::default()
     }))
 }
 

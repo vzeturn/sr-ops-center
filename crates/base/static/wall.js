@@ -3,6 +3,9 @@
 'use strict';
 const wall = (() => {
   const $ = id => document.getElementById(id), body = document.body, BUILD = body.dataset.build, POLL = 3000;
+  /* A kind that draws by itself and keeps its picture from one answer to the next: {open(box), take(d, scene), close()}. */
+  const own = {}, big = {};
+  let held = null;
   const draw = {}, words = {
     vi: {locale: 'vi-VN', fresh: 'Số liệu vừa cập nhật', ago: s => 'Số liệu ' + s + ' giây trước', old: m => 'Số liệu cũ ' + m + ' phút', odd: 'Giờ của số liệu không khớp', pause: 'Đang tạm dừng · ',
       lost: 'Mất kết nối số liệu', again: at => ['Đang tự nối lại. Hình bên là tình trạng lúc ' + at + ', chưa chắc còn đúng.'],
@@ -71,10 +74,15 @@ const wall = (() => {
     const paint = fresh => {
       if (fresh) for (const id of ['more', 'fig', 'stage']) $(id).textContent = '';
       body.dataset.tone = s.tone;
+      const self = own[s.kind] || null;
+      if (held && held !== self) { held.close(); $('stage').textContent = ''; }
+      body.classList.toggle('whole', !!self);
+      if (self && (held !== self || fresh)) { $('stage').textContent = ''; self.open($('stage')); }
+      held = self;
       $('where').textContent = s.where; $('say').textContent = whole(s.say);
       put($('more'), s.more.map(h).join('<br>'));
       put($('fig'), s.fig ? '<b class="' + (s.fig.n.length > 5 ? 'wide' : '') + '">' + h(s.fig.n) + (s.fig.of ? '<small>\u00a0/\u00a0' + h(s.fig.of) + '</small>' : '') + '</b>' + s.fig.text.map(h).join('<br>') : '');
-      put($('stage'), (draw[s.kind] || draw.empty)(s.d, s));
+      if (self) self.take(s.d, s, big[s.d.key]); else put($('stage'), (draw[s.kind] || draw.empty)(s.d, s));
       const many = data && !closed && !data.alarm ? data.scenes : [];
       put($('pages'), many.length > 1 ? many.map((_, i) => '<i class="' + (i === at % many.length ? 'on' : '') + '"></i>').join('') : '');
       live();
@@ -116,6 +124,10 @@ const wall = (() => {
     const page = data && data.scenes.length ? data.scenes[at % data.scenes.length] : null, sames = s => page && s.page === page.page;
     const nth = page ? data.scenes.slice(0, at % data.scenes.length).filter(sames).length : 0;
     data = next; got = performance.now(); closed = false;
+    /* The big parts are kept once, and only those that are still shown. */
+    const keys = data.scenes.map(s => s.d && s.d.key).filter(k => k);
+    for (const k of Object.keys(big)) if (!keys.includes(k)) delete big[k];
+    for (const s of data.scenes) if (s.d && s.d.key) { if (s.d.big) big[s.d.key] = s.d.big; delete s.d.big; }
     if (words[data.lang] && t !== words[data.lang]) { t = words[data.lang]; document.documentElement.lang = data.lang; }
     /* Pages may come and go; the screen stays on the one it shows. */
     const same = data.scenes.map((s, i) => [s, i]).filter(x => sames(x[0]));
@@ -135,7 +147,7 @@ const wall = (() => {
     busy = true;
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 8000);
     try {
-      const r = await fetch(location.pathname.replace(/\/$/, '') + '/data', {cache: 'no-store', signal: stop.signal});
+      const r = await fetch(location.pathname.replace(/\/$/, '') + '/data' + (Object.keys(big).length ? '?have=' + Object.keys(big).join(',') : ''), {cache: 'no-store', signal: stop.signal});
       const next = r.ok || r.status === 410 ? await r.json() : null;
       if (r.ok) take(next);
       else if (r.status === 410 && next.closed) { closed = true; data = null; }
@@ -156,7 +168,7 @@ const wall = (() => {
     : '<div><div class="num">' + h(f.n) + (f.of ? '<span class="soft">/' + h(f.of) + '</span>' : '') + '</div><p>' + h(f.text) + '</p></div>').join('') + '</div>';
 
   return {
-    page: (kind, f) => { draw[kind] = f; }, h, hm, num, figs,
+    page: (kind, f) => { draw[kind] = f; }, own: (kind, f) => { own[kind] = f; }, h, hm, num, figs,
     start() {
       addEventListener('keydown', e => { if (e.key === 'ArrowRight') turn(1); else if (e.key === 'ArrowLeft') turn(-1); else if (e.key === ' ') { pause = !pause; live(); } });
       show(); ask();

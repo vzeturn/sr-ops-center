@@ -106,6 +106,7 @@ Every module is a crate that hands the base one description: name, menu entry, p
 - **Switched off:** no menu entry, no pages, no jobs. The data stays.
 - **Fault in a module:** a page answers with an error in its own frame, a job is stopped and tried again later with growing pauses, and the overview says which module is not well. A crash of a whole program is caught by IIS or by the service control manager.
 - **Tables:** a module writes only its own tables, whose names start with its own name, and points to assets by their id.
+- **Plan (`crates/plan`):** the map as one JSON document with numbered versions and a draft per person; the extra settings of devices stand in its own tables, what is in front of a device stays with the base.
 - **Proof:** the tests contain a third, tiny module. If adding it needs a change in the base, the test fails.
 
 ## Checks of services
@@ -142,7 +143,7 @@ The module `probe` asks whether a service answers, not only whether a machine is
 The page "for auditors" in the product is written from this table and from the real installation, not by hand.
 
 ## Wall pages
-The address of a TV belongs to one screen, reads only, works only from the internal network and can be withdrawn; an open page then closes at once. It carries counts and the names of buildings, never addresses, accounts or the names of devices.
+The address of a TV belongs to one screen, reads only, works only from the internal network and can be withdrawn; an open page then closes at once. It carries counts and the names of buildings, never addresses or accounts. Only the page "Map" shows the names of devices, so that people see which one to go to; "Map without the names of devices" can be chosen instead. The page for auditors counts the screens that show names.
 
 ## Installer
 `sr-ops-center-<version>-amd64.zip` with `install.ps1` and `uninstall.ps1`; works without internet. A script instead of an MSI, because an administrator can read every step before it runs and IIS is set up by its own tool either way. It first checks Windows, IIS and its Windows sign-in, the module, the port, the certificate and free disk space, names what is missing, and lists what it will do; `-Check` stops there. The folders for the programs and the data are made together with their rights, in one step: ordinary users can create folders in the usual places of Windows, so a folder that one of them made, filled or can replace is refused. An update switches the service and the site off, copies the data and the programs, and goes back to both if the new version does not answer or its service does not keep running; if it is cut off in between, the next start of the script goes on from there. Removing takes away the site, the pool, the service, the firewall rule and the programs; the data and the module of Microsoft stay.

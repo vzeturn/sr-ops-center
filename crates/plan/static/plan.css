@@ -1,0 +1,137 @@
+/* The map page. Tokens of the house: black, white, one yellow accent, straight edges. Yellow is never a state. */
+#plan{--bg:#f4f4f4;--surface:#fff;--raised:#f2f2f2;--text:#000;--text-2:#333;--text-3:#595959;--line:#d9d9d9;--line-strong:#737373;--primary:#ffb91d;--primary-hover:#e6a100;--on-primary:#000;--focus:#000;
+--slab:#fff;--office:rgba(0,0,0,.035);--side:#c9c9c9;--side2:#b4b4b4;--wall:#a6a6a6;--mtop:#ededed;--mfront:#d4d4d4;--mside:#c2c2c2;--grid:rgba(0,0,0,.065);--link:#6b6b6b;
+--ok:#2e7d32;--warn:#b35900;--crit:#c00000;--unk:#6b6b6b;--ack:#1257a8;--on-state:#fff;--font:"Helvetica Neue",Arial,"Segoe UI",sans-serif;color-scheme:light;--off:#8a8a8a;--none:#8a8a8a}
+@media(prefers-color-scheme:dark){#plan{--bg:#0a0a0b;--surface:#141415;--raised:#1f1f21;--text:#fff;--text-2:#d0d0d0;--text-3:#a6a6a6;--line:#333;--line-strong:#8c8c8c;--focus:#ffb91d;
+--slab:#1b1e23;--office:rgba(190,210,255,.07);--side:#3d424a;--side2:#2e3238;--wall:#666d78;--mtop:#3a4049;--mfront:#2a2f36;--mside:#22262c;--grid:rgba(255,255,255,.065);--link:#a9b0ba;
+--ok:#6fc276;--warn:#ffa733;--crit:#ff5f57;--unk:#9a9a9a;--ack:#6fb1ff;--on-state:#000;color-scheme:dark;--off:#7d7d7d;--none:#7d7d7d}}
+.full main{max-width:none;padding:0;display:flex;flex-direction:column;height:calc(100vh - 56px);overflow:hidden}.full main>.head{position:absolute;left:-9999px}.full main>.banner{margin:0;border-radius:0}
+#plan{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:14px/1.35 var(--font);position:relative}#plan *{box-sizing:border-box;border-radius:0}#plan p,#plan h3,#plan h4{margin:0}#plan [hidden]{display:none!important}
+#plan .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}#plan .nw{white-space:nowrap}
+#plan h2,#plan h3,#plan p{margin:0}
+#plan h2,#plan h3{font-weight:800;letter-spacing:-.01em}
+#plan a{color:inherit}
+#plan button,#plan select,#plan input{font:inherit;color:inherit}
+#plan button,#plan .btn{display:inline-flex;align-items:center;justify-content:center;gap:.45em;min-height:44px;min-width:44px;padding:0 14px;border:1px solid var(--line-strong);background:var(--surface);cursor:pointer;font-weight:700;text-decoration:none}
+#plan button:hover,#plan .btn:hover{background:var(--raised)}
+#plan button.primary,#plan .btn.primary{background:var(--primary);border-color:var(--primary);color:#000}
+#plan button:disabled{opacity:.45;cursor:default}
+#plan button:focus,#plan a:focus,#plan select:focus,#plan input:focus,#plan [tabindex]:focus{outline:3px solid var(--focus);outline-offset:1px}
+#plan .ic{width:1em;height:1em;flex:none;fill:currentColor;vertical-align:-.12em}
+#plan .ic.ok,#plan .st-ok{color:var(--ok)}
+#plan .ic.warn,#plan .st-warn{color:var(--warn)}
+#plan .ic.crit,#plan .st-crit{color:var(--crit)}
+#plan .ic.unk,#plan .st-unk{color:var(--unk)}
+#plan .ic.ack,#plan .st-ack{color:var(--ack)}
+#plan .state{display:inline-flex;align-items:center;gap:.4em;font-weight:700;white-space:nowrap}
+#plan .demo{display:inline-block;border:2px solid var(--primary);color:var(--text);font-weight:800;letter-spacing:.08em;padding:0 .5em;white-space:nowrap}
+#plan .crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:0;margin:0;padding:0;list-style:none}
+#plan .crumbs li{display:flex;align-items:center}
+#plan .crumbs li+li:before{content:"/";color:var(--text-3);padding:0 .15em}
+#plan .crumbs button{border:0;background:transparent;min-height:44px;padding:0 .4em}
+#plan .crumbs li:last-child button{box-shadow:inset 0 -4px var(--primary)}
+#plan button:hover,#plan .btn:hover{filter:none;text-decoration:none}#plan .btn.main{background:var(--primary);border-color:var(--primary);color:#000}#plan button:focus:not(:focus-visible){outline:0}
+#plan #bar{display:flex;align-items:center;gap:1rem;padding:0 1rem;border-bottom:1px solid var(--line-strong);flex-wrap:wrap;flex:none}#plan #bar>.btn{margin-left:auto}
+#plan #tabs{display:flex}#plan #tabs button{background:none;border:0;border-bottom:4px solid transparent;min-height:48px}#plan #tabs button[aria-selected=true],#plan #tabs button[aria-current=page]{border-bottom-color:var(--primary)}#plan #tabs b{background:var(--text);color:var(--bg);padding:0 .45rem;font-size:.85rem}
+#plan #status{display:flex;align-items:center;gap:.45rem;font-weight:800}
+#plan #status{display:flex;align-items:center;gap:.45rem;font-weight:800;font-size:1rem}
+#plan #notice{background:var(--warn);color:var(--on-state);font-weight:700;padding:.6rem 1rem;display:none}
+#plan .view{flex:1;min-height:0;overflow:auto;display:none}
+#plan .view.on{display:block}
+#plan #v-map.on{display:grid;grid-template-columns:minmax(0,1fr) 25rem;grid-template-rows:100%;overflow:hidden}
+#plan #mapcol{display:flex;flex-direction:column;min-height:0;min-width:0}
+#plan #mapcol .crumbs{padding:0 .8rem;margin:0;overflow-x:auto;white-space:nowrap;flex:none}
+#plan #map{position:relative;flex:1;min-height:0;overflow:hidden}
+#plan #legend{display:flex;gap:1.1rem;flex-wrap:wrap;padding:.4rem .9rem;font-weight:700;font-size:.85rem;border-top:1px solid var(--line)}
+#plan #legend span{display:flex;align-items:center;gap:.35rem}
+#plan #kids{display:flex;flex-wrap:wrap;gap:.4rem;padding:.5rem .8rem;max-height:10rem;overflow:auto;border-top:1px solid var(--line);flex:none}
+#plan #kids button{display:flex;align-items:center;gap:.4rem;white-space:nowrap;flex:none}
+#plan #side{border-left:1px solid var(--line-strong);overflow:auto;min-height:0}
+#plan h2{font-size:1.05rem;font-weight:800;margin:0;padding:.7rem 1rem;border-bottom:2px solid var(--text)}
+#plan ul.inc{list-style:none;margin:0;padding:0}
+#plan ul.inc button{width:100%;display:flex;justify-content:flex-start;border-radius:0;gap:.7rem;align-items:flex-start;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);border-left:4px solid transparent;color:var(--text);font:inherit;padding:.6rem .9rem;cursor:pointer}
+#plan ul.inc button[aria-current=true]{border-left-color:var(--primary);background:var(--raised)}
+#plan ul.inc strong{display:block;font-size:1rem}
+#plan ul.inc small{display:block;color:var(--text-2);font-size:.85rem;line-height:1.4}
+#plan ul.inc .ic{margin-top:.2rem;flex:none}
+#plan .empty{padding:1.5rem 1rem;color:var(--text-2)}
+#plan .empty b{display:block;color:var(--text);font-size:1.1rem;margin-bottom:.3rem}
+#plan #panel{position:fixed;top:0;right:0;bottom:0;width:25rem;background:var(--surface);border-left:2px solid var(--text);z-index:5;display:none;flex-direction:column}
+#plan #panel.on{display:flex}
+#plan #panel .band{display:flex;align-items:center;gap:.6rem;padding:.3rem .5rem .3rem 1rem;font-weight:800;background:var(--raised);border-bottom:1px solid var(--line)}
+#plan #panel .band.crit{background:var(--crit);color:var(--on-state)}
+#plan #panel .band.warn{background:var(--warn);color:var(--on-state)}
+#plan #panel .band.ack{background:var(--ack);color:var(--on-state)}
+#plan #panel .band .ic{color:inherit;fill:currentColor}
+#plan #panel .band button{margin-left:auto;background:none;border:0;color:inherit;font:inherit;font-weight:800;cursor:pointer}
+#plan #pbody{overflow:auto;padding:.9rem 1rem 2rem}
+#plan #pbody h3:focus{outline:none}
+#plan #pbody h3:focus-within{outline:none}
+#plan #pbody h3{font-size:1.4rem;line-height:1.2;margin:0 0 .7rem;font-weight:800}
+#plan #pbody h4{font-size:.75rem;letter-spacing:.09em;text-transform:uppercase;color:var(--text-3);margin:1rem 0 .3rem;font-weight:800;border-top:1px solid var(--line);padding-top:.6rem}
+#plan #pbody p{margin:0;line-height:1.4}
+#plan .acts{display:flex;flex-wrap:wrap;gap:.5rem;margin:.9rem 0 0}
+#plan .acts select{flex:1;min-width:9rem}
+#plan select,#plan input[type=text],#plan input[type=search],#plan input[type=number]{min-height:44px;font:inherit;background:var(--surface);color:var(--text);border:1px solid var(--line-strong);border-radius:0;padding:0 .6rem}
+#plan #msg{margin-top:.6rem;font-weight:700;border-left:4px solid var(--warn);padding:.4rem .7rem;background:var(--raised);display:none}
+#plan .bar{display:grid;grid-template-columns:6.5rem minmax(0,1fr);gap:.15rem .7rem;padding:.3rem 0;border-bottom:1px solid var(--line)}
+#plan .bar span{color:var(--text-2)}
+#plan .bar b{font-weight:700;overflow-wrap:anywhere}
+#plan .bar i{grid-column:2;height:6px;background:var(--line);display:block}
+#plan .bar u{display:block;height:100%;background:var(--text);text-decoration:none}
+#plan .bar u.hot{background:var(--crit)}
+#plan .bar b.hot{color:var(--crit)}
+#plan .beat{display:block;width:100%;height:56px;border-bottom:1px solid var(--text-3)}
+#plan .beat rect{fill:var(--text-3)}
+#plan .beat .bad{fill:var(--crit)}
+#plan .beat .no{fill:var(--line)}
+#plan .ends{display:flex;justify-content:space-between;font-size:.75rem;color:var(--text-3);margin-bottom:.3rem}
+#plan #pbody .tell{color:var(--text-2);margin:.35rem 0 .5rem}
+#plan .by{color:var(--text-3)}
+#plan .links{display:flex;flex-wrap:wrap;gap:.35rem}
+#plan .links button{display:flex;align-items:center;gap:.35rem}
+#plan ul.hist{list-style:none;margin:0;padding:0}
+#plan ul.hist li{display:flex;gap:.8rem;padding:.25rem 0}
+#plan ul.hist time{color:var(--text-2);flex:none;font-variant-numeric:tabular-nums}
+#plan #v-racks .rows{display:flex;gap:1rem;padding:1rem;align-items:flex-start}
+#plan figure{margin:0;flex:1 1 0;min-width:13rem;max-width:20rem}
+#plan figcaption{border-top:4px solid var(--text);padding:.4rem 0;display:flex;flex-direction:column;gap:.15rem;min-height:5.4rem}
+#plan figcaption b{font-size:1.05rem}
+#plan figcaption span{color:var(--text-2);flex-wrap:wrap;display:flex;align-items:center;gap:.4rem}
+#plan figure select{width:100%;margin-bottom:.5rem}
+#plan figure canvas{display:block;cursor:pointer}
+#plan .tools{display:flex;flex-wrap:wrap;gap:.5rem;padding:.7rem 1rem;align-items:center;border-bottom:1px solid var(--line)}
+#plan .tools input{flex:1;min-width:11rem;max-width:22rem}
+#plan .tools .n{margin-left:auto;color:var(--text-2);font-weight:700}
+#plan table{width:100%;border-collapse:collapse}
+#plan th,#plan td{text-align:left;padding:.15rem .7rem;border-bottom:1px solid var(--line);vertical-align:middle;overflow-wrap:anywhere}
+#plan th{border-bottom:2px solid var(--text);position:sticky;top:0;background:var(--bg);z-index:1}
+#plan th button{background:none;border:0;color:var(--text);font:inherit;font-weight:800;padding:0;cursor:pointer;white-space:nowrap}
+#plan td button.row{margin:0;min-height:2rem;background:none;border:0;color:var(--text);font:inherit;font-weight:800;padding:0;cursor:pointer;text-align:left;text-decoration:underline;text-underline-offset:3px}
+#plan td .state{display:inline-flex;align-items:center;gap:.4rem;white-space:nowrap}
+#plan td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+#plan .meter{display:inline-block;width:5rem;height:6px;background:var(--line);vertical-align:middle;margin-left:.5rem}
+#plan .meter u{display:block;height:100%;background:var(--text-2)}
+#plan .meter u.hot{background:var(--crit)}
+@media (max-width:1100px){
+#plan #v-map.on{grid-template-columns:minmax(0,1fr) 20rem}
+#plan #panel{width:22rem}
+}
+@media (max-width:760px){
+#plan #v-map.on{display:block;overflow:auto}
+#plan #mapcol{height:28rem}
+#plan #side{border-left:0;border-top:2px solid var(--text);overflow:visible}
+#plan #panel,#plan #panel{left:0;width:auto;border-left:0}
+#plan #v-racks .rows{flex-direction:column;align-items:center}
+#plan figure{width:min(100%,340px)}
+#plan thead{position:absolute;left:-9999px}
+#plan table,#plan tbody,#plan tr,#plan td{display:block;width:auto}
+#plan tr{border-bottom:2px solid var(--line-strong);padding:.4rem 0}
+#plan td{border:0;display:flex;gap:.8rem;align-items:center;padding:.15rem 1rem}
+#plan td:before{content:attr(data-l);color:var(--text-3);font-size:.75rem;font-weight:800;text-transform:uppercase;flex:0 0 6rem}
+#plan .tools .n{margin-left:0}
+}
+#plan .empty{padding:1.4rem 1rem;display:flex;flex-direction:column;gap:.4rem;align-items:flex-start}#plan .empty b{font-size:1.15rem}
+#plan ol.todo{list-style:none;margin:0;padding:0;border-left:4px solid var(--primary);background:var(--raised)}#plan ol.todo li{padding:.6rem .7rem}#plan ol.todo li:first-child{font-weight:800}#plan ol.todo li.done{color:var(--text-3);text-decoration:line-through;font-weight:400}
+#plan .wide{overflow:auto;height:100%}#plan select,#plan input{width:auto}#plan table{background:var(--bg)}
+@media(max-width:760px){.full main{height:auto;overflow:visible}#plan #bar{padding:0 .4rem}#plan #tabs button{padding:0 .6rem}}

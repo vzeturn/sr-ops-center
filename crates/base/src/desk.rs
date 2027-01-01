@@ -77,12 +77,16 @@ pub enum Answer {
     /// Another page is the right one.
     Go(String),
     Missing,
+    /// For a script of a page.
+    Json(crate::Value),
 }
 
 pub enum Done {
     Go(String),
     /// Something that can be seen only now.
     Show(Page),
+    /// For a script of a page.
+    Json(crate::Value),
 }
 
 #[derive(Default)]
@@ -93,6 +97,8 @@ pub struct Page {
     /// Buttons on the right of the title.
     pub right: Html,
     pub body: Html,
+    /// The class of a page that fills the window itself: no frame, no style of the working pages.
+    pub alone: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -424,6 +430,11 @@ pub fn moment(c: &Ctx, at: i64) -> String {
 }
 
 /// The menu: the pages of the base around those of the modules.
+/// The view without a path is the page of its module.
+pub(crate) fn address(module: &str, path: &str) -> String {
+    if path.is_empty() { format!("/{module}") } else { format!("/{module}/{path}") }
+}
+
 fn menu(v: &Visit, here: &str) -> Html {
     let entry = |to: &str, name: &str| {
         let on = if to == here { html!(" class=\"on\" aria-current=\"page\"") } else { Html::new() };
@@ -433,7 +444,7 @@ fn menu(v: &Visit, here: &str) -> Html {
         views
             .iter()
             .filter(|w| v.may(w.need) && (w.need == Role::Admin || matches!(w.path, "log" | "auditor")) == system)
-            .filter_map(|w| Some(entry(&format!("/{module}/{}", w.path), v.lang.pick(w.menu?))))
+            .filter_map(|w| Some(entry(&address(module, w.path), v.lang.pick(w.menu?))))
             .collect()
     };
     let base = crate::pages::DESK.views;
@@ -462,6 +473,18 @@ fn menu(v: &Visit, here: &str) -> Html {
 
 /// The whole document around a page.
 pub fn frame(v: &Visit, here: &str, page: &Page, build: &str) -> Result<String> {
+    if let Some(class) = page.alone {
+        return Ok(html!(
+            "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{} · {}</title></head><body class=\"{}\">{}</body></html>",
+            v.lang.code(),
+            page.title,
+            crate::PRODUCT,
+            class,
+            page.body
+        )
+        .text()
+        .to_string());
+    }
     let mut note = Html::new();
     if !crate::user::setup_done(v.db)? && here != "/base/setup" && v.may(Role::Admin) {
         note = html!(

@@ -586,6 +586,7 @@ fn item(v: &Visit) -> Result<Answer> {
         mark: if open { level_mark(v, &r, score(&x, "rl", "ri")) } else { Mark(Look::Quiet, say!(v, "Đã đóng", "Closed")).html() },
         right: if may { link_button(&format!("/risk/edit/{id}"), &say!(v, "Sửa", "Change")) } else { Html::new() },
         body: html!("<div class=\"grid g3\"><div>{}</div><div>{}</div></div>", left, right),
+        ..Page::default()
     }))
 }
 

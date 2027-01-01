@@ -3,7 +3,7 @@
 use crate::{Lang, MINUTE, Module, Result, SECOND, db, demo, door, net, now, screen, user::Directory, wall};
 use axum::{
     Router,
-    extract::{ConnectInfo, Path, Request, State},
+    extract::{ConnectInfo, Path, Query, Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::{Next, from_fn_with_state},
     response::{IntoResponse, Response},
@@ -273,7 +273,7 @@ async fn file(State(app): State<Shared>, Path((build, file)): Path<(String, Stri
     ([(header::CACHE_CONTROL, keep)], typed(kind, body.clone())).into_response()
 }
 
-async fn data(State(app): State<Shared>, Path(address): Path<String>) -> Response {
+async fn data(State(app): State<Shared>, Path(address): Path<String>, Query(sent): Query<HashMap<String, String>>) -> Response {
     let asked = tokio::time::Instant::now();
     let found = blocking(&app, move |app| {
         let (db, at) = (app.db(), now());
@@ -281,7 +281,7 @@ async fn data(State(app): State<Shared>, Path(address): Path<String>) -> Respons
         let demo = demo::open(&db)?;
         let board = app.board(demo.as_ref().unwrap_or(&db), demo.is_some(), screen.lang, at)?;
         app.mark(&db, at, screen.id);
-        let mut body = board.for_screen(&app.modules, &screen, at, &app.files.build);
+        let mut body = board.for_screen(&app.modules, &screen, at, &app.files.build, sent.get("have").map_or("", String::as_str));
         body["demo"] = demo.is_some().into();
         Ok(Some(body))
     })

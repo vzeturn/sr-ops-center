@@ -16,7 +16,7 @@ Written before the code. The name in square brackets is the test that holds the 
 11. An order that closes a circle is refused, and harmless if it is in the data. [base: a_circle_is_refused_and_harmless_in_the_data]
 
 ## Wall pages
-12. No name, address or account of a device leaves the server on a TV address, in any state. [web: no_name_or_address_of_a_device_leaves_the_server_in_any_state]
+12. No address or account of a device leaves the server on a TV address, in any state; names only on the page "Map", not on "Map without the names of devices". [web: no_name_or_address_of_a_device_leaves_the_server_in_any_state]
 13. A withdrawn address is closed at the next request and says the same as an address that never existed. [web: a_withdrawn_address_says_the_same_as_one_that_never_existed]
 14. A TV address opens nothing else, and takes no writing request. [web: an_address_opens_nothing_else_and_takes_no_writing_request]
 15. Only the internal network gets an answer. The forwarded address counts only when it comes from IIS with the pairing secret, and only when it is the only header of its name. [web: only_the_internal_network_and_only_through_iis]
@@ -252,3 +252,12 @@ Written before the code. The name in square brackets is the test that holds the 
 198. Down only after two failures; incident and alert once, an answer to a question that was changed meanwhile is dropped, the end is told once. The incident and the message name the check and what is wrong. [probe: down_only_after_two_failures_and_the_end_is_told_once, its_words_reach_the_incident_and_the_message]
 199. A check is added, shown, tried now, changed and removed; a wrong address and a name twice are refused; nothing of it stays after removing. [probe: a_check_is_added_shown_changed_and_removed]
 200. While demo data is shown, adding and trying are refused; the demo shows a few made-up checks and the real file holds none. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind; the refusal is not tested]
+
+## Map, plan editor and signals
+201. A plan with a device outside its floor, two devices in one rack unit, a rack in a rack or an unknown device is refused with the name of what is wrong. [plan: a_wrong_plan_is_refused]
+202. Two people publish from the same plan: the second one is told and nothing is lost; every version can be read back. [plan: published_once_from_one_base_and_read_back]
+203. The draft of one person changed in two tabs: the older tab is told and saves nothing over it. [plan: a_draft_is_not_lost_to_another_tab]
+204. One switch takes what stands behind it along: one alarm with the cause, the place, the steps and what is cut off. [plan: one_alarm_for_a_fault_with_what_is_behind_it]
+205. Lost packets, delay, drops and the devices that went away in the same faults come from plain answers alone. [monitor: plain_answers_tell_loss_drops_and_company]
+206. The pages, scripts and styles of the map are served only to a signed-in person, the editor only to one who may work. [plan: served_at_its_addresses]
+207. Every function of the editor, the device list, the map and the TV map used in Chrome and Firefox: see [USE-TEST.md](USE-TEST.md).
