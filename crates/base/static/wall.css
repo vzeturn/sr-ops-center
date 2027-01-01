@@ -25,6 +25,7 @@ body[data-tone=none] .bars i:last-child{background:#8a97a3}body[data-tone=none] 
 #fig b{display:block;font-size:15rem;line-height:1;font-weight:750;letter-spacing:-.04em}
 #stage{padding:6rem 6rem 2rem 7rem;display:flex;flex-direction:column;min-width:0;transition:opacity .7s ease}
 #stage.out{opacity:0}
+#demo{background:#ffd166;color:#1a1300;border-radius:1rem;padding:.2rem 2rem;letter-spacing:.3rem}
 #foot{padding:0 6rem 0 7rem;display:flex;align-items:center;gap:3rem;font-size:3.6rem;color:var(--soft)}
 #pages{display:flex;gap:1.4rem;margin-left:auto}
 #pages i{width:4.6rem;height:.8rem;border-radius:.4rem;background:var(--none);overflow:hidden}

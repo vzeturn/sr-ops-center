@@ -2,6 +2,7 @@
 
 use crate::{
     Lang, Module, Result, db,
+    demo::{self, Demo},
     desk::{self, Act, Answer, Done, Fields, Page, Part, Refused, View, Visit},
     html,
     html::Html,
@@ -116,10 +117,16 @@ fn with(app: &App, ask: &Ask, change: bool, work: impl FnOnce(&Visit) -> Result<
     let db = app.desk();
     let Some(who) = who(&db, ask)? else { return Ok(door(app, ask)) };
     let kind = if change { crate::rusqlite::TransactionBehavior::Immediate } else { crate::rusqlite::TransactionBehavior::Deferred };
-    let tx = crate::rusqlite::Transaction::new_unchecked(&db, kind)?;
+    let shown = if demo::real(&ask.module, &ask.path) { None } else { demo::open(&db)? };
+    let state = match &shown {
+        Some(_) => Demo::Shown,
+        None if demo::on(&db)? => Demo::Behind,
+        None => Demo::Off,
+    };
+    let tx = crate::rusqlite::Transaction::new_unchecked(shown.as_ref().unwrap_or(&db), kind)?;
     let mut on = Vec::new();
     for m in &app.modules {
-        if db::module_on(&tx, m.id)? {
+        if db::module_on(&db, m.id)? {
             on.push(m);
         }
     }
@@ -132,6 +139,7 @@ fn with(app: &App, ask: &Ask, change: bool, work: impl FnOnce(&Visit) -> Result<
             sent: &ask.sent,
             found: &found,
             site: &ask.caller.site,
+            demo: state,
             modules: &on,
             every: &app.modules,
         };
@@ -230,10 +238,22 @@ fn change(app: &App, ask: &Ask) -> Result<Response> {
         if !v.may(act.need) {
             return refused(v, app, StatusCode::FORBIDDEN, v.lang.pick(MAY_NOT.0), ask);
         }
+        if demo::crossed(v) {
+            let text = (
+                "Dữ liệu demo vừa được bật hoặc tắt, nên chưa thay đổi gì. Hãy mở lại trang này.",
+                "Demo data was switched on or off meanwhile, so nothing was changed. Open this page again.",
+            );
+            return refused(v, app, StatusCode::CONFLICT, v.lang.pick(text), ask);
+        }
+        // The name and password of a real device do not belong into made-up data.
+        if v.demo == Demo::Shown && ask.module == "connect" {
+            let text = ("Đang là dữ liệu demo. Hãy tắt demo để kết nối thiết bị thật.", "This is demo data. Switch it off to connect real devices.");
+            return refused(v, app, StatusCode::UNPROCESSABLE_ENTITY, v.lang.pick(text), ask);
+        }
         match caught(|| (act.run)(v)) {
             Ok(Done::Go(to)) if ask.script => Ok(Json(crate::json!({"go": to})).into_response()),
             Ok(Done::Go(to)) => Ok(go(&to)),
-            Ok(Done::Show(p)) if ask.script => Ok(Json(crate::json!({"page": desk::inner(&p).text()})).into_response()),
+            Ok(Done::Show(p)) if ask.script => Ok(Json(crate::json!({"page": desk::inner(v, &p).text()})).into_response()),
             Ok(Done::Show(p)) => whole(v, app, &here, StatusCode::OK, &p),
             Err(e) => match e.downcast_ref::<Refused>() {
                 Some(r) => refused(v, app, StatusCode::UNPROCESSABLE_ENTITY, r.text(v.lang), ask),

@@ -64,6 +64,11 @@ Rules for a device sign-in: it is typed once, stored encrypted, and never shown,
 
 The service does all of this itself. Otherwise every customer would need a second machine only for Uptime Kuma, which is what the move to IIS is meant to avoid. Whoever has a Kuma keeps it: the existing client of kuma-dash becomes a connector.
 
+## Demo data
+An administrator switches it on in the settings. The service then makes a file `demo-….db` beside the real data, with the same tables, and plays a story in it: random devices fail, get slow or run out of toner and come back. The rules for faults and incidents are the real ones, only the answers of the devices are made up. Nothing is asked over the network, and the jobs that send alerts or read makers never run for this file.
+
+While it is on, the web program opens that file for pages and TV screens. Sign-in, roles, TV addresses, the log, the settings and the ways to alert always come from the real data. The real monitoring goes on and sends its alerts. A form that was opened on demo data is refused on real data and the other way round, because the numbers of devices are the same in both. Switched off, the file is deleted; after a day it is made anew.
+
 ## Database: SQLite, one file on the server
 
 | | SQLite (chosen) | Existing SQL Server |

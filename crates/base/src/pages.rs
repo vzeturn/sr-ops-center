@@ -56,6 +56,7 @@ pub const DESK: Part = Part {
         Act { path: "setting-save", need: Role::Admin, run: setting_save },
         Act { path: "logo-save", need: Role::Admin, run: brand::logo_save },
         Act { path: "module-switch", need: Role::Admin, run: module_switch },
+        Act { path: "demo-switch", need: Role::Admin, run: crate::demo::switch },
     ],
     search: Some(find_devices),
     settings: &[
@@ -205,11 +206,11 @@ fn own_todos(v: &Visit) -> Result<Vec<Todo>> {
             });
         }
     }
-    if let Some(at) =
-        v.db.query_row("SELECT MAX(at) FROM base_audit WHERE action='key.used' AND who IN ('Emergency key','Khóa khẩn cấp') AND at>?1", [v.now - 7 * DAY], |r| {
-            r.get::<_, Option<i64>>(0)
-        })?
-        && v.may(Role::Admin)
+    if let Some(at) = v.db.query_row(
+        "SELECT MAX(at) FROM base_audit WHERE action='key.used' AND who IN ('Emergency key','Khóa khẩn cấp') AND at>?1",
+        [v.now - 7 * DAY],
+        |r| r.get::<_, Option<i64>>(0),
+    )? && v.may(Role::Admin)
         && user::setup_done(v.db)?
     {
         let when = moment(v, at);
@@ -1384,6 +1385,8 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "key.refused" => ("khóa sai bị từ chối", "a wrong key was refused"),
         "setting.save" => ("đổi thiết lập", "changed a setting"),
         "module.on" => ("bật phần", "switched a part on"),
+        "demo.on" => ("bật dữ liệu demo", "switched demo data on"),
+        "demo.off" => ("tắt dữ liệu demo", "switched demo data off"),
         "module.off" => ("tắt phần", "switched a part off"),
         "incident.take" => ("nhận xử lý sự cố", "took the incident"),
         "incident.tell" => ("báo tuyến trên", "escalated it"),
@@ -1479,7 +1482,7 @@ fn settings(v: &Visit) -> Result<Answer> {
             ),
         ))
     };
-    let mut body = Html::new();
+    let mut body = crate::demo::switch_card(v);
     for (m, p) in v.parts().filter(|(_, p)| !p.settings.is_empty()) {
         body.push(card(v.lang.pick(m.name), p.settings.iter().map(one).collect::<Result<Html>>()?));
     }

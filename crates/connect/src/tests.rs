@@ -108,7 +108,18 @@ impl Device {
 fn visit<T>(db: &Connection, now: i64, id: Option<i64>, sent: &[(&str, &str)], run: impl FnOnce(&Visit) -> T) -> T {
     let sent = Fields(sent.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect());
     let who = Who { name: "admin".into(), role: Role::Admin, way: Way::Setup };
-    run(&Visit { c: Ctx { db, now, lang: Lang::En }, who: &who, me: None, id, sent: &sent, found: &Ok(None), site: "", modules: &[&MODULE], every: &[] })
+    run(&Visit {
+        c: Ctx { db, now, lang: Lang::En },
+        who: &who,
+        me: None,
+        id,
+        sent: &sent,
+        found: &Ok(None),
+        site: "",
+        demo: base::demo::Demo::Off,
+        modules: &[&MODULE],
+        every: &[],
+    })
 }
 
 fn act(db: &Connection, now: i64, path: &str, sent: &[(&str, &str)]) -> base::Result<Done> {

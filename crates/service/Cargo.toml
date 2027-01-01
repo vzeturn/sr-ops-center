@@ -9,6 +9,7 @@ base.workspace = true
 monitor.workspace = true
 alert.workspace = true
 connect.workspace = true
+demo.workspace = true
 incidents.workspace = true
 risk.workspace = true
 tokio.workspace = true

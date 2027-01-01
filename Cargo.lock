@@ -511,6 +511,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7eed2c4702fa172d1ce21078faa7c5203e69f5394d48cc436d25928394a867a2"
 
 [[package]]
+name = "demo"
+version = "1.2701.0"
+dependencies = [
+ "alert",
+ "base",
+ "connect",
+ "incidents",
+ "monitor",
+ "risk",
+ "tokio",
+]
+
+[[package]]
 name = "der"
 version = "0.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1972,6 +1985,7 @@ dependencies = [
  "alert",
  "base",
  "connect",
+ "demo",
  "incidents",
  "monitor",
  "risk",

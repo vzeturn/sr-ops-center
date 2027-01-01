@@ -6,6 +6,7 @@ mod auditor;
 mod brand;
 pub mod copy;
 pub mod db;
+pub mod demo;
 pub mod desk;
 mod door;
 pub mod html;

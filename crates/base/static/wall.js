@@ -90,6 +90,7 @@ const wall = (() => {
 
   function live() {
     const ms = now(), s = Math.max(0, Math.round(age() / 1000)), shows = scene(), known = data && !closed && data.seen !== null && (shows.old || shows.kind !== 'empty');
+    $('demo').hidden = !(data && data.demo);
     $('time').textContent = data ? hm(ms) : '';
     const old = known && age() > data.limit;
     $('age').textContent = (pause ? t.pause : '') + (!known ? '' : old ? (s < 120 ? t.ago(s) : s < Infinity ? t.old(Math.round(s / 60)) : t.odd) : s < 2 ? t.fresh : t.ago(s));
