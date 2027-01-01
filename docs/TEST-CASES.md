@@ -60,8 +60,8 @@ Written before the code. The name in square brackets is the test that holds the 
 45. Without a role nothing of the working pages is seen: no name, no count, no menu; a call is refused at the server too. A TV address opens no working page.
 46. A role comes from a Windows group or a single account, by its SID and not by its name. The highest role counts. A role that was taken back ends with the next click.
 47. Reader sees, operator works, administrator arranges. Every page and every call is tried with every role; one that names no role does not build.
-48. Before "Hoàn tất cài đặt" the setup code of the server or an administrator of the server opens everything; afterwards the code is dead. A new code replaces the old one, a code older than seven days is dead.
-49. "Hoàn tất cài đặt" needs an administrator from Windows and an emergency key that was typed back. What is missing is named.
+48. Before "Finish the setup" the setup code of the server or an administrator of the server opens everything; afterwards the code is dead. A new code replaces the old one, a code older than seven days is dead.
+49. "Finish the setup" needs an administrator from Windows and an emergency key that was typed back. What is missing is named.
 50. The last administrator cannot be removed, and nobody can take the role from himself by accident. On the server a new emergency key can always be made; the old one and its open sessions end at once.
 51. The emergency key is made by the product, shown once, stored only as a digest. Each use, each refusal is in the audit log; refusals fill it with one line a minute at most.
 52. A session of the emergency key ends after 30 minutes without use and after 8 hours. Its cookie cannot be read by a script and is not sent from other sites.

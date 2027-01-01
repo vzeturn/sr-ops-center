@@ -109,7 +109,7 @@ Every module is a crate that hands the base one description: name, menu entry, p
 ## Sign-in and rights
 - Windows sign-in through IIS. A role (administrator, operator, reader) is given to existing Windows groups, local groups of the server or single accounts, so no new group is needed; every page and call is checked at the server.
 - One local emergency administrator for the day the domain is down. The last administrator cannot be removed.
-- During setup nothing is locked. The strict rules begin with "Hoàn tất cài đặt".
+- During setup nothing is locked. The strict rules begin with "Finish the setup".
 
 ## For the security team
 

@@ -110,13 +110,13 @@ fn take(db: &Connection, old: &Connection, now: i64) -> Result<Vec<Count>> {
             )
         };
         if !owner.is_empty() && owner != who {
-            write(at, &format!("Người phụ trách / in charge: {owner}"))?;
+            write(at, &format!("In charge: {owner}"))?;
         }
         if !w.note.trim().is_empty() {
             write(at, w.note.trim())?;
         }
         if let (true, Some(t)) = (w.guessed, w.ended) {
-            write(t, "Giờ kết thúc là ước lượng / the end is an estimate")?;
+            write(t, "The end is an estimate")?;
         }
         let device: Vec<i64> = db
             .prepare_cached("SELECT id FROM base_asset WHERE removed IS NULL AND name=?1 COLLATE NOCASE LIMIT 2")?

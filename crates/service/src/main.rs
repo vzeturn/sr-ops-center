@@ -12,7 +12,7 @@ fn modules() -> Vec<base::Module> {
 }
 
 const HELP: &str = "sr-ops-service run                                 works until Ctrl+C
-sr-ops-service screen add NAME [vi|en] [SECONDS]   makes a TV screen and shows its address once
+sr-ops-service screen add NAME [en|vi] [SECONDS]   makes a TV screen and shows its address once
 sr-ops-service screen withdraw NUMBER              closes the address of a screen
 sr-ops-service screen list
 sr-ops-service old FILE [go]                       takes over the data of kuma-dash or grc-dashboard; without the word go it only looks
@@ -70,7 +70,7 @@ fn main() -> Result<()> {
                 &file,
                 now(),
                 "server console",
-                &screen::Wish { name, lang: Lang::parse(more.first().unwrap_or(&"vi")), pages: &[], pin: None, seconds },
+                &screen::Wish { name, lang: Lang::parse(more.first().unwrap_or(&"en")), pages: &[], pin: None, seconds },
             )?;
             println!("screen {id}: /tv/{address}");
             Ok(())

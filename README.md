@@ -33,7 +33,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | A copy of the data every night, a second one on another machine, and the way back | works |
 | Installer for Windows Server 2022 and 2025 with IIS: install, update with a way back, remove | works, no signed package yet |
 
-Everything is in Vietnamese and English.
+Every page starts in English. Vietnamese can be chosen for each person, TV screen and alert.
 
 ## Try it
 Built and tested with Rust 1.100. This makes example data, without network, and shows it on port 3274:

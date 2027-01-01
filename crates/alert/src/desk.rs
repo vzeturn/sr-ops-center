@@ -421,7 +421,7 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
             w.map_or("", |w| &w.name),
             &say!(v, "Ví dụ: Nhóm trực IT.", "For example: IT on duty.")
         ),
-        choice("lang", &say!(v, "Ngôn ngữ của tin", "Language of the message"), lang, [("vi".into(), "Tiếng Việt"), ("en".into(), "English")]),
+        choice("lang", &say!(v, "Ngôn ngữ của tin", "Language of the message"), lang, [("en".into(), "English"), ("vi".into(), "Tiếng Việt")]),
         say!(v, "Nội dung", "Content"),
         if k.id == SNOW {
             Html::new()

@@ -58,7 +58,7 @@ const NB: char = '\u{a0}';
 
 impl Lang {
     pub fn parse(s: &str) -> Lang {
-        if s == "en" { Lang::En } else { Lang::Vi }
+        if s == "vi" { Lang::Vi } else { Lang::En }
     }
     pub fn code(self) -> &'static str {
         match self {
