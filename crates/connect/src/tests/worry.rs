@@ -146,6 +146,60 @@ fn the_second_failed_disk_of_a_storage_is_major() {
 }
 
 #[test]
+fn what_is_major_is_told_again_when_it_was_gone_for_two_readings_and_comes_back() {
+    let mut db = with_way();
+    let t = 1_000_000_000;
+    let test = json!({"what": "battery_test", "name": "", "n": null, "bad": true});
+    let power = json!({"what": "on_battery", "name": "", "n": null, "bad": true});
+    let low = json!({"what": "battery_low", "name": "", "n": null, "bad": true});
+    let mut read = |n: i64, notes: Value| step(&mut db, t + n * EVERY, device("UPS-1", "ups", notes));
+    read(0, json!([test, low]));
+    assert_eq!(read(1, json!([test, low])).len(), 1);
+    assert_eq!(read(2, json!([test, low, power])).len(), 2);
+    // Gone for one reading each time: flapping, however often.
+    for n in [3, 5, 7, 9] {
+        assert_eq!(read(n, json!([test])).len(), 2);
+        assert_eq!(read(n + 1, json!([test, power])).len(), 2);
+    }
+    // Gone for two readings: the second power loss is told at once, and once.
+    assert_eq!(read(11, json!([test])).len(), 2);
+    assert_eq!(read(12, json!([test])).len(), 2);
+    let all = read(13, json!([test, power]));
+    assert_eq!((all.len(), &all[2]), (3, &("more".into(), 2, "UPS-1: Đang chạy bằng pin, Tự kiểm tra pin không đạt".into())));
+    assert_eq!(read(14, json!([test, power])).len(), 3);
+    // What is not major stays told, however long it was gone.
+    read(15, json!([test, power, low]));
+    assert_eq!(read(16, json!([test, power, low])).len(), 3);
+}
+
+#[test]
+fn a_failed_disk_that_was_gone_and_comes_back_is_told_again() {
+    let mut db = with_way();
+    let t = 1_000_000_000;
+    let part = |name: &str, part: &str| json!({"what": "part", "name": name, "n": null, "bad": true, "part": part});
+    let (one, two, fan) = (part("Disk 1", "disk"), part("Disk 2", "disk"), part("Fan", "fan"));
+    let mut read = |n: i64, notes: Value| step(&mut db, t + n * EVERY, device("NAS-1", "storage", notes));
+    read(0, json!([one, fan]));
+    assert_eq!(read(1, json!([one, fan])).len(), 1);
+    // One disk, not major, but a disk: at its second reading, as at the beginning.
+    read(2, json!([fan]));
+    read(3, json!([fan]));
+    assert_eq!(read(4, json!([one, fan])).len(), 1);
+    let all = read(5, json!([one, fan]));
+    assert_eq!((all.len(), &all[1]), (2, &("more".into(), 3, "NAS-1: Disk 1 có lỗi, Fan có lỗi".into())));
+    // The second disk fails, goes and comes back: each time one message, and a fan that returns says nothing.
+    read(6, json!([one, two]));
+    assert_eq!(read(7, json!([one, two])).len(), 3);
+    read(8, json!([one]));
+    read(9, json!([one]));
+    read(10, json!([one, two, fan]));
+    let all = read(11, json!([one, two, fan]));
+    assert_eq!((all.len(), all[3].0.as_str(), all[3].1), (4, "more", 2));
+    assert!(all[3].2.starts_with("NAS-1: Disk 2 có lỗi, "), "{}", all[3].2);
+    assert_eq!(read(12, json!([one, two, fan])).len(), 4);
+}
+
+#[test]
 fn a_fault_that_was_open_before_the_update_only_tells_what_is_major() {
     let mut db = with_way();
     let t = 1_000_000_000;
