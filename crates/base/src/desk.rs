@@ -77,12 +77,16 @@ pub enum Answer {
     /// Another page is the right one.
     Go(String),
     Missing,
+    /// For a script of a page.
+    Json(crate::Value),
 }
 
 pub enum Done {
     Go(String),
     /// Something that can be seen only now.
     Show(Page),
+    /// For a script of a page.
+    Json(crate::Value),
 }
 
 #[derive(Default)]
@@ -424,6 +428,11 @@ pub fn moment(c: &Ctx, at: i64) -> String {
 }
 
 /// The menu: the pages of the base around those of the modules.
+/// The view without a path is the page of its module.
+pub(crate) fn address(module: &str, path: &str) -> String {
+    if path.is_empty() { format!("/{module}") } else { format!("/{module}/{path}") }
+}
+
 fn menu(v: &Visit, here: &str) -> Html {
     let entry = |to: &str, name: &str| {
         let on = if to == here { html!(" class=\"on\" aria-current=\"page\"") } else { Html::new() };
@@ -433,7 +442,7 @@ fn menu(v: &Visit, here: &str) -> Html {
         views
             .iter()
             .filter(|w| v.may(w.need) && (w.need == Role::Admin || matches!(w.path, "log" | "auditor")) == system)
-            .filter_map(|w| Some(entry(&format!("/{module}/{}", w.path), v.lang.pick(w.menu?))))
+            .filter_map(|w| Some(entry(&address(module, w.path), v.lang.pick(w.menu?))))
             .collect()
     };
     let base = crate::pages::DESK.views;

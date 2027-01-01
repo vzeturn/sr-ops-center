@@ -30,7 +30,8 @@ A wall page never carries the name, the address or an account of a device, the t
 ## The working pages
 `desk: Some(Part { … })`. The frame, the menu, the sign-in, the refusal texts and the check of the origin belong to the base.
 - `views` are pages, `acts` are changes. Each names the role it needs; `crates/web/tests/desk.rs` calls every one of them as every role. A path is `/<id>/<path>`, a number behind it is `v.id`.
-- A view answers with a page, a file, another address or "not there". An act runs in one transaction: with an error nothing of it stays. A refusal for the person is `refuse(vi, en)`.
+- A view answers with a page, a file, another address, "not there" or JSON for a script of its page; an act may answer with JSON too (`crates/plan`). The view with the path `""` is `/<id>`.
+- An act runs in one transaction: with an error nothing of it stays. A refusal for the person is `refuse(vi, en)`.
 - `todo`, `figures`, `marks`, `about` and `search` are its share of the overview, of the list of devices, of the page of a device and of the search.
 - `settings` stand on the common page of settings, each with its check.
 - Every change writes `db::audit` with who, what, on what and the old and the new value.

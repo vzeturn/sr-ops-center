@@ -21,6 +21,7 @@ incidents = { path = "crates/incidents" }
 risk = { path = "crates/risk" }
 probe = { path = "crates/probe" }
 alert = { path = "crates/alert" }
+plan = { path = "crates/plan" }
 connect = { path = "crates/connect" }
 demo = { path = "crates/demo" }
 sheet = { path = "crates/sheet" }

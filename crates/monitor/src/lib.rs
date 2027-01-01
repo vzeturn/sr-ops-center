@@ -7,6 +7,7 @@ mod fault;
 mod figures;
 mod find;
 mod find_desk;
+mod live;
 mod map;
 mod old;
 mod pages;
@@ -15,6 +16,8 @@ mod track;
 mod trend;
 
 pub use engine::Pretend;
+pub use figures::Mark;
+pub use live::{Live, Silent, live};
 
 use base::{
     HOUR, MINUTE, Module,

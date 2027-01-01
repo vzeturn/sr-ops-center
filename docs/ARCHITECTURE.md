@@ -106,6 +106,7 @@ Every module is a crate that hands the base one description: name, menu entry, p
 - **Switched off:** no menu entry, no pages, no jobs. The data stays.
 - **Fault in a module:** a page answers with an error in its own frame, a job is stopped and tried again later with growing pauses, and the overview says which module is not well. A crash of a whole program is caught by IIS or by the service control manager.
 - **Tables:** a module writes only its own tables, whose names start with its own name, and points to assets by their id.
+- **Plan (`crates/plan`):** the map as one JSON document with numbered versions and a draft per person; the extra settings of devices stand in its own tables, what is in front of a device stays with the base.
 - **Proof:** the tests contain a third, tiny module. If adding it needs a change in the base, the test fails.
 
 ## Checks of services

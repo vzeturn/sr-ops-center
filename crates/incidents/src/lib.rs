@@ -4,6 +4,8 @@ mod desk;
 mod old;
 mod pages;
 
+pub use pages::steps;
+
 use base::{
     Ctx, MINUTE, Module, Result, SECOND, db,
     job::{self, Event, Job, Work},
@@ -244,6 +246,15 @@ pub fn tell(db: &Connection, now: i64, who: &str, id: i64) -> Result<bool> {
         db::audit(db, now, who, "incident.tell", &format!("incident:{id}"), "")?;
     }
     Ok(done)
+}
+
+/// Title ("" when nobody wrote one) and who took the incident of the fault `reference`.
+pub fn of_fault(db: &Connection, reference: &str) -> Result<Option<(String, Option<String>)>> {
+    let found =
+        db.query_row("SELECT title,taken_by FROM incidents_case WHERE ref=COALESCE((SELECT joined FROM incidents_case WHERE ref=?1),?1)", [reference], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        });
+    Ok(found.optional()?)
 }
 
 #[derive(Clone, Debug)]

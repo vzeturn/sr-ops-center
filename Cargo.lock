@@ -519,6 +519,7 @@ dependencies = [
  "connect",
  "incidents",
  "monitor",
+ "plan",
  "probe",
  "risk",
  "tokio",
@@ -1469,6 +1470,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "plan"
+version = "1.2701.2"
+dependencies = [
+ "axum",
+ "base",
+ "incidents",
+ "monitor",
+ "serde",
+ "tokio",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2023,6 +2036,7 @@ dependencies = [
  "demo",
  "incidents",
  "monitor",
+ "plan",
  "probe",
  "risk",
  "tokio",
@@ -2039,6 +2053,7 @@ dependencies = [
  "connect",
  "incidents",
  "monitor",
+ "plan",
  "probe",
  "risk",
  "tokio",

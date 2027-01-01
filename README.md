@@ -23,6 +23,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Devices read with an account that only reads: UniFi, MikroTik, TP-Link Omada, Cisco Meraki, Home Assistant; by SNMP 1, 2c and 3 printers, UPS, storage, switches and the own tables of Cisco, HP, FortiGate, Aruba Instant, Ruckus, Synology, QNAP and APC | works; proven against simulators, not yet on a real device of any maker |
 | Maintenance planned ahead for many devices, a pause for one, an own pace of asking for the few that need it | works |
 | A map of the network that shows where a loss begins and what it takes with it | works |
+| Plan of buildings, floors, rooms and racks with the place of each device, published as versions, with the live state for it | server side works; the drawing and the editor are still to come |
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
 | Find devices in a range of the own network and take in the ticked ones | new, tried in tests only |
 | Incidents from faults and by hand, four levels with limits, handed to a person, with steps and solutions; a list for Excel by month | works |
