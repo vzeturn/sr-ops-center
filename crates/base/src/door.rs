@@ -246,6 +246,11 @@ fn change(app: &App, ask: &Ask) -> Result<Response> {
             );
             return refused(v, app, StatusCode::CONFLICT, v.lang.pick(text), ask);
         }
+        // A real service does not belong among made-up ones, which nobody asks.
+        if v.demo == Demo::Shown && ask.module == "probe" {
+            let text = ("Đang là dữ liệu demo. Hãy tắt demo để kiểm tra dịch vụ thật.", "This is demo data. Switch it off to check real services.");
+            return refused(v, app, StatusCode::UNPROCESSABLE_ENTITY, v.lang.pick(text), ask);
+        }
         // The name and password of a real device do not belong into made-up data.
         if v.demo == Demo::Shown && ask.module == "connect" {
             let text = ("Đang là dữ liệu demo. Hãy tắt demo để kết nối thiết bị thật.", "This is demo data. Switch it off to connect real devices.");

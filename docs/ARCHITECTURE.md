@@ -108,6 +108,13 @@ Every module is a crate that hands the base one description: name, menu entry, p
 - **Tables:** a module writes only its own tables, whose names start with its own name, and points to assets by their id.
 - **Proof:** the tests contain a third, tiny module. If adding it needs a change in the base, the test fails.
 
+## Checks of services
+The module `probe` asks whether a service answers, not only whether a machine is on: a web page (status, and a text in the first 256 KB), the port of a program, a DNS name (A, AAAA, MX, TXT, at the system's name server or a given one) and a certificate. An https page and a certificate check note the day the certificate ends: a warning 30 days before; 7 days before, after it or for another name it counts as failed. A certificate of an own authority passes only where that is ticked; date and name still count.
+
+- One job of the service asks each check on its own time (30 seconds to a day), at most 32 side by side, with 10 seconds of patience and no lock on the database while it waits. The web program never asks anything; "Test now" only leaves a wish.
+- Down only after two failures, the second 10 seconds after the first. Then it writes `fault.began` with its own words (`what`, `first`), so incidents and alerts work as for devices; `fault.ended` when it answers again, or when the check is changed, switched off or removed.
+- No body or header of a page is kept. At most 5 redirects, none from https to http. Link-local addresses (the keys of a cloud machine) and loopback are refused after the name was resolved. Only an administrator says what is asked.
+
 ## Tickets in ServiceNow
 - One way to alert is ServiceNow, by its Table API (`incident`), with an account or OAuth client credentials. Its messages wait in the same list as the others and go out by a job of their own, so a ticket waits while ServiceNow is away and no mail waits for ServiceNow. Each ticket waits on its own; only a server that does not answer or a refused sign-in stops them all.
 - One incident is one ticket. It is made with a mark in `correlation_id` and looked for by that mark before anything is made, so a lost answer makes no second one. After an answer that did not come it is only looked for during three minutes, because ServiceNow may still be making it; after that it is made again only if the ticket before it came back with its mark, otherwise a person has to look and press the button. Once its id is known, the ticket is found by that. The mark never changes, also when faults are joined. A note may stand twice in a ticket when the answer to it was lost.
@@ -127,7 +134,7 @@ Every module is a crate that hands the base one description: name, menu entry, p
 | Folders | Program folder: read only. Data folder: only this account and administrators |
 | Incoming | 443 with the host name, or 3274. If the port is taken, the installer names the program and offers another |
 | Between IIS and the program | 127.0.0.1 only, with a pairing secret that is new at every start |
-| Outgoing | Only the watched devices, the cloud of a maker whose key an administrator entered, and the mail server, Teams, Telegram, webhook or ServiceNow that an administrator entered. Nothing else calls the internet. A message names the area, the number of devices and the time; names of devices only if that was chosen |
+| Outgoing | Only the watched devices, the cloud of a maker whose key an administrator entered, the services that an administrator entered as checks with the name servers they are asked at, and the mail server, Teams, Telegram, webhook or ServiceNow that an administrator entered. Nothing else calls the internet. A message names the area, the number of devices and the time; names of devices only if that was chosen |
 | Passwords and tokens for alerts | Sealed by Windows for this server (DPAPI, key of the machine) in the data folder, which only the accounts of the product and administrators open. Never shown again, not in the log and not in an error. A copy of the data on another server cannot read them |
 | Watched systems | Read only in the first releases |
 | Logs | Files in the data folder for operation (`log`), what the service manager and IIS report in the Windows Event Log; the audit log in the product for who did what |

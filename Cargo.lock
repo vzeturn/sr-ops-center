@@ -519,6 +519,7 @@ dependencies = [
  "connect",
  "incidents",
  "monitor",
+ "probe",
  "risk",
  "tokio",
 ]
@@ -1492,6 +1493,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe"
+version = "1.2701.1"
+dependencies = [
+ "alert",
+ "aws-lc-rs",
+ "base",
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "incidents",
+ "rcgen",
+ "rustls-platform-verifier",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2001,6 +2023,7 @@ dependencies = [
  "demo",
  "incidents",
  "monitor",
+ "probe",
  "risk",
  "tokio",
  "windows-sys 0.61.2",
@@ -2016,6 +2039,7 @@ dependencies = [
  "connect",
  "incidents",
  "monitor",
+ "probe",
  "risk",
  "tokio",
  "windows-sys 0.61.2",

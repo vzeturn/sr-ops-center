@@ -19,6 +19,7 @@ base = { path = "crates/base" }
 monitor = { path = "crates/monitor" }
 incidents = { path = "crates/incidents" }
 risk = { path = "crates/risk" }
+probe = { path = "crates/probe" }
 alert = { path = "crates/alert" }
 connect = { path = "crates/connect" }
 demo = { path = "crates/demo" }
