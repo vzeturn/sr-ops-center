@@ -81,14 +81,15 @@
     var on = ED.s.doc.places;
     Object.keys(on).forEach(function (r) { if (on[r].floor === ED.fid && idx[r].type === 'rack' && Math.abs(on[r].x - x) <= Math.max(.5, 16 / ED.cam.z) && Math.abs(on[r].y - y) <= Math.max(.6, 20 / ED.cam.z)) rack = r; });
     var s = ED.s, fail = null;
-    ids.forEach(function (id, i) {
+    var spots = ids.length > 1 ? around(h.b, x, y, ids.length) : null;
+    ids.forEach(function (id) {
       var d = idx[id], place;
       if (rack && ids.indexOf(rack) < 0 && T[d.type].rackable) {
         var sl = P.slot(s, id, rack, 1, 'front'); if (!sl) { fail = 'No room left in ' + idx[rack].name + ' for ' + d.name + '.'; return; }
         place = { rack: rack, u: sl.u, side: sl.side };
       } else {
         if (!T[d.type].floor) { fail = d.name + ' stands in a rack. Drop it on a rack.'; return; }
-        var px = half(x + i * 1.5), py = half(y);
+        var at = spots ? spots.shift() : [x, y], px = half(at[0]), py = half(at[1]);
         place = { floor: ED.fid, x: Math.max(.5, Math.min(h.b.w - .5, px)), y: Math.max(.5, Math.min(h.b.d - .5, py)) };
       }
       places[id] = place; s = P.op.place(s, one(id, place));
@@ -104,6 +105,21 @@
     }
   };
   function one(id, p) { var o = {}; o[id] = p; return o; }
+  /* n places near a point, inside the walls and next to what stands there, in reading order */
+  function around(b, x, y, n) {
+    var used = Object.keys(ED.s.doc.places).map(function (k) { return ED.s.doc.places[k]; }).filter(function (p) { return p.floor === ED.fid; });
+    for (var step = 2; ; step -= .5) {
+      var all = [];
+      for (var v = half(y) % step || step; v <= b.d - .5; v += step) for (var u = half(x) % step || step; u <= b.w - .5; u += step) {
+        if (step <= .5 || !used.some(function (p) { return Math.abs(p.x - u) < step * .7 && Math.abs(p.y - v) < step * .7; })) all.push([u, v]);
+      }
+      if (all.length >= n || step <= .5) break;
+    }
+    var far = function (p) { return Math.max(Math.abs(p[0] - x) / 2, Math.abs(p[1] - y)); };
+    all = all.sort(function (p, q) { return far(p) - far(q) || q[1] - p[1] || p[0] - q[0]; });
+    while (all.length < n) all = all.concat(all);
+    return all.slice(0, n).sort(function (p, q) { return q[1] - p[1] || p[0] - q[0]; });
+  }
 
   function selectedItems() { return ED.sel.map(byId).filter(Boolean); }
   function moved(it, dx, dy) { var p = { x: mm(it.x + dx), y: mm(it.y + dy) }; if (it.pts) p.pts = it.pts.map(function (q) { return [mm(q[0] + dx), mm(q[1] + dy)]; }); return p; }

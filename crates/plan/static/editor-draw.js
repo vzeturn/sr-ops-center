@@ -86,6 +86,7 @@
       var size = d > 44 && !q.pts && w > 90 ? num(q.w) + ' × ' + num(q.d) + ' m · ' + Math.round(q.w * q.d) + ' m²' : '', sw = size ? wide(size, '500 11px') + 8 : 0;
       var y = top, low = Y(q.y) - (size ? 24 : 8);
       if (hit([x - 4, top - 13, x - 4 + tw, top + 4], taken) && low > top && !hit([x - 4, low - 13, x - 4 + tw, low + 4], taken)) y = low;
+      for (var right = X(q.x + q.w) - tw - 3, to = x; y === top && to < right; to += 12) if (!hit([to - 4, top - 13, to - 4 + tw, top + 4], taken)) { x = to; break; }
       var h = '<rect class="under" x="' + (x - 4) + '" y="' + (y - 13) + '" width="' + tw + '" height="17"/>' + txt(x, y, label, 'rname');
       if (size && (sel || !hit([x - 4, y + 4, x - 4 + sw, y + 20], taken))) h += '<rect class="under" x="' + (x - 4) + '" y="' + (y + 4) + '" width="' + sw + '" height="16"/>' + txt(x, y + 16, size, 'rsize');
       return h;

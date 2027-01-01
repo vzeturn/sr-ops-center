@@ -8,7 +8,7 @@
   var INDOOR = { office: 1, meeting: 1, corridor: 1, server: 1 };
   function inside(p, x, y) { var i, j, c = false; for (i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; return c; }
   function box(x, y, w, d) { return [[x, y], [x + w, y], [x + w, y + d], [x, y + d]]; }
-  function clock(minAgo) { var d = new Date(Date.now() - minAgo * 60000); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  function clock(minAgo, at) { var d = new Date(at || Date.now() - minAgo * 60000); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   var RW = 3.2, RD = 3.6, NOROOM = '-';
 
   /* ---- build ---- */
@@ -85,13 +85,13 @@
   }
 
   var acked = {}, alarms = {}, open = [], STATE = { lost: 'unk', paused: 'off' };
-  function minutes(at) { return Math.max(0, Math.round((window.LIVE.at - at) / 60000)); }
+  function minutes(at) { return Math.max(0, Math.floor((window.LIVE.at - at) / 60000)); }
   /* what the server said last: one alarm for each cause, a word for each device that is measured */
   function take() {
     alarms = {}; Object.keys(acked).forEach(function (k) { delete acked[k]; });
     open = (window.LIVE.alarms || []).map(function (a) {
       var n = (a.lost || []).length;
-      alarms[a.id] = { key: a.id, sev: a.sev || 'crit', target: a.device, short: a.title, what: a.title, since: minutes(a.since), incident: a.incident || null,
+      alarms[a.id] = { key: a.id, sev: a.sev || 'crit', target: a.device, short: a.title, what: a.title, since: minutes(a.since), began: a.since, incident: a.incident || null,
         impact: typeof a.impact === 'string' ? a.impact : (n ? n + (n > 1 ? ' devices' : ' device') + ' behind it cannot be reached.' : ''), cause: a.cause || '', steps: a.steps || [], owner: a.owner || '', affected: a.lost || [] };
       if (a.ack) acked[a.id] = a.ack;
       return a.id;

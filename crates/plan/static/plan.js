@@ -117,7 +117,7 @@
   function named(v, text) { if (v !== undefined && !String(v).trim()) throw new Error(text); }
   Plan.SPARE = .3; /* a wall may stand this far over the edge */
   /* an item inside the building: first moved, then cut */
-  function keep(it, b) {
+  function within(it, b) {
     var g = Plan.SPARE, far = [b.w + g, b.d + g];
     if (it.pts) {
       var bx = box(it.pts), dx = Math.max(-g - bx.x, Math.min(0, far[0] - bx.x - bx.w)), dy = Math.max(-g - bx.y, Math.min(0, far[1] - bx.y - bx.d));
@@ -205,7 +205,7 @@
     var ids = [];
     var n = ch(s, function (n) {
       var h = Plan.floor(n.doc, fid), f = h.f;
-      ['rooms', 'things'].forEach(function (k) { (items[k] || []).forEach(function (it) { var c = copy(it); keep(c, h.b); c.id = uid(k === 'rooms' ? 'room' : 'thing'); ids.push(c.id); f[k].push(c); }); });
+      ['rooms', 'things'].forEach(function (k) { (items[k] || []).forEach(function (it) { var c = copy(it); within(c, h.b); c.id = uid(k === 'rooms' ? 'room' : 'thing'); ids.push(c.id); f[k].push(c); }); });
     });
     n.added = ids; return n;
   };
@@ -216,7 +216,7 @@
         var p = patches[it.id]; if (!p) return;
         if (f.rooms.indexOf(it) >= 0) named(p.name, 'A room needs a name.');
         num(p.w, .1, 500, 'Width in metres'); num(p.d, .1, 500, 'Depth in metres'); num(p.x, -5000, 5000, 'Left'); num(p.y, -5000, 5000, 'Front');
-        Object.assign(it, p); if (p.x !== undefined || p.y !== undefined || p.w || p.d || p.pts) keep(it, h.b);
+        Object.assign(it, p); if (p.x !== undefined || p.y !== undefined || p.w || p.d || p.pts) within(it, h.b);
       });
     });
   };

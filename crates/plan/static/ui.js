@@ -20,7 +20,7 @@
     if (M.vmById[a.target]) out += ', on ' + d.name;
     return out;
   };
-  U.ago = function (min) { return min < 60 ? min + ' min ago' : Math.floor(min / 60) + ' h ' + (min % 60) + ' min ago'; };
+  U.ago = function (min) { return min < 1 ? 'just now' : min < 60 ? min + ' min ago' : Math.floor(min / 60) + ' h ' + (min % 60) + ' min ago'; };
   U.count = function (list) {
     var c = 0, w = 0, k = 0; list.forEach(function (a) { if (M.acked[a.key]) k++; else if (a.sev === 'crit') c++; else w++; });
     if (!c && !w) return k ? { st: 'ack', text: k + ' acknowledged' } : { st: 'ok', text: 'All systems normal' };

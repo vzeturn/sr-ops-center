@@ -1,0 +1,32 @@
+# Thêm thiết bị của bạn, mỗi loại một cái
+
+[English](DEVICES.md)
+
+Có hai bước, bước thứ hai có thể bỏ qua:
+
+1. **Khai thiết bị: tên và địa chỉ.** Từ lúc đó thiết bị được hỏi mỗi phút: còn hay mất, tỷ lệ mất gói, thời gian trả lời so với bình thường, số lần rớt, và thiết bị nào hay rớt cùng lúc. Thiết bị chỉ ping được thì chỉ cần bước này.
+2. **Tài khoản chỉ đọc.** Khi có, phần mềm đọc thêm bên trong: mực, pin, ổ đĩa, cổng mạng. Chỉ gõ tài khoản trong trang **Device connections**. Tài khoản được lưu mã hóa và không bao giờ hiện lại. Phần mềm không thay đổi gì trên thiết bị.
+
+## Bước 1, giống nhau cho mọi loại
+| Cách | Ở đâu |
+|---|---|
+| Tự tìm | **Find devices**: gõ dải mạng của mình, đánh dấu thiết bị muốn nhận |
+| Cả danh sách | **Edit the map** > **Device list** > **Take in a list (CSV)**. Dòng đầu: `name,type,address,maker,model` |
+| Từng cái | **Edit the map** > **Device list** > **Register a device** |
+
+Sau đó kéo thiết bị từ **Not on the map** vào đúng chỗ trên tầng hoặc vào tủ rack, rồi bấm **Publish**.
+
+## Bước 2, theo từng loại
+| Loại | Làm trên thiết bị hoặc bộ điều khiển | Chọn trong **Device connections** | Sẽ thấy thêm |
+|---|---|---|---|
+| Switch, router, tường lửa | Người dùng SNMP 3 chỉ đọc, mức authPriv. Không có bản 3: community chỉ đọc, không dùng "public", chỉ cho máy chủ này hỏi | **SNMP 3** hoặc **SNMP 2c / 1**. MikroTik dùng RouterOS 7: **MikroTik** | Từng cổng và tốc độ, CPU, bộ nhớ, model, firmware |
+| Wi-Fi có bộ điều khiển | Tài khoản chỉ xem trên bộ điều khiển và API key của nó. Một tài khoản cho tất cả AP | **UniFi Network**, **TP-Link Omada**, **Cisco Meraki**. Aruba Instant và Ruckus: **SNMP** | Trạng thái từng AP, số máy đang dùng, model, firmware |
+| Máy in mạng | SNMP chỉ đọc, bật trong trang web của máy in | **SNMP 3** hoặc **SNMP 2c / 1**; một kết nối nhận nhiều địa chỉ, ví dụ `192.0.2.40-60` | Mực, trống, giấy, số trang, lỗi |
+| UPS | SNMP chỉ đọc, bật trong card mạng của UPS | **SNMP 3** hoặc **SNMP 2c / 1** | Pin, tải, số phút còn lại, đang chạy bằng pin |
+| NAS | SNMP chỉ đọc, bật trong bảng điều khiển của NAS | **SNMP 3** hoặc **SNMP 2c / 1** | Dung lượng từng ổ, CPU, bộ nhớ |
+| Máy chủ | Dịch vụ SNMP chỉ đọc | **SNMP 3** hoặc **SNMP 2c / 1** | CPU, bộ nhớ, dung lượng từng ổ |
+
+Trang của mỗi loại chỉ rõ phải bấm gì trên thiết bị. Lưu xong thì bấm **Test connection**: trang báo tài khoản có được nhận không và đọc được gì.
+
+## Đã thử trên cái gì
+Tất cả đã thử với thiết bị giả lập và câu trả lời ghi sẵn. **Chưa loại nào được thử trên thiết bị thật hoặc tài khoản thật.** Trang của từng loại cũng ghi như vậy. Nếu thiết bị nào đọc sai, bản đồ vẫn cho biết nó còn trả lời hay không.

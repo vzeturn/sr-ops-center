@@ -36,7 +36,7 @@
     var l = alarms(), s = M.summary();
     $('side').innerHTML = '<h2>Open alarms: ' + l.length + '</h2>' + (l.length ? '<ul class="inc">' + l.map(function (a) {
       var v = U.sev(a), first = a.steps.filter(function (x) { return x.state !== 'done'; })[0];
-      return '<li><button type="button" data-inc="' + esc(a.key) + '"' + (open && open.id === a.key ? ' aria-current="true"' : '') + '>' + icon(v) + '<span><strong>' + whole(a.short) + '</strong><small>' + esc(U.place(a)) + '</small><small>' + WORD[v] + ' since ' + M.clock(a.since) + (M.acked[a.key] ? ' · ' + esc(M.acked[a.key]) : '') + '</small>' + (first ? '<small><b>Do now:</b> ' + whole(first.text) + '</small>' : '') + '</span></button></li>';
+      return '<li><button type="button" data-inc="' + esc(a.key) + '"' + (open && open.id === a.key ? ' aria-current="true"' : '') + '>' + icon(v) + '<span><strong>' + whole(a.short) + '</strong><small>' + esc(U.place(a)) + '</small><small>' + WORD[v] + ' since ' + M.clock(a.since, a.began) + (M.acked[a.key] ? ' · ' + esc(M.acked[a.key]) : '') + '</small>' + (first ? '<small><b>Do now:</b> ' + whole(first.text) + '</small>' : '') + '</span></button></li>';
     }).join('') + '</ul>' : '<div class="empty"><b>' + (s.total ? 'Nothing is open' : 'No devices yet') + '</b>' + (s.total ? (s.ok === 1 ? '1 device answers' : s.ok + ' devices answer') + (s.none ? ', ' + s.none + ' are not monitored' : '') + '.' : 'Add devices, or switch on demo data, then place them on the map.') + '</div>');
   }
 
@@ -47,7 +47,7 @@
   var idButton = function (id) { return '<button type="button" class="btn" data-dev="' + esc(id) + '">' + icon(M.state(id)) + esc(M.name(id)) + '</button>'; };
   function part(title, body) { return body ? '<h4>' + title + '</h4>' + body : ''; }
   function incident(a) {
-    return '<h3>' + whole(a.what) + '</h3><p><b>' + whole(U.where(a)) + '</b></p><p>Since ' + M.clock(a.since) + ', ' + U.ago(a.since) + '.' + (a.owner ? ' Owner: ' + esc(a.owner) + '.' : '') + '</p>' +
+    return '<h3>' + whole(a.what) + '</h3><p><b>' + whole(U.where(a)) + '</b></p><p>Since ' + M.clock(a.since, a.began) + ', ' + U.ago(a.since) + '.' + (a.owner ? ' Owner: ' + esc(a.owner) + '.' : '') + '</p>' +
       '<div class="acts">' + (a.incident ? '<a class="btn main" href="/incidents/case/' + a.incident + '">' + (M.acked[a.key] ? 'Open the incident' : 'Acknowledge in the incident') + '</a>' : '') + '<button type="button" class="btn" data-act="show">Show on the map</button></div>' +
       part('Do now', a.steps.length ? '<ol class="todo">' + a.steps.map(function (x, i) { return '<li class="' + esc(x.state || '') + '">' + (i + 1) + '. ' + whole(x.text) + (x.state === 'done' ? ' <b>Done</b>' : '') + '</li>'; }).join('') + '</ol>' : '') +
       part('Impact', a.impact && '<p>' + whole(a.impact) + '</p>') + part('Likely cause', a.cause && '<p>' + whole(a.cause) + '</p>') +
@@ -91,7 +91,8 @@
       if (told.id !== id) return;
       var watched = M.state(id) !== 'none';
       told.html = (watched ? signals(a.signals) : '') + part('Read from the device', a.reads.map(function (r) { return '<p><a href="' + esc(r.link || '#') + '"><b>' + esc(r.text.trim() || r.by) + '</b></a> ' + esc(r.sub) + ' <span class="by">through ' + esc(r.by) + '</span></p>'; }).join('')) +
-        (a.more ? part('With an account you see more', '<p class="tell">' + (watched ? 'Now only its answer is watched. ' : '') + 'A read-only account adds: ' + esc(a.more) + '.</p>' + (window.BOOT.may.admin ? '<div class="acts"><a class="btn" href="/connect/new">Add the account</a></div>' : '<p class="tell">An administrator adds it under Device connections.</p>')) : '');
+        (a.bare && !a.more && watched ? '<p class="tell">Only its answer is watched. This version can read nothing more from this type of device.</p>' : '') +
+        (a.bare && a.more ? part('With an account you see more', '<p class="tell">' + (watched ? 'Now only its answer is watched. ' : '') + 'A read-only account adds: ' + esc(a.more) + '.</p>' + (window.BOOT.may.admin ? '<div class="acts"><a class="btn" href="/connect/new">Add the account</a></div>' : '<p class="tell">An administrator adds it under Device connections.</p>')) : '');
       if (open && open.kind === 'dev' && open.id === id && $('sig')) $('sig').innerHTML = told.html;
     }, function () { told.at = 0; });
   }

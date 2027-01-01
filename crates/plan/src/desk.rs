@@ -190,8 +190,8 @@ fn about(v: &Visit) -> Result<Answer> {
         None => Vec::new(),
     };
     let reads: Vec<Value> = reads.into_iter().map(|l| json!({"by": l.kind, "text": l.text, "sub": l.sub, "link": l.link})).collect();
-    let more = if module("connect").is_some() && reads.is_empty() { types::more(&device.r#type) } else { None };
-    Ok(Answer::Json(json!({"signals": signals, "reads": reads, "more": more})))
+    let bare = module("connect").is_some() && reads.is_empty();
+    Ok(Answer::Json(json!({"signals": signals, "reads": reads, "bare": bare, "more": types::more(&device.r#type)})))
 }
 
 fn picture(v: &Visit) -> Result<Answer> {

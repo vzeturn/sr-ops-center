@@ -33,7 +33,8 @@ button:focus,a:focus,select:focus,input:focus,[tabindex]:focus{outline:3px solid
 #edTop h1{font-size:17px;margin:0 6px;white-space:nowrap}
 #edTop button,#edTop .btn{padding:0 11px;white-space:nowrap}
 #edCrumbs{flex:1;min-width:0;display:flex;align-items:center;gap:2px;overflow:hidden;white-space:nowrap}
-#edCrumbs button{border-color:transparent;background:none;padding:0 8px;font-weight:600}
+#edCrumbs button{border-color:transparent;background:none;padding:0 8px;font-weight:600;min-width:38px;overflow:hidden;text-overflow:ellipsis}
+#edCrumbs button:last-child{flex:none}
 #edCrumbs i{color:var(--text-3);font-style:normal}
 #edCrumbs span{padding:0 8px;font-weight:800;overflow:hidden;text-overflow:ellipsis}
 #edDraft{font-size:13px;color:var(--text-3);white-space:nowrap;padding:0 6px}
@@ -295,6 +296,7 @@ button:focus,a:focus,select:focus,input:focus,[tabindex]:focus{outline:3px solid
 
 @media (max-width:1499px){#edTop h1{display:none}}
 @media (max-width:1359px){#edTree{width:196px}#edSide{width:288px}#edDraft{max-width:84px;white-space:normal;line-height:1.15}}
+@media (max-width:1199px){#edTop{gap:4px;padding:6px}#edTop button,#edTop .btn{padding:0 7px}#edCrumbs i+button:not(:last-child){max-width:84px}}
 @media (max-width:999px){
   .ed-page{height:auto;overflow:auto}
   #edRoot{height:auto;min-height:100vh}

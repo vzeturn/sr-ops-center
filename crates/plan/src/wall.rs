@@ -12,8 +12,8 @@ use std::{
 
 pub const PART: Part = Part {
     pages: &[
-        Page { id: "map", name: ("Sơ đồ", "Map"), usual: true, build: |c| map(c, false) },
-        Page { id: "map-names", name: ("Sơ đồ có tên thiết bị", "Map with the names of devices"), usual: false, build: |c| map(c, true) },
+        Page { id: "map", name: ("Sơ đồ không có tên thiết bị", "Map without the names of devices"), usual: false, build: |c| map(c, false) },
+        Page { id: "map-names", name: ("Sơ đồ", "Map"), usual: true, build: |c| map(c, true) },
     ],
     // The scripts of the map run once, when the first map is shown.
     script: concat!(
@@ -78,7 +78,7 @@ fn map(c: &Ctx, names: bool) -> Result<Vec<Scene>> {
             );
             a.retain(|k, _| !["where", "owner", "cause", "impact", "steps"].contains(&k.as_str()));
             if a.get("ack").is_some_and(|who| !who.is_null()) {
-                a.insert("ack".into(), json!(say!(c, "Có người nhận", "Taken")));
+                a.insert("ack".into(), json!(true));
             }
             if silent {
                 a.insert("steps".into(), live::usual_steps(c, None).into_iter().map(|text| json!({"text": text})).collect());

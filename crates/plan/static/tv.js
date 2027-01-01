@@ -57,15 +57,15 @@
     var steps = a.steps.filter(function (s) { return s.state !== 'done'; }).slice(0, 4), who = M.acked[a.key];
     el('card').className = 'tvp on ' + U.sev(a);
     var h = '<div class="band">' + window.icon(U.sev(a)) + '<span>' + U.sevWord(a) + '</span><small>' + (n > 1 ? 'Alarm ' + (i + 1) + ' of ' + n : '') + '</small></div><div class="body">' +
-      '<div class="what">' + U.whole(a.what) + '</div>' + pair('Where', U.esc(U.where(a))) + pair('Since', U.esc(M.clock(a.since)) + ', ' + U.ago(a.since)) +
+      '<div class="what">' + U.whole(a.what) + '</div>' + pair('Where', U.esc(U.where(a))) + pair('Since', U.esc(M.clock(a.since, a.began)) + ', ' + U.ago(a.since)) +
       pair('Impact', a.impact && U.whole(a.impact)) + pair('Likely cause', a.cause && U.whole(a.cause)) +
       (steps.length ? '<div class="do"><div class="k">Do now</div><ol>' + steps.map(function (s) { return '<li><span>' + U.whole(s.text) + '</span></li>'; }).join('') + '</ol></div>' : '') +
-      '<div class="tvown">' + (a.owner ? '<span><span class="k">Team</span> <b>' + U.esc(a.owner) + '</b></span>' : '') + '<span>' + (who ? 'Taken by <b>' + U.esc(who) + '</b>' : '<b>Nobody has taken it yet</b>') + '</span></div></div>';
+      '<div class="tvown">' + (a.owner ? '<span><span class="k">Team</span> <b>' + U.esc(a.owner) + '</b></span>' : '') + '<span>' + (who ? (who === true ? '<b>Somebody has taken it</b>' : 'Taken by <b>' + U.esc(who) + '</b>') : '<b>Nobody has taken it yet</b>') + '</span></div></div>';
     if (el('card').last !== h) { el('card').innerHTML = h; el('card').last = h; }
   }
   function list(all, key) {
     var at = Math.max(0, all.map(function (a) { return a.key; }).indexOf(key)), from = Math.max(0, Math.min(at - 3, all.length - 8)), h = '<h2>Open alarms: ' + all.length + '</h2><ul>';
-    all.slice(from, from + 8).forEach(function (a) { h += '<li class="' + (a.key === key ? 'cur' : '') + '">' + window.icon(U.sev(a)) + '<div><b>' + U.whole(a.short) + '</b><span>' + U.esc(U.place(a)) + '</span><span>Since ' + U.esc(M.clock(a.since)) + '</span></div></li>'; });
+    all.slice(from, from + 8).forEach(function (a) { h += '<li class="' + (a.key === key ? 'cur' : '') + '">' + window.icon(U.sev(a)) + '<div><b>' + U.whole(a.short) + '</b><span>' + U.esc(U.place(a)) + '</span><span>Since ' + U.esc(M.clock(a.since, a.began)) + '</span></div></li>'; });
     el('list').innerHTML = h + '</ul>' + (all.length > 8 ? '<p class="v">' + (all.length - 8) + ' more</p>' : '');
   }
 
