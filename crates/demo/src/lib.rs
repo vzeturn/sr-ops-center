@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use tokio::{sync::watch, task::block_in_place};
 
 /// All modules, for their tables.
-const MODULES: [Module; 7] = [monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE];
+const MODULES: [Module; 8] = [monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, history::MODULE, risk::MODULE];
 /// After this time it begins again, so that it does not grow for ever.
 const LIFE: i64 = DAY;
 
@@ -38,13 +38,14 @@ impl Show {
         let play = Play::start(&db, at)?;
         let mut show = Show { db, name, began: at, play, slow: at };
         show.step(at)?;
+        history::pretend(&mut show.db, at)?;
         Ok(show)
     }
 
     fn step(&mut self, at: i64) -> Result<()> {
         self.play.step(&mut self.db, at)?;
         // Only these: the jobs of the alerts and of the connections would reach out.
-        for job in incidents::MODULE.jobs.iter().chain([demo::JOB]) {
+        for job in incidents::MODULE.jobs.iter().chain(history::MODULE.jobs).chain([demo::JOB]) {
             self.run(&job.work, at)?;
         }
         if at - self.slow >= HOUR {
@@ -164,6 +165,7 @@ mod tests {
         assert!(count(made, &format!("SELECT COUNT(*) FROM incidents_case WHERE began>{since}")) > 2, "new incidents");
         assert!(count(made, &format!("SELECT COUNT(*) FROM incidents_case WHERE began>{since} AND ended IS NOT NULL")) > 0, "some of them over");
         assert!(count(made, "SELECT COUNT(*) FROM connect_thing WHERE detail LIKE '%\"supplies\"%'") > 5, "printers with toner");
+        assert!(count(made, "SELECT COUNT(DISTINCT at) FROM history_day") >= 30, "a month of history");
         assert_eq!(count(made, "SELECT COUNT(*) FROM probe_state WHERE up"), 3, "checks of services");
         assert_eq!(count(made, "SELECT COUNT(DISTINCT title) FROM incidents_case WHERE title<>''"), 5, "all five stories were told");
         assert_eq!(count(made, "SELECT COUNT(*) FROM alert_message"), 0);

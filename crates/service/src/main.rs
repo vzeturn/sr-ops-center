@@ -8,7 +8,7 @@ use tokio::sync::watch;
 mod windows;
 
 fn modules() -> Vec<base::Module> {
-    vec![monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE]
+    vec![monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, history::MODULE, risk::MODULE]
 }
 
 const HELP: &str = "sr-ops-service run                                 works until Ctrl+C

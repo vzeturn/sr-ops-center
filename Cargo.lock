@@ -517,6 +517,7 @@ dependencies = [
  "alert",
  "base",
  "connect",
+ "history",
  "incidents",
  "monitor",
  "plan",
@@ -822,6 +823,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
 dependencies = [
  "hashbrown",
+]
+
+[[package]]
+name = "history"
+version = "1.2701.4"
+dependencies = [
+ "base",
+ "connect",
+ "monitor",
 ]
 
 [[package]]
@@ -2035,6 +2045,7 @@ dependencies = [
  "base",
  "connect",
  "demo",
+ "history",
  "incidents",
  "monitor",
  "plan",
@@ -2052,6 +2063,7 @@ dependencies = [
  "axum",
  "base",
  "connect",
+ "history",
  "incidents",
  "monitor",
  "plan",
