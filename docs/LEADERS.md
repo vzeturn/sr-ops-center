@@ -1,6 +1,6 @@
 # SR Ops Center beside leading network and security operations products
 
-Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 29 are there (6 tried only against simulators), 2 better, 25 missing.
+Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 31 are there (8 tried only against simulators or demo data), 2 better, 23 missing.
 Gap 1: security operations - no syslog, Windows events, CVE match, unknown-device alarm or MITRE ATT&CK mapping.
 Gap 2: on call - no schedules and rotations: who is on duty this week is not known to the program.
 Gap 3: network depth - no copies of device configurations, no SNMP traps.
@@ -77,8 +77,8 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Availability by month, trends against the time before | PRTG reports [prep] | have | crates/monitor/src/trend.rs, figures.rs | high | e | - |
-| Forecast of CPU, memory, disk, link use | SolarWinds [swfc]; Datadog [ddfc] | missing | no prediction code in crates/monitor or connect | middle | e | M |
-| History graphs of device readings (traffic, toner, load) | Datadog [ddndm] | missing | connect/src/lib.rs keeps the latest reading of a device | middle | e | M |
+| Forecast of CPU, memory, disk, link use | SolarWinds [swfc]; Datadog [ddfc] | have | crates/history: date for toner, disk, memory, UPS minutes on a page with CSV; CPU and link use are not foretold (no traffic is read), nor UPS battery age; demo data only | middle | e | - |
+| History graphs of device readings (traffic, toner, load) | Datadog [ddndm] | have | crates/history: graphs of toner, disk, memory, CPU, UPS, port speed, answer time over a day to a year; traffic is not read; demo data only | middle | e | - |
 
 ## Configuration copies
 

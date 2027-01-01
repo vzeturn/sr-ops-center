@@ -268,3 +268,7 @@ Written before the code. The name in square brackets is the test that holds the 
 212. Access points that are gone are one alarm for their controller, and smoke is told at the first reading. [connect: access_points_that_are_gone_are_one_fault_and_smoke_does_not_wait]
 213. The first person is told at once and again while nobody takes the incident, the next one only after the time set there; both stop when it is taken. [alert: the_next_step_is_told_and_reminded_until_somebody_takes_it]
 214. What was taken in time never reaches the next step, and reminders stop after 12. [alert: the_next_step_hears_nothing_of_what_was_taken_in_time_and_nobody_is_reminded_for_ever]
+215. A new toner begins a new line: the date comes from the days after it. [history: a_new_toner_begins_a_new_line]
+216. With fewer than 5 days, no clear direction or more than 180 days to go no date is given, and the page says why. [history: too_little_or_no_direction_gives_no_date]
+217. Readings are kept by the hour for 14 days and by the day for 3 years; older rows go. [history: hours_become_days_and_the_old_ones_go]
+218. The same reading counts once; old readings and devices that do not answer are not written down. [history: the_same_reading_counts_once_and_old_or_silent_devices_none]

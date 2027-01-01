@@ -132,8 +132,9 @@ fn told(v: &Visit, o: &Outcome) -> (String, String) {
 
 fn per_day(v: &Visit, n: &Next) -> String {
     let Some(step) = n.told.per_day else { return String::new() };
-    let sign = if step > 0.0 { "+" } else { "" };
-    format!("{sign}{}", with_unit(v, step, &n.unit))
+    // No "+" and a true minus sign: a spreadsheet would take both signs for the start of a formula.
+    let sign = if step <= -0.05 { "−" } else { "" };
+    format!("{sign}{}", with_unit(v, step.abs(), &n.unit))
 }
 
 fn heads(v: &Visit) -> [String; 5] {
