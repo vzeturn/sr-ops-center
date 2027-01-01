@@ -24,6 +24,7 @@ alert = { path = "crates/alert" }
 plan = { path = "crates/plan" }
 connect = { path = "crates/connect" }
 history = { path = "crates/history" }
+watch = { path = "crates/watch" }
 demo = { path = "crates/demo" }
 sheet = { path = "crates/sheet" }
 

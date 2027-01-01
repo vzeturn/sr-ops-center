@@ -135,7 +135,7 @@ pub fn guess(ports: &[u16]) -> &'static str {
 }
 
 /// The kind of the list of devices for a guess; where the list has no word for it, it stays a device.
-fn kind_in_list(guess: &str) -> &'static str {
+pub fn kind_in_list(guess: &str) -> &'static str {
     match guess {
         "printer" => "Printer",
         "router" => "Router",
@@ -194,6 +194,34 @@ async fn name_of(ip: Ipv4Addr) -> String {
     // Whoever runs the name server chooses this text.
     let name: String = name.trim().trim_end_matches('.').chars().filter(|c| !c.is_control()).take(120).collect();
     if name == ip.to_string() { String::new() } else { name }
+}
+
+/// What answered in a look without a page.
+pub struct Answered {
+    pub ip: Ipv4Addr,
+    pub name: String,
+    pub ports: Vec<u16>,
+    /// The guess of [`guess`].
+    pub kind: &'static str,
+}
+
+/// The same look as [`look`], for a caller that keeps the answers itself.
+pub async fn sweep(hosts: Vec<Ipv4Addr>) -> Vec<Answered> {
+    let pinger = Pinger::new().map(Arc::new).map_err(|e| eprintln!("look: no echo from this computer: {e}")).ok();
+    let (ports, sockets): (Arc<[u16]>, _) = (PORTS.into(), Arc::new(Semaphore::new(SOCKETS)));
+    let (mut todo, mut asked, mut found) = (hosts.into_iter(), JoinSet::new(), Vec::new());
+    loop {
+        while asked.len() < AT_ONCE
+            && let Some(ip) = todo.next()
+        {
+            asked.spawn(one(ip, ports.clone(), pinger.clone(), sockets.clone()));
+        }
+        let Some(answer) = asked.join_next().await else { break };
+        if let Some(f) = answer.ok().flatten() {
+            found.push(Answered { ip: f.ip, name: f.name, kind: guess(&f.ports), ports: f.ports });
+        }
+    }
+    found
 }
 
 /// Writes how far a look is and what it found since the last time. `false`: it was ended or removed meanwhile.

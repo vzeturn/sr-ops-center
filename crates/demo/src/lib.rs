@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use tokio::{sync::watch, task::block_in_place};
 
 /// All modules, for their tables.
-const MODULES: [Module; 8] = [monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, history::MODULE, risk::MODULE];
+const MODULES: [Module; 9] = [monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, history::MODULE, risk::MODULE, ::watch::MODULE];
 /// After this time it begins again, so that it does not grow for ever.
 const LIFE: i64 = DAY;
 
@@ -35,6 +35,7 @@ impl Show {
         let mut db = db::open(&folder.join(&name))?;
         db::migrate(&mut db, &MODULES)?;
         fill::fill(&mut db, at)?;
+        ::watch::pretend(&mut db, at)?;
         let play = Play::start(&db, at)?;
         let mut show = Show { db, name, began: at, play, slow: at };
         show.step(at)?;
