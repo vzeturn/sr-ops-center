@@ -199,7 +199,9 @@ fn things(all: &[Value]) -> Vec<Thing> {
     let ids = all.iter().filter_map(|v| v["entity_id"].as_str()?.split_once('.'));
     let who: HashSet<&str> = ids.filter(|(domain, _)| matches!(*domain, "device_tracker" | "person")).map(|(_, id)| id).collect();
     let theirs = |id: &str| who.contains(id) || id.match_indices('_').any(|(at, _)| who.contains(&id[..at]));
-    let all: Vec<Entity> = all.iter().filter_map(entity).filter(|e| !theirs(e.id)).collect();
+    // No phone has these, and a person's life may depend on them.
+    let alarm = |class: &str| matches!(class, "binary_sensor.smoke" | "binary_sensor.gas" | "binary_sensor.carbon_monoxide" | "binary_sensor.moisture");
+    let all: Vec<Entity> = all.iter().filter_map(entity).filter(|e| alarm(e.class) || !theirs(e.id)).collect();
     let mut stems: HashMap<&str, usize> = HashMap::new();
     all.iter().filter(|e| e.stem != e.id).for_each(|e| *stems.entry(e.stem).or_default() += 1);
     let ids: HashMap<&str, ()> = all.iter().map(|e| (e.id, ())).collect();
@@ -211,7 +213,8 @@ fn things(all: &[Value]) -> Vec<Thing> {
     }
     // A battery or a connection alone may be a phone, or a motion sensor: it measures nothing here.
     let beside = ["sensor.battery", "binary_sensor.battery", "binary_sensor.connectivity"];
-    by.into_iter().filter(|(_, all)| all.iter().any(|e| !beside.contains(&e.class))).map(|(key, all)| thing(key, &all)).collect()
+    let measures = |e: &&Entity| !beside.contains(&e.class) && !["_battery_temperature", "_battery_temp"].iter().any(|end| e.id.ends_with(end));
+    by.into_iter().filter(|(_, all)| all.iter().any(measures)).map(|(key, all)| thing(key, &all)).collect()
 }
 
 pub async fn read(line: &mut Line) -> Result<Seen, Trouble> {

@@ -72,6 +72,8 @@ fn no_person_phone_or_movement_is_stored() {
         e("sensor.sample_phone_battery_level", "battery", "63"),
         e("sensor.sample_phone_battery_temperature", "temperature", "30"),
         e("sensor.sample_steps_temperature", "temperature", "30"),
+        // A phone that nobody follows.
+        e("sensor.other_phone_battery_temperature", "temperature", "30"),
         e("binary_sensor.hall_motion", "motion", "on"),
         e("sensor.hall_motion_battery", "battery", "80"),
         e("binary_sensor.bed_occupancy", "occupancy", "on"),
@@ -79,6 +81,16 @@ fn no_person_phone_or_movement_is_stored() {
         e("sensor.store_battery", "battery", "90"),
     ]));
     assert_eq!(one::<String>(&db, ROWS), "store on");
+}
+
+#[test]
+fn an_alarm_named_like_a_person_or_phone_is_kept() {
+    let (_work, db, _) = house(json!([
+        e("device_tracker.kitchen", "", "home"),
+        e("sensor.kitchen_temperature", "temperature", "21"),
+        e("binary_sensor.kitchen_smoke", "smoke", "on"),
+    ]));
+    assert_eq!(one::<String>(&db, ROWS), "kitchen_smoke on");
 }
 
 #[test]
