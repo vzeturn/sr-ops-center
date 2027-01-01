@@ -201,3 +201,44 @@ Nothing here was tried on a real device of a customer. Devices were made up.
 | rack: "Front door faces" | select rack, props, choose Left | works | works |
 | rack editor: click a block and the rack name | double click rack, click | works | works |
 | server properties: move a virtual machine to another host | select host | works | works |
+
+# Use test of all other pages, version 1.2701.4
+
+Every function was used once in Chromium and in Firefox on 2027-01-01 with the built program and its own database on a Mac, signed in with the emergency key. UniFi, MikroTik and SNMP devices, the mail server and the receiver of webhooks were simulators.
+| Function | Chromium | Firefox |
+|---|---|---|
+| Device: add, change, refuse a name in use, put behind another, out and back | works | works |
+| Device: pause and watch again, maintenance now | works | works |
+| Maintenance: planned daily, called off, refused when it ends before it begins | works | works |
+| Device list from CSV | works | works |
+| Look for devices: start, stop, take in what was ticked | works | works, without taking in (nothing new was left) |
+| Check of a web page: add, test now, change, remove | works | works |
+| Alert by webhook: add with a test message, test again, refuse a wrong time, off, on, remove | works | works |
+| Alert by mail through a mail server: add, the test message arrives, remove | works | works |
+| Incident by hand: open, take, give to somebody, level with its reason, note, pass on, solution, end | works | works |
+| Incident of a fault: take | works | works |
+| Risk: enter, action, control, proposal, decision | works | works |
+| Risk register to Excel, changed there, looked at, taken in; a file that is no workbook is refused | works | works |
+| UniFi and MikroTik: certificate shown and confirmed, wrong account told, right account, devices and their readings, rename without typing the account again, another address asks for it again, off, on, remove | works | works |
+| SNMP 2c: save, read, remove | works | works |
+| Cables found by switches: shown on the map, devices connected by them with one click | works | not tried |
+| TV address: make and close | works | works |
+| Rights: an unknown Windows name is refused | works | works |
+| Emergency key: make a new one, a wrong proof is refused, the new one opens, the old one no longer | not tried | works |
+| Settings: change and back, logo in and out, refuse a file that is no picture, a module off and on | works | works |
+| Demo data off and on | not tried | works |
+| Log of actions shows who did it | works | works |
+
+## Faults found by this test and repaired
+
+- Looking for devices refused a single address (a.b.c.5). It is accepted from 1.2701.5.
+
+## Open
+
+- A check of an address on the own machine is accepted and only says later that it may not be checked.
+- Giving a role to a real Windows name and finishing the setup need Windows; the installer test on Windows Server covers the setup, not this walk.
+
+## Not tried
+
+- Messages by Telegram and Teams, tickets in ServiceNow, Omada, Aruba and SNMP 3 in this walk; their tests use recorded answers.
+- Real devices.

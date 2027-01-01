@@ -884,7 +884,7 @@ fn take_in(v: &Visit, go: bool) -> Result<Done> {
         )?;
         (
             say!(v, "Đã nhập tệp Excel", "The file was taken in"),
-            say!(v, "Đã thêm hoặc sửa {n} mục.", "{n} entries were added or changed."),
+            say!(v, "Đã thêm hoặc sửa {n} mục.", "Entries added or changed: {n}."),
             link_button("/risk/list", &say!(v, "Xem sổ rủi ro", "See the register")),
         )
     } else if k > 0 {
@@ -902,7 +902,7 @@ fn take_in(v: &Visit, go: bool) -> Result<Done> {
     } else {
         let go = form(
             "risk/import-run",
-            html!("<textarea name=\"book\" hidden>{}</textarea>{}", sent, button(&say!(v, "Nhập {n} mục", "Take in {n} entries"), true)),
+            html!("<textarea name=\"book\" hidden>{}</textarea>{}", sent, button(&say!(v, "Nhập ({n})", "Take in ({n})"), true)),
         );
         (
             say!(v, "Xem trước tệp Excel", "What the file would do"),

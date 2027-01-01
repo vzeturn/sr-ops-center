@@ -36,12 +36,12 @@ const KEPT: i64 = 20;
 /// A /22.
 const MOST: u32 = 1024;
 
-/// The addresses of "a.b.c.0/24" or "a.b.c.10-50", if the range is one that may be looked at.
+/// The addresses of "a.b.c.5", "a.b.c.10-50" or "a.b.c.0/24", if the range is one that may be looked at.
 pub fn range(text: &str) -> Result<Vec<Ipv4Addr>> {
     let refused = || {
         refuse(
-            "Chỉ xem được một dải trong mạng nội bộ (10.x, 172.16–31.x, 192.168.x), tối đa 1024 địa chỉ, ghi theo dạng a.b.c.0/24 (từ /22 đến /32) hoặc a.b.c.10-50.",
-            "Only a range of a private network (10.x, 172.16–31.x, 192.168.x) with at most 1024 addresses can be looked at, written as a.b.c.0/24 (/22 to /32) or a.b.c.10-50.",
+            "Chỉ xem được một dải trong mạng nội bộ (10.x, 172.16–31.x, 192.168.x), tối đa 1024 địa chỉ, ghi theo dạng a.b.c.5, a.b.c.10-50 hoặc a.b.c.0/24 (từ /22 đến /32).",
+            "Only a range of a private network (10.x, 172.16–31.x, 192.168.x) with at most 1024 addresses can be looked at, written as a.b.c.5, a.b.c.10-50 or a.b.c.0/24 (/22 to /32).",
         )
     };
     let text = text.trim();
@@ -53,6 +53,8 @@ pub fn range(text: &str) -> Result<Vec<Ipv4Addr>> {
         let net = u32::from(address(ip)?) & !(size - 1);
         // The first and the last address of a network are no device.
         if size > 2 { (net + 1, net + size - 2) } else { (net, net + size - 1) }
+    } else if let Ok(one) = address(text) {
+        (u32::from(one), u32::from(one))
     } else {
         let (ip, end) = text.split_once('-').ok_or_else(refused)?;
         let first = address(ip)?;
@@ -298,6 +300,7 @@ mod tests {
         assert_eq!(size(" 172.16.0.1/22 "), Some(1022));
         assert_eq!(size("192.168.0.10-50"), Some(41));
         assert_eq!(size("192.168.0.1/32"), Some(1));
+        assert_eq!(size("192.168.0.5"), Some(1));
         for bad in [
             "10.0.0.0/21",
             "192.0.2.0/24",
@@ -305,7 +308,7 @@ mod tests {
             "172.32.0.0/24",
             "192.168.0.50-10",
             "192.168.0.1-300",
-            "192.168.0.1",
+            "192.0.2.5",
             "10.0.0.0/+24",
             "",
             "host/24",

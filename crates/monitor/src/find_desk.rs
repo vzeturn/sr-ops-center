@@ -138,7 +138,7 @@ pub fn find(v: &Visit) -> Result<Answer> {
             "Việc dò mạng có thể làm hệ thống phát hiện xâm nhập báo động. Hãy báo trước cho người theo dõi hệ thống đó.",
             "Looking at a network can set off an intrusion detection system. Tell the people who watch it first."
         );
-        let hint = say!(v, "Dạng a.b.c.0/24 hoặc a.b.c.10-50", "As a.b.c.0/24 or a.b.c.10-50");
+        let hint = say!(v, "Dạng a.b.c.5, a.b.c.10-50 hoặc a.b.c.0/24", "As a.b.c.5, a.b.c.10-50 or a.b.c.0/24");
         let fields = html!(
             "<p class=\"banner\">{}</p>{}<div class=\"row\">{}</div>",
             warn,

@@ -13,7 +13,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Buildings, areas, what stands behind what, shown as a tree | PRTG [dep] | have | crates/monitor/src/map.rs, crates/base/src/asset.rs | high | a | S |
-| Drawn map edited by hand (shapes, links, background) | SolarWinds [swmap]; PRTG [pmap]; Zabbix [zmap] | have | crates/plan: buildings, floors, rooms, racks with their devices, drafts, versions, undo; USE-TEST.md is the list of what was tried. Links between devices are typed, not found by themselves | middle | a | - |
+| Drawn map edited by hand (shapes, links, background) | SolarWinds [swmap]; PRTG [pmap]; Zabbix [zmap] | have | crates/plan: buildings, floors, rooms, racks with their devices, drafts, versions, undo; USE-TEST.md is the list of what was tried. Links that switches tell by LLDP or CDP are drawn by themselves, others are typed | middle | a | - |
 | Wall display for TVs with own read-only address, never an address of a device, names only on the map and only if wanted | PRTG can publish live overviews publicly [pmap] | better | crates/base/src/screen.rs, wall.rs; TEST-CASES 12-14: names and addresses never leave on a TV address | high | a | - |
 
 ## Device list
