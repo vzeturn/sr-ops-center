@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "alert"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "base",
  "lettre",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "base"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "connect"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "aws-lc-rs",
  "base",
@@ -512,7 +512,7 @@ checksum = "7eed2c4702fa172d1ce21078faa7c5203e69f5394d48cc436d25928394a867a2"
 
 [[package]]
 name = "demo"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "alert",
  "base",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "incidents"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "base",
 ]
@@ -1276,7 +1276,7 @@ dependencies = [
 
 [[package]]
 name = "monitor"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "base",
  "dns-lookup",
@@ -1471,10 +1471,11 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plan"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "axum",
  "base",
+ "connect",
  "incidents",
  "monitor",
  "serde",
@@ -1507,7 +1508,7 @@ dependencies = [
 
 [[package]]
 name = "probe"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "alert",
  "aws-lc-rs",
@@ -1631,7 +1632,7 @@ dependencies = [
 
 [[package]]
 name = "risk"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "base",
  "sheet",
@@ -1928,7 +1929,7 @@ dependencies = [
 
 [[package]]
 name = "sheet"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "anyhow",
  "calamine",
@@ -2028,7 +2029,7 @@ dependencies = [
 
 [[package]]
 name = "sr-ops-service"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "alert",
  "base",
@@ -2045,7 +2046,7 @@ dependencies = [
 
 [[package]]
 name = "sr-ops-web"
-version = "1.2701.3"
+version = "1.2701.4"
 dependencies = [
  "alert",
  "axum",

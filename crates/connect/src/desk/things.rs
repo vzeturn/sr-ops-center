@@ -3,9 +3,10 @@
 use crate::{
     OLD,
     make::{By, State, kind},
+    worry,
 };
 use base::{
-    Result, Value, asset,
+    Lang, Result, Value, asset,
     desk::{Answer, Hit, Line, Look, Mark, Page, Visit, card, link, link_button, moment, plain, row, table, two},
     html::Html,
     rusqlite::{self, OptionalExtension},
@@ -102,53 +103,8 @@ impl Thing {
     /// What somebody has to do something about, in words.
     pub(super) fn notes(&self, v: &Visit) -> String {
         let all = self.detail["notes"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let all = all
-            .iter()
-            .map(|n| {
-                let (name, left) = (n["name"].as_str().unwrap_or(""), n["n"].as_i64());
-                let n_or = left.unwrap_or(0);
-                match n["what"].as_str().unwrap_or("") {
-                    "wan_down" => say!(v, "{name}: mất Internet", "{name}: no Internet"),
-                    "port_error" => say!(v, "Cổng {name} có lỗi", "Port {name} has errors"),
-                    "alerting" => say!(v, "Hãng báo cần xem", "The maker says to look at it"),
-                    "said" => name.to_string(),
-                    "part" if n["bad"] == true => say!(v, "{name} có lỗi", "{name} has a fault"),
-                    "part" => say!(v, "{name} cần xem", "{name} needs a look"),
-                    "battery_old" => say!(v, "Pin cần thay", "The battery needs to be replaced"),
-                    "battery_test" => say!(v, "Tự kiểm tra pin không đạt", "The self-test of the battery failed"),
-                    "water" => say!(v, "Có nước", "Water found"),
-                    "smoke" => say!(v, "Có khói", "Smoke"),
-                    "gas" => say!(v, "Có khí gas", "Gas"),
-                    "carbon_monoxide" => say!(v, "Có khí CO", "Carbon monoxide"),
-                    "unsafe" => say!(v, "Báo không an toàn", "Says it is not safe"),
-                    "problem" => say!(v, "Thiết bị báo có vấn đề", "The device says it has a problem"),
-                    "tamper" => say!(v, "Có người tháo hoặc mở thiết bị", "Somebody opened or moved the device"),
-                    "jam" => say!(v, "Khóa bị kẹt", "The lock is jammed"),
-                    "supply_low" => say!(v, "{name} còn {n_or} %", "{name} {n_or} % left"),
-                    "box_full" => say!(v, "{name} sắp đầy", "{name} nearly full"),
-                    "volume_full" => say!(v, "{name} đã dùng {n_or} %", "{name} {n_or} % used"),
-                    "on_battery" if left.is_some() => say!(v, "Đang chạy bằng pin, còn {n_or} phút", "On battery, {n_or} min left"),
-                    "on_battery" => say!(v, "Đang chạy bằng pin", "On battery"),
-                    "battery_low" => say!(v, "Pin yếu", "Battery low"),
-                    "overload" => say!(v, "Tải {n_or} %", "Load {n_or} %"),
-                    "bypass" => say!(v, "Không được pin bảo vệ", "Not protected by the battery"),
-                    "no_paper" => say!(v, "Hết giấy", "Out of paper"),
-                    "low_toner" => say!(v, "Sắp hết mực", "Toner low"),
-                    "no_toner" => say!(v, "Hết mực", "Out of toner"),
-                    "door_open" => say!(v, "Nắp đang mở", "Cover open"),
-                    "jammed" => say!(v, "Kẹt giấy", "Paper jam"),
-                    "offline" => say!(v, "Máy in đang offline", "Printer offline"),
-                    "service" => say!(v, "Cần kỹ thuật kiểm tra", "Needs service"),
-                    "no_tray" => say!(v, "Thiếu khay giấy", "Paper tray missing"),
-                    "no_output_tray" => say!(v, "Thiếu khay ra", "Output tray missing"),
-                    "no_supply" => say!(v, "Thiếu hộp mực hoặc trống", "Toner or drum missing"),
-                    "output_full" => say!(v, "Khay ra đầy", "Output tray full"),
-                    "maintenance" => say!(v, "Quá hạn bảo trì", "Maintenance overdue"),
-                    other => other.to_string(),
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+        let all: Vec<String> = all.iter().map(worry::words).map(|(vi, en)| if v.lang == Lang::Vi { vi } else { en }).collect();
+        let all = all.join(", ");
         // It answers, but the details did not come again since then.
         match self.detailed.filter(|at| !all.is_empty() && self.ran.is_some_and(|ran| ran - at > OLD)) {
             Some(at) => {
@@ -455,6 +411,16 @@ pub(super) fn thing(v: &Visit) -> Result<Answer> {
             &say!(v, "Cổng", "Ports"),
             table(&[&say!(v, "Cổng", "Port"), &say!(v, "Trạng thái", "State"), &say!(v, "Chi tiết", "Details")], ports, ""),
         ));
+    }
+    let cables = t.detail["near"].as_array().unwrap_or(&none).iter().map(|n| {
+        let word = |key: &str| n[key].as_str().unwrap_or("").to_string();
+        let who = ["name", "address", "mac"].map(word).into_iter().find(|w| !w.is_empty()).unwrap_or_default();
+        row(&[plain(&word("port")), plain(&who), plain(&word("far")), plain(&word("by"))])
+    });
+    let cables: Vec<Html> = cables.collect();
+    if !cables.is_empty() {
+        let heads = [say!(v, "Cổng", "Port"), say!(v, "Đầu kia", "Other end"), say!(v, "Cổng đầu kia", "Its port"), say!(v, "Cách biết", "Told by")];
+        body.push(card(&say!(v, "Dây nối", "Cables"), table(&heads.each_ref().map(|h| h.as_str()), cables, "")));
     }
     let from = &t.link;
     Ok(Answer::Page(Page { title: t.name.clone(), sub: plain(&say!(v, "Theo {from}", "As {from} says")), mark: t.mark(v).html(), body, ..Page::default() }))

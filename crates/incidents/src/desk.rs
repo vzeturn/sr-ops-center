@@ -1,6 +1,6 @@
 //! The working pages: the list, one incident with its story, and what a person does about it.
 
-use crate::{BY_HAND, HIGH, LIMITS, LOW_KINDS, LOWEST, NORMAL, URGENT, limits, parse_limits, stored, take, tell};
+use crate::{BY_HAND, HIGH, LIMITS, LOW_KINDS, LOWEST, NORMAL, URGENT, has_owner, limits, parse_limits, stored, take, tell};
 use base::{
     DAY, HOUR, Result, db,
     desk::*,
@@ -876,6 +876,7 @@ fn give(v: &Visit) -> Result<Done> {
         v.db.execute("UPDATE incidents_case SET taken=COALESCE(taken,MAX(began,?2)),taken_by=?3 WHERE id=?1", params![k.id, v.now, who])?;
         v.db.execute("INSERT INTO incidents_note(incident,at,who,kind,text) VALUES(?1,?2,?3,'give',?4)", params![k.id, v.now, v.who.name, who])?;
         log(v, &k, "incident.give", who)?;
+        has_owner(v.db, v.now, k.id)?;
     }
     back(&k)
 }

@@ -5,6 +5,7 @@ mod makers;
 mod meraki;
 mod omada;
 mod snmp;
+mod worry;
 
 use crate::{MODULE, Missed, reach::Trouble};
 use base::{
@@ -277,10 +278,10 @@ fn a_refusal_that_could_not_be_written_down_still_stops_and_an_old_answer_is_dro
     add(&db, now, "mikrotik", it.port, &account).unwrap();
     db.execute("UPDATE connect_link SET rev=?1", [was.1]).unwrap();
     let old = || Err(Trouble::Certificate("AA:OLD".into()));
-    crate::keep(&mut db, now, was, &old()).unwrap();
+    crate::keep(&mut db, now, was, &old(), true).unwrap();
     // The same connection, changed by a person while it was being read.
     let id = one(&db, "SELECT id FROM connect_link");
-    crate::keep(&mut db, now, (id, was.1 - 1), &old()).unwrap();
+    crate::keep(&mut db, now, (id, was.1 - 1), &old(), true).unwrap();
     assert_eq!(one::<Option<String>>(&db, "SELECT offered FROM connect_link"), None);
 }
 

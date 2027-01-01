@@ -7,6 +7,8 @@ Có hai bước, bước thứ hai có thể bỏ qua:
 1. **Khai thiết bị: tên và địa chỉ.** Từ lúc đó thiết bị được hỏi mỗi phút: còn hay mất, tỷ lệ mất gói, thời gian trả lời so với bình thường, số lần rớt, và thiết bị nào hay rớt cùng lúc. Thiết bị chỉ ping được thì chỉ cần bước này.
 2. **Tài khoản chỉ đọc.** Khi có, phần mềm đọc thêm bên trong: mực, pin, ổ đĩa, cổng mạng. Chỉ gõ tài khoản trong trang **Device connections**. Tài khoản được lưu mã hóa và không bao giờ hiện lại. Phần mềm không thay đổi gì trên thiết bị.
 
+Khi có tài khoản, phần mềm tự làm thêm hai việc. Switch có LLDP hoặc CDP cho biết thiết bị nào cắm vào cổng nào, và bản đồ vẽ được các dây đó. Thiết bị tự báo cần người xử lý (kẹt giấy, UPS đang chạy pin, hỏng ổ đĩa) thì mở một sự cố, giống như thiết bị không trả lời.
+
 ## Bước 1, giống nhau cho mọi loại
 | Cách | Ở đâu |
 |---|---|

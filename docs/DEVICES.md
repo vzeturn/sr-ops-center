@@ -7,6 +7,8 @@ Two steps, and the second one is free to leave out:
 1. **The device itself: name and address.** From then on it is asked every minute: up or down, lost answers, answer time against its usual one, how often it went away, and which devices go down together with it. This is all a device needs that only answers a ping.
 2. **An account that may only read.** Then the program also reads what is inside: toner, battery, disks, ports. Type it only in the page **Device connections**. It is stored encrypted and never shown again. Nothing is changed on the device.
 
+With an account the program also does two things by itself. A switch that speaks LLDP or CDP tells which device hangs on which port, and the map can draw these cables. And a device that says it needs somebody (paper jam, UPS on battery, disk failed) opens an incident like one that does not answer.
+
 ## Step 1, the same for all kinds
 | Way | Where |
 |---|---|

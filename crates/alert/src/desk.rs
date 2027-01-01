@@ -1,10 +1,10 @@
 //! The pages where an administrator says who is told, and sees whether it works.
 
 use crate::{
-    EVERY, NEVER, ON, ONLY_ALL, ONLY_MAJOR, PROXY, SITE, SNOW, WAIT, forget_tickets, newest_kept, open, queue,
+    EVERY, NEVER, ON, ONLY_ALL, ONLY_MAJOR, PROXY, SITE, SNOW, TIMES, WAIT, open, queue,
     send::{Config, KINDS, Kind, Text, check, kind, names},
     snow::{NO_MARK, NOT_KNOWN},
-    turn,
+    ticket::{forget_tickets, newest_kept, turn},
 };
 use base::{
     DAY, Lang, Result, db,
@@ -87,12 +87,16 @@ struct Row {
     wait: Option<i64>,
     sites: Vec<i64>,
     names: bool,
+    /// Only while nobody has taken the incident.
+    untaken: bool,
+    /// Minutes after which it is said again. 0: never.
+    again: i64,
     active: bool,
     /// Why the tickets could not be read at last.
     unread: Option<String>,
 }
 
-const WAY: &str = "SELECT id,kind,name,lang,shown,config,only_major,names,active,unread,wait,sites FROM alert_way";
+const WAY: &str = "SELECT id,kind,name,lang,shown,config,only_major,names,active,unread,wait,sites,untaken,again FROM alert_way";
 
 fn one(r: &base::rusqlite::Row) -> base::rusqlite::Result<Row> {
     Ok(Row {
@@ -108,6 +112,8 @@ fn one(r: &base::rusqlite::Row) -> base::rusqlite::Result<Row> {
         unread: r.get(9)?,
         wait: r.get(10)?,
         sites: base::serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
+        untaken: r.get(12)?,
+        again: r.get(13)?,
     })
 }
 
@@ -274,6 +280,12 @@ fn ways(v: &Visit) -> Result<Answer> {
         let mut less: Vec<String> = sites(v, &w.sites)?.into_iter().filter(|(id, _)| w.sites.contains(id)).map(|(_, name)| name).collect();
         if let (Some(n), true) = (w.wait, w.least != NEVER) {
             less.push(say!(v, "sau {n} phút", "after {n} min"));
+        }
+        if w.untaken {
+            less.push(say!(v, "nếu chưa ai nhận xử lý", "if nobody has taken it"));
+        }
+        if let n @ 1.. = w.again {
+            less.push(say!(v, "nhắc lại mỗi {n} phút", "again every {n} min"));
         }
         rows.push(row(&[
             two(link(&format!("/alert/way/{}", w.id), &w.name), &kind_name(v, &w.kind)),
@@ -453,6 +465,27 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
             &say!(v, "Để trống thì theo cài đặt chung, đang là {usual} phút.", "Empty: as in the settings for all, which is {usual} min now."),
         )
     );
+    if k.id != SNOW {
+        about.push(tick(
+            "untaken",
+            w.is_some_and(|w| w.untaken),
+            &say!(
+                v,
+                "Chỉ báo nếu lúc đó chưa ai nhận xử lý (bước tiếp theo khi trực)",
+                "Tell only if nobody has taken the incident by then (the next step on call)"
+            ),
+        ));
+        about.push(field(
+            "again",
+            &say!(v, "Nhắc lại sau mỗi bao nhiêu phút", "Minutes after which to tell again"),
+            &w.filter(|w| w.again > 0).map_or_else(String::new, |w| w.again.to_string()),
+            &say!(
+                v,
+                "Cho đến khi có người nhận xử lý, tối đa {TIMES} tin. Để trống thì không nhắc.",
+                "Until somebody takes the incident, at most {TIMES} messages. Empty: never."
+            ),
+        ));
+    }
     let there = sites(v, w.map_or(&[], |w| &w.sites))?;
     if there.len() > 1 {
         let on = |id: &i64| w.is_some_and(|w| w.sites.contains(id));
@@ -576,6 +609,16 @@ fn save(v: &Visit) -> Result<Done> {
             refuse("Thời gian chờ là số phút từ 0 đến 1440, hoặc để trống.", "The time to wait is a number of minutes from 0 to 1440, or empty.")
         })?),
     };
+    let again = match v.sent.get("again") {
+        _ if k.id == SNOW => 0,
+        "" => 0,
+        n => n
+            .parse::<i64>()
+            .ok()
+            .filter(|n| *n == 0 || (5..=LONGEST).contains(n))
+            .ok_or_else(|| refuse("Nhắc lại sau 5 đến 1440 phút, hoặc để trống.", "Telling again takes 5 to 1440 minutes, or leave it empty."))?,
+    };
+    let untaken = k.id != SNOW && v.sent.get("untaken") == "1";
     let there = sites(v, old.as_ref().map_or(&[], |w| &w.sites))?;
     let mut only: Vec<i64> = v.sent.all("site").filter_map(|s| s.parse().ok()).filter(|id| there.iter().any(|s| s.0 == *id)).collect();
     only.sort_unstable();
@@ -589,8 +632,8 @@ fn save(v: &Visit) -> Result<Done> {
     let id = match &old {
         Some(w) => {
             v.db.execute(
-                "UPDATE alert_way SET name=?2,lang=?3,shown=?4,config=?5,only_major=?6,names=?7,wait=?8,sites=?9 WHERE id=?1",
-                params![w.id, name, lang, shown, sealed, least, named, wait, only],
+                "UPDATE alert_way SET name=?2,lang=?3,shown=?4,config=?5,only_major=?6,names=?7,wait=?8,sites=?9,untaken=?10,again=?11 WHERE id=?1",
+                params![w.id, name, lang, shown, sealed, least, named, wait, only, untaken, again],
             )?;
             // Somebody who was taken out of the list gets nothing any more, also not what still waits.
             let mut waits = v.db.prepare("SELECT id,only FROM alert_message WHERE way=?1 AND only IS NOT NULL AND sent IS NULL AND given_up IS NULL")?;
@@ -605,8 +648,8 @@ fn save(v: &Visit) -> Result<Done> {
         }
         None => {
             v.db.execute(
-                "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since,wait,sites) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                params![k.id, name, lang, shown, sealed, least, named, v.now, wait, only],
+                "INSERT INTO alert_way(kind,name,lang,shown,config,only_major,names,since,wait,sites,untaken,again) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
+                params![k.id, name, lang, shown, sealed, least, named, v.now, wait, only, untaken, again],
             )?;
             let id = v.db.last_insert_rowid();
             greet(v, id, lang)?;
