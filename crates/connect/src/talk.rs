@@ -124,8 +124,13 @@ impl Talk {
 
     /// Everything below this name, at most `LONGEST` values.
     pub async fn column(&mut self, root: &[u64]) -> Result<Column, Trouble> {
+        self.some(root, LONGEST).await
+    }
+
+    /// The first values below this name: about so many.
+    pub async fn some(&mut self, root: &[u64], most: usize) -> Result<Column, Trouble> {
         let (mut out, mut at) = (Vec::new(), root.to_vec());
-        while out.len() < LONGEST {
+        while out.len() < most.min(LONGEST) {
             // The first question already shows whether there is one value or a table.
             let rows = self.after(&at, if out.is_empty() { 4 } else { BULK }).await?;
             if rows.is_empty() {

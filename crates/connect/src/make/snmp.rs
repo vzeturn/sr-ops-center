@@ -1,6 +1,8 @@
 //! Printers, UPS, storage, switches and everything else that answers by SNMP, read by the public tables that all makers share:
 //! RFC 3805 (printers), RFC 1628 (UPS), RFC 2790 (computers and storage) and RFC 2863 (ports).
 
+mod maker;
+
 use super::{Bare, By, Config, Field, Kind, Known, Seen, State, Thing, Tried, percent};
 use crate::{
     reach::{NO_ANSWER, STRANGE, Trouble, other},
@@ -22,8 +24,8 @@ const BESIDE: usize = 128;
 const LONGEST: Duration = Duration::from_secs(15);
 
 const SEES: super::Words = (
-    "Máy in: mực, trống, giấy, số trang, lỗi, số serial. UPS: pin, tải, thời gian còn lại, đang chạy bằng pin. NAS và máy chủ: dung lượng từng ổ, CPU, bộ nhớ. Switch: từng cổng và tốc độ.",
-    "Printers: toner, drum, paper, pages, errors, serial number. UPS: battery, load, time left, running on battery. NAS and servers: space of each volume, processor, memory. Switches: each port and its speed.",
+    "Máy in: mực, trống, giấy, số trang, lỗi, số serial. UPS: pin, tải, thời gian còn lại, đang chạy bằng pin. NAS và máy chủ: dung lượng từng ổ, CPU, bộ nhớ. Switch: từng cổng và tốc độ. Đọc sâu hơn theo bảng riêng của hãng: Cisco, HP, Aruba Instant, Ruckus (ZoneDirector, SmartZone), FortiGate, Synology, QNAP, APC.",
+    "Printers: toner, drum, paper, pages, errors, serial number. UPS: battery, load, time left, running on battery. NAS and servers: space of each volume, processor, memory. Switches: each port and its speed. Read deeper by the maker's own tables: Cisco, HP, Aruba Instant, Ruckus (ZoneDirector, SmartZone), FortiGate, Synology, QNAP, APC.",
 );
 
 pub const OPEN: Kind = Kind {
@@ -128,7 +130,8 @@ fn several(host: &str) -> Option<Option<Vec<String>>> {
 }
 
 enum Heard {
-    Full(Box<Thing>),
+    /// The device, and what hangs on it: the access points of a controller.
+    Full(Box<Thing>, Vec<Thing>),
     /// It answers, but not everything came this time.
     Half,
     Refused,
@@ -141,6 +144,7 @@ pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own
     let (mut seen, mut asked) = (Seen::default(), JoinSet::new());
     for t in all {
         if known.refused.contains(&t.key) {
+            seen.bare.extend(hanging(known, &t.key));
             seen.bare.push(Bare { key: t.key, state: State::Refused });
             continue;
         }
@@ -156,7 +160,8 @@ pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own
         let Ok((t, heard)) = done else { continue };
         let had = known.met.contains(&t.key);
         let state = match heard {
-            Heard::Full(thing) => {
+            Heard::Full(thing, hangs) => {
+                seen.things.extend(hangs.into_iter().map(|h| Thing { key: below_key(&t.key, &h.key), ..h }));
                 seen.things.push(Thing { key: t.key, ..*thing });
                 continue;
             }
@@ -171,6 +176,7 @@ pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own
                 }
             }
         };
+        seen.bare.extend(hanging(known, &t.key));
         seen.bare.push(Bare { key: t.key, state });
     }
     let any = |s: State| seen.bare.iter().any(|b| b.state == s);
@@ -184,6 +190,17 @@ pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own
     Ok(seen)
 }
 
+/// No address has a space in it.
+fn below_key(key: &str, own: &str) -> String {
+    format!("{key} {own}")
+}
+
+/// Nobody says now how the access points of a silent controller are.
+fn hanging<'a>(known: &'a Known, key: &str) -> impl Iterator<Item = Bare> + use<'a> {
+    let from = below_key(key, "");
+    known.met.iter().filter(move |k| k.starts_with(&from)).map(|k| Bare { key: k.clone(), state: State::Unknown })
+}
+
 async fn one(t: &Target, access: Arc<Access>, own: bool, fresh: bool) -> Heard {
     let mut talk = match Talk::new(&t.host, t.port, access, own, fresh).await {
         Ok(talk) => talk,
@@ -195,11 +212,11 @@ async fn one(t: &Target, access: Arc<Access>, own: bool, fresh: bool) -> Heard {
     };
     // One end for everything: a slow device may not take the time of the others.
     match timeout(LONGEST, all).await {
-        Ok(Ok(mut thing)) => {
+        Ok(Ok((mut thing, hangs))) => {
             if thing.name.is_empty() {
                 thing.name.clone_from(&t.key);
             }
-            Heard::Full(Box::new(thing))
+            Heard::Full(Box::new(thing), hangs)
         }
         Ok(Err(Trouble::Denied(_))) => Heard::Refused,
         _ if talk.heard => Heard::Half,
@@ -255,6 +272,7 @@ const MAKERS: &[(u64, &str)] = &[
     (25506, "H3C"),
     (39165, "Hikvision"),
     (41112, "Ubiquiti"),
+    (47196, "Aruba"),
 ];
 
 /// What every device says about itself.
@@ -295,9 +313,12 @@ struct Table(BTreeMap<Vec<u64>, BTreeMap<u64, Got>>);
 
 impl Table {
     async fn read(talk: &mut Talk, root: &[u64], columns: &[u64]) -> Result<Table, Trouble> {
+        Table::some(talk, root, columns, usize::MAX).await
+    }
+    async fn some(talk: &mut Talk, root: &[u64], columns: &[u64], most: usize) -> Result<Table, Trouble> {
         let mut all: BTreeMap<Vec<u64>, BTreeMap<u64, Got>> = BTreeMap::new();
         for c in columns {
-            for (row, got) in talk.column(&below(root, &[*c])).await? {
+            for (row, got) in talk.some(&below(root, &[*c]), most).await? {
                 all.entry(row).or_default().insert(*c, got);
             }
         }
@@ -326,7 +347,7 @@ pub(super) fn note(what: &str, name: &str, n: Option<i64>, bad: bool) -> Value {
     json!({"what": what, "name": name, "n": n, "bad": bad})
 }
 
-async fn more(talk: &mut Talk, base: Base) -> Result<Thing, Trouble> {
+async fn more(talk: &mut Talk, base: Base) -> Result<(Thing, Vec<Thing>), Trouble> {
     let mut thing = Thing { address: base.address, place: base.place, name: base.name, state: State::On, uptime: base.uptime, ..Thing::default() };
     let (kind, mut detail) = if talk.first(PRINTER).await?.is_some() {
         ("printer", printer(talk, &mut thing).await?)
@@ -344,12 +365,14 @@ async fn more(talk: &mut Talk, base: Base) -> Result<Thing, Trouble> {
         (kind, json!({"volumes": detail.0, "notes": detail.1, "ports": ports}))
     };
     thing.kind = kind;
+    // The common table of printers has it all.
+    let hangs = if kind == "printer" { Vec::new() } else { maker::read(talk, base.maker, &mut thing, &mut detail).await? };
     if thing.model.is_empty() {
         thing.model = base.about.chars().take(80).collect::<String>().trim().to_string();
     }
     detail["maker"] = base.maker.into();
     thing.detail = Some(detail);
-    Ok(thing)
+    Ok((thing, hangs))
 }
 
 /// RFC 3805: minus 3 is "something is left", minus 2 is "not known".
@@ -429,24 +452,47 @@ async fn ups(talk: &mut Talk, thing: &mut Thing) -> Result<Value, Trouble> {
     let number = |c| of(&battery, c).and_then(|g| g.number());
     let source = talk.first(&below(UPS, &[4, 1])).await?.and_then(|g| g.number());
     let load = talk.column(&below(UPS, &[4, 4, 1, 5])).await?.iter().filter_map(|r| r.1.number()).filter(|n| (0..=1000).contains(n)).max();
-    let (charge, minutes) = (number(4).filter(|n| (0..=100).contains(n)), number(3).filter(|n| *n >= 0));
-    let on_battery = source == Some(5) || number(2).is_some_and(|n| n > 0);
+    let (ups, notes) = power(&Power {
+        charge: number(4),
+        minutes: number(3),
+        load,
+        warm: number(7),
+        battery: source == Some(5) || number(2).is_some_and(|n| n > 0),
+        low: matches!(number(1), Some(3 | 4)),
+        bypass: matches!(source, Some(2 | 4)),
+    });
+    Ok(json!({"ups": ups, "notes": notes}))
+}
+
+/// How a UPS is, whichever table says so.
+struct Power {
+    charge: Option<i64>,
+    minutes: Option<i64>,
+    load: Option<i64>,
+    warm: Option<i64>,
+    battery: bool,
+    low: bool,
+    bypass: bool,
+}
+
+fn power(p: &Power) -> (Value, Vec<Value>) {
+    let (charge, minutes) = (p.charge.filter(|n| (0..=100).contains(n)), p.minutes.filter(|n| *n >= 0));
     let mut notes = Vec::new();
-    if on_battery {
+    if p.battery {
         notes.push(note("on_battery", "", minutes, true));
     }
-    if matches!(number(1), Some(3 | 4)) {
+    if p.low {
         notes.push(note("battery_low", "", charge, true));
     }
-    if let Some(n) = load.filter(|n| *n >= 90) {
+    if let Some(n) = p.load.filter(|n| *n >= 90) {
         notes.push(note("overload", "", Some(n), n > 100));
     }
     // Bypass and "none": what hangs on it is not protected.
-    if matches!(source, Some(2 | 4)) {
+    if p.bypass {
         notes.push(note("bypass", "", None, true));
     }
-    let warm = number(7).filter(|n| (1..=150).contains(n));
-    Ok(json!({"ups": {"charge": charge, "minutes": minutes, "load": load, "battery": on_battery, "warm": warm}, "notes": notes}))
+    let warm = p.warm.filter(|n| (1..=150).contains(n));
+    (json!({"charge": charge, "minutes": minutes, "load": p.load, "battery": p.battery, "warm": warm}), notes)
 }
 
 /// Space, processor and memory.
