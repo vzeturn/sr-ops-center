@@ -140,7 +140,11 @@ fn one_alarm_for_a_fault_with_what_is_behind_it() {
     assert_eq!(live["state"], json!({"a1": "crit", "a2": "lost", "a3": "ok"}), "{live}");
     assert_eq!(live["alarms"].as_array().unwrap().len(), 1, "{live}");
     let alarm = &live["alarms"][0];
-    assert_eq!((alarm["device"].as_str(), alarm["impact"].as_i64(), alarm["where"].as_str()), (Some(front), Some(1), Some("M F1 · Server room")), "{live}");
+    assert_eq!(
+        (alarm["device"].as_str(), alarm["lost"].as_array().map(Vec::len), alarm["where"].as_str()),
+        (Some(front), Some(1), Some("M F1 · Server room")),
+        "{live}"
+    );
 }
 
 /// An administrator of the server, for a program that is not set up yet.
@@ -167,7 +171,7 @@ async fn served_at_its_addresses() {
     let address = listener.local_addr().unwrap();
     let router = base::web::router(app).into_make_service_with_connect_info::<std::net::SocketAddr>();
     tokio::spawn(async move { axum::serve(listener, router).await });
-    for (path, status) in [("/plan", "200"), ("/plan/data", "200"), ("/plan/map.js", "200"), ("/nothing", "404")] {
+    for (path, status) in [("/plan", "200"), ("/plan/data", "200"), ("/plan/view.js", "200"), ("/nothing", "404")] {
         let mut line = tokio::net::TcpStream::connect(address).await.unwrap();
         line.write_all(format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nMS-ASPNETCORE-TOKEN: p\r\nMS-ASPNETCORE-WINAUTHTOKEN: 1\r\nX-Forwarded-For: 127.0.0.1\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
         let mut answer = String::new();

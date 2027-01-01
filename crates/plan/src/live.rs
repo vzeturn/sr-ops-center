@@ -32,7 +32,7 @@ pub fn answer(v: &Visit) -> Result<Value> {
     }
     let all = devices::all(v.db)?;
     let by: HashMap<&str, &Device> = all.iter().map(|d| (d.id.as_str(), d)).collect();
-    let (_, plan) = current(v.db)?;
+    let (version, plan) = current(v.db)?;
     for f in &live.faults {
         let lost: HashSet<i64> = f.lost.iter().copied().collect();
         // The one at the front with the most behind it.
@@ -42,10 +42,13 @@ pub fn answer(v: &Visit) -> Result<Value> {
         let key = format!("a{root}");
         let Some(d) = by.get(key.as_str()) else { continue };
         let reference = format!("fault:{}", f.id);
-        let (mut title, mut ack, mut steps) = (String::new(), None, Vec::new());
+        let (mut title, mut ack, mut steps, mut incident, mut sev) = (String::new(), None, Vec::new(), None, "crit");
         if on("incidents") {
-            if let Some((written, taken_by)) = incidents::of_fault(v.db, &reference)? {
-                (title, ack) = (written, taken_by);
+            if let Some(case) = incidents::of_fault(v.db, &reference)? {
+                (title, ack, incident) = (case.title, case.taken_by, Some(case.id));
+                if case.level > 3 {
+                    sev = "warn";
+                }
             }
             steps = incidents::steps(&v.c, &reference)?.into_iter().map(|s| json!({"text": s.text, "at": s.at, "state": s.state})).collect();
         }
@@ -61,11 +64,13 @@ pub fn answer(v: &Visit) -> Result<Value> {
         put("title", json!(if title.is_empty() { &d.name } else { &title }));
         put("what", json!(say!(v, "Không trả lời", "Does not answer")));
         put("since", json!(f.began));
+        put("sev", json!(sev));
+        put("incident", json!(incident));
         if let Some(spot) = spot(v, &plan, &by, &key) {
             put("where", json!(spot));
         }
         if lost.len() > 1 {
-            put("impact", json!(lost.len() - 1));
+            put("lost", json!(f.lost.iter().filter(|id| **id != root).map(|id| format!("a{id}")).collect::<Vec<_>>()));
         }
         if let Some((_, cause)) = live.state.get(&root).filter(|s| !s.1.is_empty()) {
             put("cause", json!(cause));
@@ -84,7 +89,8 @@ pub fn answer(v: &Visit) -> Result<Value> {
     for (id, word) in words {
         states.insert(format!("a{id}"), json!(word));
     }
-    Ok(json!({"at": v.now, "state": states, "alarms": alarms}))
+    let read: Map<String, Value> = live.ms.iter().map(|(id, ms)| (format!("a{id}"), json!([["Answers in", format!("{ms:.0} ms")]]))).collect();
+    Ok(json!({"at": v.now, "version": version, "count": all.len(), "state": states, "alarms": alarms, "read": read}))
 }
 
 fn inside(points: &[[f64; 2]], x: f64, y: f64) -> bool {

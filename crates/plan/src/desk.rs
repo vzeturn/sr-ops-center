@@ -21,8 +21,11 @@ pub const DESK: Part = Part {
         View { path: "versions", menu: None, need: Role::Reader, build: versions },
         View { path: "version", menu: None, need: Role::Reader, build: version },
         View { path: "picture", menu: None, need: Role::Reader, build: picture },
-        View { path: "map.js", menu: None, need: Role::Reader, build: script },
+        View { path: "boot.js", menu: None, need: Role::Reader, build: boot },
+        View { path: "view.js", menu: None, need: Role::Reader, build: view_script },
+        View { path: "edit.js", menu: None, need: Role::Operator, build: edit_script },
         View { path: "plan.css", menu: None, need: Role::Reader, build: style },
+        View { path: "editor.css", menu: None, need: Role::Operator, build: editor_style },
     ],
     acts: &[
         Act { path: "draft-save", need: Role::Operator, run: draft_save },
@@ -35,32 +38,64 @@ pub const DESK: Part = Part {
     ..Part::EMPTY
 };
 
-fn shell(title: String, mode: &str) -> Answer {
-    let body = html!(
-        "<link rel=\"stylesheet\" href=\"/plan/plan.css\"><div id=\"map\" data-mode=\"{}\" data-data=\"/plan/data\" data-live=\"/plan/live\"></div><script src=\"/plan/map.js\" defer></script>",
-        mode
-    );
-    Answer::Page(Page { title, body, ..Page::default() })
+fn shell(title: String, mode: &str, style: &str) -> Page {
+    let body =
+        html!("<link rel=\"stylesheet\" href=\"/plan/{}\"><div id=\"plan\" data-mode=\"{}\"></div><script src=\"/plan/boot.js\" defer></script>", style, mode);
+    Page { title, body, ..Page::default() }
 }
 
 fn page(v: &Visit) -> Result<Answer> {
-    Ok(shell(say!(v, "Sơ đồ", "Map"), "view"))
+    Ok(Answer::Page(shell(say!(v, "Sơ đồ", "Map"), "view", "plan.css")))
 }
 
 fn edit(v: &Visit) -> Result<Answer> {
-    Ok(shell(say!(v, "Sửa sơ đồ", "Edit the map"), "edit"))
+    Ok(Answer::Page(Page { alone: Some("ed-page"), ..shell(say!(v, "Sửa sơ đồ", "Edit the map"), "edit", "editor.css") }))
 }
 
 fn file(name: &str, kind: &'static str, bytes: Vec<u8>) -> Answer {
     Answer::File { name: name.into(), kind, bytes }
 }
 
-fn script(_: &Visit) -> Result<Answer> {
-    Ok(file("map.js", "text/javascript; charset=utf-8", include_bytes!("../static/map.js").to_vec()))
+const SCRIPT: &str = "text/javascript; charset=utf-8";
+const STYLE: &str = "text/css; charset=utf-8";
+
+fn boot(_: &Visit) -> Result<Answer> {
+    Ok(file("boot.js", SCRIPT, include_bytes!("../static/boot.js").to_vec()))
+}
+
+fn view_script(_: &Visit) -> Result<Answer> {
+    let all = concat!(
+        include_str!("../static/plan.js"),
+        include_str!("../static/model.js"),
+        include_str!("../static/map.js"),
+        include_str!("../static/ui.js"),
+        include_str!("../static/view.js")
+    );
+    Ok(file("view.js", SCRIPT, all.into()))
+}
+
+fn edit_script(_: &Visit) -> Result<Answer> {
+    let all = concat!(
+        include_str!("../static/plan.js"),
+        include_str!("../static/edit-html.js"),
+        include_str!("../static/editor.js"),
+        include_str!("../static/sync.js"),
+        include_str!("../static/editor-draw.js"),
+        include_str!("../static/editor-tools.js"),
+        include_str!("../static/editor-panel.js"),
+        include_str!("../static/editor-rack.js"),
+        include_str!("../static/devices.js"),
+        include_str!("../static/edit-start.js")
+    );
+    Ok(file("edit.js", SCRIPT, all.into()))
 }
 
 fn style(_: &Visit) -> Result<Answer> {
-    Ok(file("plan.css", "text/css; charset=utf-8", include_bytes!("../static/plan.css").to_vec()))
+    Ok(file("plan.css", STYLE, include_bytes!("../static/plan.css").to_vec()))
+}
+
+fn editor_style(_: &Visit) -> Result<Answer> {
+    Ok(file("editor.css", STYLE, include_bytes!("../static/editor.css").to_vec()))
 }
 
 /// A kept document, without the places of devices that are not there any more.

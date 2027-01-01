@@ -97,6 +97,8 @@ pub struct Page {
     /// Buttons on the right of the title.
     pub right: Html,
     pub body: Html,
+    /// The class of a page that fills the window itself: no frame, no style of the working pages.
+    pub alone: Option<&'static str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -471,6 +473,18 @@ fn menu(v: &Visit, here: &str) -> Html {
 
 /// The whole document around a page.
 pub fn frame(v: &Visit, here: &str, page: &Page, build: &str) -> Result<String> {
+    if let Some(class) = page.alone {
+        return Ok(html!(
+            "<!doctype html><html lang=\"{}\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{} · {}</title></head><body class=\"{}\">{}</body></html>",
+            v.lang.code(),
+            page.title,
+            crate::PRODUCT,
+            class,
+            page.body
+        )
+        .text()
+        .to_string());
+    }
     let mut note = Html::new();
     if !crate::user::setup_done(v.db)? && here != "/base/setup" && v.may(Role::Admin) {
         note = html!(

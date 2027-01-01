@@ -248,12 +248,22 @@ pub fn tell(db: &Connection, now: i64, who: &str, id: i64) -> Result<bool> {
     Ok(done)
 }
 
-/// Title ("" when nobody wrote one) and who took the incident of the fault `reference`.
-pub fn of_fault(db: &Connection, reference: &str) -> Result<Option<(String, Option<String>)>> {
-    let found =
-        db.query_row("SELECT title,taken_by FROM incidents_case WHERE ref=COALESCE((SELECT joined FROM incidents_case WHERE ref=?1),?1)", [reference], |r| {
-            Ok((r.get(0)?, r.get(1)?))
-        });
+/// The incident of a fault, for a page of another module.
+pub struct OfFault {
+    pub id: i64,
+    /// "" when nobody wrote one.
+    pub title: String,
+    pub taken_by: Option<String>,
+    /// 1 is the worst, 4 the least.
+    pub level: i64,
+}
+
+pub fn of_fault(db: &Connection, reference: &str) -> Result<Option<OfFault>> {
+    let found = db.query_row(
+        "SELECT id,title,taken_by,MIN(severity+low,4) FROM incidents_case WHERE ref=COALESCE((SELECT joined FROM incidents_case WHERE ref=?1),?1)",
+        [reference],
+        |r| Ok(OfFault { id: r.get(0)?, title: r.get(1)?, taken_by: r.get(2)?, level: r.get(3)? }),
+    );
     Ok(found.optional()?)
 }
 

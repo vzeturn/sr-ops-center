@@ -345,6 +345,7 @@ fn measured_save(db: &Connection, now: i64, who: &str, sent: &Fields, id: Option
         }
         db.execute("UPDATE base_asset SET name=?2,address=?3,owner=?4,note=?5,version=version+1 WHERE id=?1", params![id, name, address, owner, note])?;
     }
+    let rhythm = rhythm_save(db, id, sent)?;
     let mut m = db.query_row(&format!("SELECT {MORE} FROM plan_more WHERE asset=?1"), [id], |r| more(r, 0)).optional()?.unwrap_or_default();
     let before = m.clone();
     change_more(db, sent, &format!("a{id}"), &mut m)?;
@@ -371,9 +372,10 @@ fn measured_save(db: &Connection, now: i64, who: &str, sent: &Fields, id: Option
         };
         asset::set_behind(db, id, front)?;
     }
-    let mut old = vec![("name", d.name), ("address", d.address), ("owner", d.owner), ("note", d.note), ("parent", front_before)];
+    let (mut old, mut kept) = rhythm;
+    old.extend([("name", d.name), ("address", d.address), ("owner", d.owner), ("note", d.note), ("parent", front_before)]);
     old.extend(before.fields());
-    let mut kept = vec![("name", name), ("address", address), ("owner", owner), ("note", note), ("parent", behind(db)?)];
+    kept.extend([("name", name), ("address", address), ("owner", owner), ("note", note), ("parent", behind(db)?)]);
     kept.extend(m.fields());
     let detail = changes(&old, &kept);
     // A new one stands in the log as added already.
@@ -381,6 +383,31 @@ fn measured_save(db: &Connection, now: i64, who: &str, sent: &Fields, id: Option
         db::audit(db, now, who, "device.change", &format!("device:{id}"), &detail)?;
     }
     Ok(format!("a{id}"))
+}
+
+type Named = Vec<(&'static str, String)>;
+
+/// How often a device is measured and whether it is critical; the values before and after.
+fn rhythm_save(db: &Connection, id: i64, sent: &Fields) -> Result<(Named, Named)> {
+    let (was, serious): (Option<i64>, bool) = db.query_row("SELECT every,critical FROM base_asset WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let (mut every, mut critical) = (was, serious);
+    if has(sent, "every") {
+        every = match sent.get("every") {
+            "" => None,
+            n => match n.parse() {
+                Ok(n) if (10..=86400).contains(&n) => Some(n),
+                _ => return Err(refuse("Đo mỗi 10 đến 86400 giây.", "Check every 10 to 86400 seconds.")),
+            },
+        };
+    }
+    if has(sent, "critical") {
+        critical = !sent.get("critical").is_empty();
+    }
+    if (every, critical) != (was, serious) {
+        db.execute("UPDATE base_asset SET every=?2,critical=?3,version=version+1 WHERE id=?1", params![id, every, critical])?;
+    }
+    let named = |every: Option<i64>, critical: bool| vec![("every", every.map_or(String::new(), |n| n.to_string())), ("critical", critical.to_string())];
+    Ok((named(was, serious), named(every, critical)))
 }
 
 /// Without `id` a new device: measured when it has an address, gear when it has none. Run inside one transaction.

@@ -610,6 +610,7 @@ fn case(v: &Visit) -> Result<Answer> {
         },
         right: buttons,
         body: html!("<div class=\"grid g3\"><div>{}</div><div>{}</div></div>", left, right),
+        ..Page::default()
     }))
 }
 

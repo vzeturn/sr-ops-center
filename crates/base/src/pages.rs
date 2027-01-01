@@ -557,6 +557,7 @@ fn device(v: &Visit) -> Result<Answer> {
         mark,
         right,
         body: html!("<div class=\"grid g3\"><div>{}</div><div>{}</div></div>", main, side),
+        ..Page::default()
     }))
 }
 

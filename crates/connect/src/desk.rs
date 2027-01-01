@@ -426,7 +426,7 @@ fn one_link(v: &Visit) -> Result<Answer> {
     body.push(edit(v, k, Some(&w)));
     let (minutes, kind) = (EVERY / MINUTE, k.name);
     let pace = say!(v, "{kind}, đọc mỗi {minutes} phút. {why}", "{kind}, read every {minutes} min. {why}");
-    Ok(Answer::Page(Page { title: w.name.clone(), sub: plain(pace.trim()), mark: mark.html(), right, body }))
+    Ok(Answer::Page(Page { title: w.name.clone(), sub: plain(pace.trim()), mark: mark.html(), right, body, ..Page::default() }))
 }
 
 fn save(v: &Visit) -> Result<Done> {
