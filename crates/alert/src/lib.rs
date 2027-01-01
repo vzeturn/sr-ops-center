@@ -24,7 +24,7 @@ use ticket::*;
 pub const MODULE: Module = Module {
     id: "alert",
     name: ("Cảnh báo", "Alerts"),
-    migrations: &[TABLES, TICKETS, OWN, SAID, UNTIL_TAKEN],
+    migrations: &[TABLES, TICKETS, OWN, SAID, UNTIL_TAKEN, NEWS],
     wall: None,
     jobs: &[
         Job { name: "alert.read", every: 5 * SECOND, work: Work::Short(read) },
@@ -92,6 +92,12 @@ ALTER TABLE alert_fault ADD COLUMN taken INTEGER;
 ALTER TABLE alert_told ADD COLUMN at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE alert_told ADD COLUMN times INTEGER NOT NULL DEFAULT 1;
 ";
+/// How often an open fault said something new of its own, and how much of that a way has told: it tells once more when it is behind.
+/// Counted, because the event may carry a time from before the last message.
+const NEWS: &str = "
+ALTER TABLE alert_fault ADD COLUMN news INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alert_told ADD COLUMN news INTEGER NOT NULL DEFAULT 0;
+";
 /// Nobody is reminded for ever.
 const TIMES: i64 = 12;
 
@@ -134,6 +140,20 @@ fn with(known: &str, more: Vec<i64>) -> Result<String> {
     Ok(serde_json::to_string(&all)?)
 }
 
+/// The own words that a fault brings.
+fn own(e: &Event) -> Option<String> {
+    let what = &e.data["what"];
+    what.is_array().then(|| base::json!({"what": what, "first": e.data["first"]}).to_string())
+}
+
+/// An open fault has new words of its own.
+fn news(db: &Connection, e: &Event) -> Result<()> {
+    if let Some(said) = own(e) {
+        db.execute("UPDATE alert_fault SET said=?2,news=news+1 WHERE ref=?1", params![e.reference, said])?;
+    }
+    Ok(())
+}
+
 /// Keeps the faults that are open. An event about one that this module never heard of changes nothing.
 fn on_event(db: &Connection, e: &Event) -> Result<()> {
     let known = |r: &str| -> Result<Option<String>> { Ok(db.query_row("SELECT assets FROM alert_fault WHERE ref=?1", [r], |r| r.get(0)).optional()?) };
@@ -146,10 +166,6 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
     let (yes, place) = (|key: &str| e.data[key].as_bool() == Some(true), e.data["place"].as_str().unwrap_or(""));
     match e.kind.as_str() {
         "fault.began" => {
-            let said = match &e.data["what"] {
-                what if what.is_array() => base::json!({"what": what, "first": e.data["first"]}).to_string(),
-                _ => String::new(),
-            };
             db.execute(
                 "INSERT OR IGNORE INTO alert_fault(ref,began,place,major,everything,assets,said) VALUES(?1,?2,?3,?4,?5,?6,?7)",
                 params![
@@ -159,16 +175,20 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                     yes("major"),
                     yes("everything"),
                     with("[]", numbers(&e.data["assets"]))?,
-                    said
+                    own(e).unwrap_or_default()
                 ],
             )?;
         }
-        "fault.more" => grow(&e.reference, numbers(&e.data["assets"]))?,
+        "fault.more" => {
+            grow(&e.reference, numbers(&e.data["assets"]))?;
+            news(db, e)?;
+        }
         "fault.major" => {
             db.execute(
                 "UPDATE alert_fault SET major=1,everything=MAX(everything,?2),place=?3,grew=?4 WHERE ref=?1",
                 params![e.reference, yes("everything"), place, e.at],
             )?;
+            news(db, e)?;
         }
         "fault.joined" => {
             let into = e.data["into"].as_str().unwrap_or("");
@@ -305,7 +325,8 @@ fn ask(db: &Connection, e: &Event) -> Result<()> {
 
 fn told(db: &Connection, now: i64, way: i64, reference: &str, stage: i64) -> Result<()> {
     db.execute(
-        "INSERT INTO alert_told(way,ref,stage,at) VALUES(?1,?2,?3,?4) ON CONFLICT(way,ref) DO UPDATE SET stage=excluded.stage,at=excluded.at,times=times+1",
+        "INSERT INTO alert_told(way,ref,stage,at,news) VALUES(?1,?2,?3,?4,(SELECT news FROM alert_fault WHERE ref=?2))
+         ON CONFLICT(way,ref) DO UPDATE SET stage=excluded.stage,at=excluded.at,times=times+1,news=excluded.news",
         params![way, reference, stage, now],
     )?;
     Ok(())
@@ -327,6 +348,8 @@ struct Fault {
     back: i64,
     /// What happened and what to do first, for a fault that brings its own words.
     said: Option<Said>,
+    /// How often those words told something new.
+    news: i64,
     taken: bool,
 }
 
@@ -387,7 +410,7 @@ impl Way {
 fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
     Ok(db
         .prepare_cached(
-            "SELECT ref,began,place,major,everything,assets,ended,grew,aside,back,said,taken IS NOT NULL FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref",
+            "SELECT ref,began,place,major,everything,assets,ended,grew,aside,back,said,taken IS NOT NULL,news FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref",
         )?
         .query_map([one], |r| {
             let assets: String = r.get(5)?;
@@ -404,6 +427,7 @@ fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
                 back: r.get(9)?,
                 said: Said::read(&r.get::<_, String>(10)?),
                 taken: r.get(11)?,
+                news: r.get(12)?,
             })
         })?
         .collect::<Result<_, _>>()?)
@@ -452,11 +476,11 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
     for w in &ways {
         let wait = w.wait.unwrap_or(wait) * MINUTE;
         for f in &faults {
-            let (had, at, times): (i64, i64, i64) = db
-                .prepare_cached("SELECT stage,at,times FROM alert_told WHERE way=?1 AND ref=?2")?
-                .query_row(params![w.id, f.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            let (had, at, times, heard): (i64, i64, i64, i64) = db
+                .prepare_cached("SELECT stage,at,times,news FROM alert_told WHERE way=?1 AND ref=?2")?
+                .query_row(params![w.id, f.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                 .optional()?
-                .unwrap_or((0, 0, 0));
+                .unwrap_or((0, 0, 0, 0));
             // Told before there was a time to it: from now on.
             let remind = !f.taken && w.again > 0 && times < TIMES && now - at >= w.again * MINUTE;
             let (stage, spared) = (f.stage(), !w.hears(f, &place));
@@ -467,6 +491,7 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 // Nothing but the end is said by a way that is off, and only into a ticket.
                 None if w.off => continue,
                 None if had == 0 && w.untaken && f.taken => continue,
+                None if had >= stage && heard < f.news => "more",
                 None if had >= stage && remind => "again",
                 None if had >= stage || (had == 0 && (spared || f.began.max(f.grew) < w.since || now - f.began < wait)) => continue,
                 None if f.major => "major",

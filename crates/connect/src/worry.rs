@@ -10,22 +10,29 @@ use base::{
     MINUTE, Result, Value,
     asset::{Park, Way, way},
     db, json,
-    rusqlite::{Connection, params},
+    rusqlite::{Connection, OptionalExtension, params},
     serde_json,
 };
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub(crate) const TABLE: &str = "
 CREATE TABLE connect_worry(
   id INTEGER PRIMARY KEY AUTOINCREMENT, link INTEGER NOT NULL, key TEXT NOT NULL, began INTEGER NOT NULL, fault TEXT, UNIQUE(link,key)) STRICT;
 ";
 
+/// What people were told about an open fault, as `{kind: `TOLD`}`, and what is new, with the time it was first seen.
+/// NULL: the fault was opened before this was kept.
+pub(crate) const KINDS: &str = "ALTER TABLE connect_worry ADD COLUMN kinds TEXT;";
+const TOLD: i64 = 0;
+
 /// The devices of one controller that are gone, all in one.
 const GONE: &str = "gone:";
 /// These do not wait for a second reading.
 const AT_ONCE: [&str; 8] = ["smoke", "gas", "carbon_monoxide", "water", "on_battery", "wan_down", "bypass", "overload"];
 /// Many people notice these, or something is in danger.
-const MAJOR: [&str; 6] = ["smoke", "gas", "carbon_monoxide", "water", "on_battery", "wan_down"];
+const MAJOR: [&str; 7] = ["smoke", "gas", "carbon_monoxide", "water", "on_battery", "wan_down", DISKS];
+/// More than one disk of a device has failed: the next one may take the data with it.
+const DISKS: &str = "disks";
 /// What a controller misses. A sensor that says nothing for a while is no trouble.
 const MISSED: [&str; 9] = ["gateway", "controller", "switch", "ap", "router", "camera", "printer", "ups", "storage"];
 
@@ -144,6 +151,43 @@ struct Bad {
     count: usize,
     urgent: bool,
     major: bool,
+    /// What a device says is wrong with it. Empty for the devices that are gone.
+    kinds: Vec<Kind>,
+}
+
+/// One trouble of a device. Numbers that change, such as the minutes left, do not make it another one.
+struct Kind {
+    key: String,
+    what: String,
+    /// None: it only weighs, and other kinds say it.
+    words: Option<(String, String)>,
+}
+
+impl Kind {
+    fn urgent(&self) -> bool {
+        AT_ONCE.contains(&self.what.as_str())
+    }
+    fn major(&self) -> bool {
+        MAJOR.contains(&self.what.as_str())
+    }
+}
+
+fn kinds(notes: &[&Value]) -> Vec<Kind> {
+    let text = |n: &Value, key: &str| n[key].as_str().unwrap_or("").to_string();
+    let mut all: Vec<Kind> =
+        notes.iter().map(|n| Kind { key: format!("{}:{}", text(n, "what"), text(n, "name")), what: text(n, "what"), words: Some(words(n)) }).collect();
+    if notes.iter().filter(|n| n["part"] == "disk").count() > 1 {
+        all.push(Kind { key: DISKS.into(), what: DISKS.into(), words: None });
+    }
+    all
+}
+
+/// What is said about a device and what to do first: what is new stands in front, and of that what is major.
+fn tell(place: &str, all: &[Kind], new: impl Fn(&Kind) -> bool) -> ([String; 2], [&'static str; 2]) {
+    let mut all: Vec<(&Kind, &(String, String))> = all.iter().filter_map(|k| Some((k, k.words.as_ref()?))).collect();
+    all.sort_by_key(|(k, _)| (!new(k), !k.major()));
+    let said = |of: fn(&(String, String)) -> &str| format!("{place}: {}", all.iter().map(|(_, w)| of(w)).collect::<Vec<_>>().join(", "));
+    ([said(|w| &w.0), said(|w| &w.1)], advice(all.first().map_or("", |(k, _)| &k.what)))
 }
 
 fn host(address: &str) -> Option<&str> {
@@ -188,20 +232,21 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
                 unsure.insert(key);
             }
             State::On if fresh => {
-                let notes = bad_notes(&detail);
-                let Some(one) = notes.first() else { continue };
-                let all: Vec<(String, String)> = notes.iter().map(|n| words(n)).collect();
-                let said = |of: fn(&(String, String)) -> &str| format!("{thing}: {}", all.iter().map(of).collect::<Vec<_>>().join(", "));
-                let any = |list: &[&str]| notes.iter().any(|n| n["what"].as_str().is_some_and(|w| list.contains(&w)));
+                let kinds = kinds(&bad_notes(&detail));
+                if kinds.is_empty() {
+                    continue;
+                }
+                let (what, first) = tell(&thing, &kinds, |_| true);
                 bad.push(Bad {
-                    what: [said(|w| &w.0), said(|w| &w.1)],
-                    first: advice(one["what"].as_str().unwrap_or("")),
+                    what,
+                    first,
                     count: assets.len(),
                     assets,
-                    urgent: any(&AT_ONCE),
-                    major: any(&MAJOR),
+                    urgent: kinds.iter().any(Kind::urgent),
+                    major: kinds.iter().any(Kind::major),
                     place: thing,
                     key,
+                    kinds,
                 });
             }
             // A device of the list is asked by the pings, and they tell it.
@@ -224,7 +269,7 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
             1 => [format!("{names} mất kết nối với {name}"), format!("{names} is offline at {name}")],
             _ => [format!("{n} thiết bị mất kết nối với {name}: {names}"), format!("{n} devices are offline at {name}: {names}")],
         };
-        bad.push(Bad { key: GONE.into(), place: name, what, first: advice("gone"), assets: vec![], count: n, urgent: false, major: false });
+        bad.push(Bad { key: GONE.into(), place: name, what, first: advice("gone"), assets: vec![], count: n, urgent: false, major: false, kinds: vec![] });
     }
     let now_bad: HashSet<&str> = bad.iter().map(|b| b.key.as_str()).collect();
     for (id, key, fault) in known(db, link)? {
@@ -234,10 +279,16 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
     }
     for b in &bad {
         db.execute("INSERT OR IGNORE INTO connect_worry(link,key,began) VALUES(?1,?2,?3)", params![link, b.key, now])?;
-        let (id, began, fault): (i64, i64, Option<String>) =
-            db.query_row("SELECT id,began,fault FROM connect_worry WHERE link=?1 AND key=?2", params![link, b.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+        let (id, began, fault, had): (i64, i64, Option<String>, Option<String>) =
+            db.query_row("SELECT id,began,fault,kinds FROM connect_worry WHERE link=?1 AND key=?2", params![link, b.key], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?;
+        if let Some(fault) = fault {
+            more(db, now, id, &fault, had.as_deref(), b)?;
+            continue;
+        }
         // A cover that is open for a moment calls nobody.
-        if fault.is_some() || !(b.urgent || now - began >= EVERY - MINUTE) {
+        if !(b.urgent || now - began >= EVERY - MINUTE) {
             continue;
         }
         let reference = format!("device:{id}:{now}");
@@ -245,7 +296,43 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
             "began": began, "place": b.place, "major": b.major, "everything": false, "devices": b.count, "assets": b.assets, "what": b.what, "first": b.first,
         });
         db::event(db, now, "fault.began", &reference, &data)?;
-        db.execute("UPDATE connect_worry SET fault=?2 WHERE id=?1", params![id, reference])?;
+        let told: BTreeMap<&str, i64> = b.kinds.iter().map(|k| (k.key.as_str(), TOLD)).collect();
+        db.execute("UPDATE connect_worry SET fault=?2,kinds=?3 WHERE id=?1", params![id, reference, serde_json::to_string(&told)?])?;
+    }
+    Ok(())
+}
+
+/// A device whose fault is open says something new: people are told again, once for each kind until the fault ends.
+fn more(db: &Connection, now: i64, id: i64, fault: &str, had: Option<&str>, b: &Bad) -> Result<()> {
+    let mut all: BTreeMap<String, i64> = match had.and_then(|text| serde_json::from_str(text).ok()) {
+        Some(all) => all,
+        // What was told is not known, only whether it was major. If not, what is major now is new.
+        None => {
+            let major = "SELECT 1 FROM base_event WHERE ref=?1 AND kind IN ('fault.began','fault.major') AND json_extract(data,'$.major')";
+            let major = db.query_row(major, [fault], |_| Ok(())).optional()?.is_some();
+            b.kinds.iter().filter(|k| major || !k.major()).map(|k| (k.key.clone(), TOLD)).collect()
+        }
+    };
+    // What went away before anybody was told starts anew.
+    all.retain(|key, seen| *seen == TOLD || b.kinds.iter().any(|k| k.key == *key));
+    for k in &b.kinds {
+        all.entry(k.key.clone()).or_insert(now);
+    }
+    // As at the beginning: only what is urgent does not wait for the next reading.
+    let due = b.kinds.iter().any(|k| all[&k.key] != TOLD && (k.urgent() || now - all[&k.key] >= EVERY - MINUTE));
+    if due {
+        let (what, first) = tell(&b.place, &b.kinds, |k| all[&k.key] != TOLD);
+        // One event, so that it is one message.
+        let kind = if b.major { "fault.major" } else { "fault.more" };
+        db::event(db, now, kind, fault, &json!({"place": b.place, "major": b.major, "everything": false, "assets": b.assets, "what": what, "first": first}))?;
+        // The message names all that is wrong now.
+        for k in &b.kinds {
+            all.insert(k.key.clone(), TOLD);
+        }
+    }
+    let all = serde_json::to_string(&all)?;
+    if had != Some(all.as_str()) {
+        db.execute("UPDATE connect_worry SET kinds=?2 WHERE id=?1", params![id, all])?;
     }
     Ok(())
 }
