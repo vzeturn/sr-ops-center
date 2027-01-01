@@ -10,7 +10,7 @@ use base::{
     MINUTE, Result, Value,
     asset::{Park, Way, way},
     db, json,
-    rusqlite::{Connection, params},
+    rusqlite::{Connection, OptionalExtension, params},
     serde_json,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -304,10 +304,14 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
 
 /// A device whose fault is open says something new: people are told again, once for each kind until the fault ends.
 fn more(db: &Connection, now: i64, id: i64, fault: &str, had: Option<&str>, b: &Bad) -> Result<()> {
-    let mut all: BTreeMap<String, i64> = match had {
-        Some(text) => serde_json::from_str(text)?,
-        // Nobody knows what was told. Better something major twice than never.
-        None => b.kinds.iter().filter(|k| !k.major()).map(|k| (k.key.clone(), TOLD)).collect(),
+    let mut all: BTreeMap<String, i64> = match had.and_then(|text| serde_json::from_str(text).ok()) {
+        Some(all) => all,
+        // What was told is not known, only whether it was major. If not, what is major now is new.
+        None => {
+            let major = "SELECT 1 FROM base_event WHERE ref=?1 AND kind IN ('fault.began','fault.major') AND json_extract(data,'$.major')";
+            let major = db.query_row(major, [fault], |_| Ok(())).optional()?.is_some();
+            b.kinds.iter().filter(|k| major || !k.major()).map(|k| (k.key.clone(), TOLD)).collect()
+        }
     };
     // What went away before anybody was told starts anew.
     all.retain(|key, seen| *seen == TOLD || b.kinds.iter().any(|k| k.key == *key));

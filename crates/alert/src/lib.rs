@@ -92,8 +92,12 @@ ALTER TABLE alert_fault ADD COLUMN taken INTEGER;
 ALTER TABLE alert_told ADD COLUMN at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE alert_told ADD COLUMN times INTEGER NOT NULL DEFAULT 1;
 ";
-/// When an open fault said something new of its own: whoever was told before that is told once more.
-const NEWS: &str = "ALTER TABLE alert_fault ADD COLUMN news INTEGER NOT NULL DEFAULT 0;";
+/// How often an open fault said something new of its own, and how much of that a way has told: it tells once more when it is behind.
+/// Counted, because the event may carry a time from before the last message.
+const NEWS: &str = "
+ALTER TABLE alert_fault ADD COLUMN news INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alert_told ADD COLUMN news INTEGER NOT NULL DEFAULT 0;
+";
 /// Nobody is reminded for ever.
 const TIMES: i64 = 12;
 
@@ -145,7 +149,7 @@ fn own(e: &Event) -> Option<String> {
 /// An open fault has new words of its own.
 fn news(db: &Connection, e: &Event) -> Result<()> {
     if let Some(said) = own(e) {
-        db.execute("UPDATE alert_fault SET said=?2,news=?3 WHERE ref=?1", params![e.reference, said, e.at])?;
+        db.execute("UPDATE alert_fault SET said=?2,news=news+1 WHERE ref=?1", params![e.reference, said])?;
     }
     Ok(())
 }
@@ -321,7 +325,8 @@ fn ask(db: &Connection, e: &Event) -> Result<()> {
 
 fn told(db: &Connection, now: i64, way: i64, reference: &str, stage: i64) -> Result<()> {
     db.execute(
-        "INSERT INTO alert_told(way,ref,stage,at) VALUES(?1,?2,?3,?4) ON CONFLICT(way,ref) DO UPDATE SET stage=excluded.stage,at=excluded.at,times=times+1",
+        "INSERT INTO alert_told(way,ref,stage,at,news) VALUES(?1,?2,?3,?4,(SELECT news FROM alert_fault WHERE ref=?2))
+         ON CONFLICT(way,ref) DO UPDATE SET stage=excluded.stage,at=excluded.at,times=times+1,news=excluded.news",
         params![way, reference, stage, now],
     )?;
     Ok(())
@@ -343,7 +348,7 @@ struct Fault {
     back: i64,
     /// What happened and what to do first, for a fault that brings its own words.
     said: Option<Said>,
-    /// When those words last told something new.
+    /// How often those words told something new.
     news: i64,
     taken: bool,
 }
@@ -432,7 +437,7 @@ fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
 fn decide(db: &Connection, now: i64) -> Result<()> {
     // The clock may have been ahead: nothing begins in the future.
     db.execute("UPDATE alert_way SET since=?1 WHERE since>?1", [now])?;
-    db.execute("UPDATE alert_fault SET began=MIN(began,?1),grew=MIN(grew,?1),news=MIN(news,?1) WHERE MAX(began,grew,news)>?1", [now])?;
+    db.execute("UPDATE alert_fault SET began=MIN(began,?1),grew=MIN(grew,?1) WHERE MAX(began,grew)>?1", [now])?;
     let faults = faults(db, None)?;
     if faults.is_empty() {
         return Ok(());
@@ -471,11 +476,11 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
     for w in &ways {
         let wait = w.wait.unwrap_or(wait) * MINUTE;
         for f in &faults {
-            let (had, at, times): (i64, i64, i64) = db
-                .prepare_cached("SELECT stage,at,times FROM alert_told WHERE way=?1 AND ref=?2")?
-                .query_row(params![w.id, f.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            let (had, at, times, heard): (i64, i64, i64, i64) = db
+                .prepare_cached("SELECT stage,at,times,news FROM alert_told WHERE way=?1 AND ref=?2")?
+                .query_row(params![w.id, f.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                 .optional()?
-                .unwrap_or((0, 0, 0));
+                .unwrap_or((0, 0, 0, 0));
             // Told before there was a time to it: from now on.
             let remind = !f.taken && w.again > 0 && times < TIMES && now - at >= w.again * MINUTE;
             let (stage, spared) = (f.stage(), !w.hears(f, &place));
@@ -486,7 +491,7 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 // Nothing but the end is said by a way that is off, and only into a ticket.
                 None if w.off => continue,
                 None if had == 0 && w.untaken && f.taken => continue,
-                None if had >= stage && at < f.news => "more",
+                None if had >= stage && heard < f.news => "more",
                 None if had >= stage && remind => "again",
                 None if had >= stage || (had == 0 && (spared || f.began.max(f.grew) < w.since || now - f.began < wait)) => continue,
                 None if f.major => "major",

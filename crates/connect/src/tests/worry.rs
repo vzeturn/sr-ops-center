@@ -157,4 +157,7 @@ fn a_fault_that_was_open_before_the_update_only_tells_what_is_major() {
     assert_eq!(step(&mut db, t + 2 * EVERY, device("UPS-1", "ups", json!([test]))).len(), 1);
     db.execute("UPDATE connect_worry SET kinds=NULL", []).unwrap();
     assert_eq!(step(&mut db, t + 3 * EVERY, device("UPS-1", "ups", json!([test, power]))).last().unwrap().0, "major");
+    // One that was told as major already is not told again, and what cannot be read is as if it was not kept.
+    db.execute("UPDATE connect_worry SET kinds='?'", []).unwrap();
+    assert_eq!(step(&mut db, t + 4 * EVERY, device("UPS-1", "ups", json!([test, power]))).len(), 2);
 }

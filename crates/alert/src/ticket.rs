@@ -108,7 +108,7 @@ pub(super) fn turn(db: &Connection, now: i64, way: i64, on: bool) -> Result<()> 
     db.execute("UPDATE alert_way SET active=?2,tries=0,next=0,since=CASE WHEN ?2 THEN ?3 ELSE since END WHERE id=?1", params![way, on, now])?;
     // One that ServiceNow may have made without saying so is still looked for, but not made any more.
     db.execute(
-        "UPDATE alert_message SET kind='found' WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND kind IN ('began','major','ticket')
+        "UPDATE alert_message SET kind='found' WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND kind IN ('began','major','more','ticket')
            AND mark IN (SELECT mark FROM alert_ticket WHERE asked IS NOT NULL AND number='')",
         [way],
     )?;

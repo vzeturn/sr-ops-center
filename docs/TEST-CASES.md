@@ -272,3 +272,4 @@ Written before the code. The name in square brackets is the test that holds the 
 216. A second failed disk of a storage is major; a failed fan beside a failed disk is told and is not. [connect: the_second_failed_disk_of_a_storage_is_major]
 217. After the update a fault that was open before does not tell again what is not major. [connect: a_fault_that_was_open_before_the_update_only_tells_what_is_major]
 218. An incident takes over the new words and the level of its fault; a level that a person chose stays. [incidents: a_fault_that_says_something_new_changes_its_incident_and_a_chosen_level_stays]
+219. Something new about an open fault is told once by each way, also when its event is older than the last message or the clock was set back. [alert: something_new_about_an_open_fault_is_told_once_whatever_the_clock_says]
