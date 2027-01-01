@@ -4,13 +4,18 @@
 mod fill;
 mod play;
 
-use base::{DAY, HOUR, Module, Result, SECOND, db, demo, job::Work, now, rusqlite::{self, Connection}};
+use base::{
+    DAY, HOUR, Module, Result, SECOND, db, demo,
+    job::Work,
+    now,
+    rusqlite::{self, Connection},
+};
 use play::Play;
 use std::path::{Path, PathBuf};
 use tokio::{sync::watch, task::block_in_place};
 
 /// All modules, for their tables.
-const MODULES: [Module; 5] = [monitor::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE];
+const MODULES: [Module; 6] = [monitor::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE];
 /// After this time it begins again, so that it does not grow for ever.
 const LIFE: i64 = DAY;
 
@@ -159,8 +164,9 @@ mod tests {
         assert!(count(made, &format!("SELECT COUNT(*) FROM incidents_case WHERE began>{since}")) > 2, "new incidents");
         assert!(count(made, &format!("SELECT COUNT(*) FROM incidents_case WHERE began>{since} AND ended IS NOT NULL")) > 0, "some of them over");
         assert!(count(made, "SELECT COUNT(*) FROM connect_thing WHERE detail LIKE '%\"supplies\"%'") > 5, "printers with toner");
+        assert_eq!(count(made, "SELECT COUNT(*) FROM probe_state WHERE up"), 3, "checks of services");
         assert_eq!(count(made, "SELECT COUNT(*) FROM alert_message"), 0);
-        for table in ["base_asset", "incidents_case", "connect_link", "base_audit"] {
+        for table in ["base_asset", "incidents_case", "connect_link", "probe_check", "base_audit"] {
             assert_eq!(count(&real, &format!("SELECT COUNT(*) FROM {table}")), 0, "{table}");
         }
 

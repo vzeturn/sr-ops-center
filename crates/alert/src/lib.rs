@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap};
 pub const MODULE: Module = Module {
     id: "alert",
     name: ("Cảnh báo", "Alerts"),
-    migrations: &[TABLES, TICKETS, OWN],
+    migrations: &[TABLES, TICKETS, OWN, SAID],
     wall: None,
     jobs: &[
         Job { name: "alert.read", every: 5 * SECOND, work: Work::Short(read) },
@@ -74,6 +74,9 @@ ALTER TABLE alert_fault ADD COLUMN aside INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE alert_fault ADD COLUMN back INTEGER NOT NULL DEFAULT 0;
 ";
 
+/// The own words of a fault that is not about devices that fell silent, as `{"what": [vi, en], "first": [vi, en]}`.
+const SAID: &str = "ALTER TABLE alert_fault ADD COLUMN said TEXT NOT NULL DEFAULT '';";
+
 /// Minutes that a fault has to last before anybody is told.
 const WAIT: (&str, i64) = ("alert.wait", 1);
 /// Address of the product, for the message.
@@ -125,9 +128,21 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
     let (yes, place) = (|key: &str| e.data[key].as_bool() == Some(true), e.data["place"].as_str().unwrap_or(""));
     match e.kind.as_str() {
         "fault.began" => {
+            let said = match &e.data["what"] {
+                what if what.is_array() => base::json!({"what": what, "first": e.data["first"]}).to_string(),
+                _ => String::new(),
+            };
             db.execute(
-                "INSERT OR IGNORE INTO alert_fault(ref,began,place,major,everything,assets) VALUES(?1,?2,?3,?4,?5,?6)",
-                params![e.reference, e.data["began"].as_i64().unwrap_or(e.at), place, yes("major"), yes("everything"), with("[]", numbers(&e.data["assets"]))?],
+                "INSERT OR IGNORE INTO alert_fault(ref,began,place,major,everything,assets,said) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+                params![
+                    e.reference,
+                    e.data["began"].as_i64().unwrap_or(e.at),
+                    place,
+                    yes("major"),
+                    yes("everything"),
+                    with("[]", numbers(&e.data["assets"]))?,
+                    said
+                ],
             )?;
         }
         "fault.more" => grow(&e.reference, numbers(&e.data["assets"]))?,
@@ -287,6 +302,42 @@ struct Fault {
     aside: i64,
     /// Devices that answered again when it ended.
     back: i64,
+    /// What happened and what to do first, for a fault that brings its own words.
+    said: Option<Said>,
+}
+
+struct Said {
+    what: [String; 2],
+    first: [String; 2],
+}
+
+impl Said {
+    fn read(text: &str) -> Option<Said> {
+        let all: base::Value = base::serde_json::from_str(text).ok()?;
+        let both = |key: &str| Some([all[key][0].as_str()?.to_owned(), all[key][1].as_str()?.to_owned()]);
+        Some(Said { what: both("what")?, first: both("first").unwrap_or_default() })
+    }
+
+    /// Subject and text of a message about it.
+    fn words(&self, lang: Lang, f: &Fault, kind: &str, place: &str) -> (String, String) {
+        let (vi, i, began) = (lang == Lang::Vi, usize::from(lang != Lang::Vi), clock(f.began));
+        match (kind, f.ended) {
+            ("ended", Some(ended)) => {
+                let (until, took) = (clock(ended), lang.span(ended - f.began));
+                if vi {
+                    (format!("Dịch vụ đã chạy lại: {place}"), format!("Không được từ {began} đến {until}, tổng cộng {took}."))
+                } else {
+                    (format!("The service works again: {place}"), format!("It failed from {began} until {until}, {took} in total."))
+                }
+            }
+            ("aside", _) if vi => (format!("Ngừng theo dõi: {place}"), format!("Kiểm tra này đã được đổi, tắt hoặc xóa. Không được từ {began}.")),
+            ("aside", _) => (format!("No longer watched: {place}"), format!("The check was changed, switched off or removed. It failed since {began}.")),
+            _ => {
+                let since = if vi { format!("Bắt đầu lúc {began}.") } else { format!("It began at {began}.") };
+                (self.what[i].clone(), format!("{since} {}", self.first[i]))
+            }
+        }
+    }
 }
 
 impl Fault {
@@ -334,14 +385,18 @@ impl Way {
             _ => false,
         };
         // A device that is no longer known belongs to nobody, so everybody hears of it.
-        grave && (self.sites.is_empty() || f.everything || f.assets.iter().any(|a| place.get(a).is_none_or(|s| self.sites.contains(s))))
+        // The same for a fault with words of its own that is linked to no device.
+        let nobodys = f.said.is_some() && f.assets.is_empty();
+        grave && (self.sites.is_empty() || f.everything || nobodys || f.assets.iter().any(|a| place.get(a).is_none_or(|s| self.sites.contains(s))))
     }
 }
 
 /// All faults that are known, or one.
 fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
     Ok(db
-        .prepare_cached("SELECT ref,began,place,major,everything,assets,ended,grew,aside,back FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref")?
+        .prepare_cached(
+            "SELECT ref,began,place,major,everything,assets,ended,grew,aside,back,said FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref",
+        )?
         .query_map([one], |r| {
             let assets: String = r.get(5)?;
             Ok(Fault {
@@ -355,6 +410,7 @@ fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
                 grew: r.get(7)?,
                 aside: r.get(8)?,
                 back: r.get(9)?,
+                said: Said::read(&r.get::<_, String>(10)?),
             })
         })?
         .collect::<Result<_, _>>()?)
@@ -453,42 +509,47 @@ fn words(db: &Connection, w: &Way, f: &Fault, kind: &str) -> Result<(String, Str
     };
     let devices = w.lang.count(f.assets.len() as i64, ("thiết bị", "device"));
     let began = clock(f.began);
-    let (subject, mut body) = match (kind, f.ended) {
-        ("ended", Some(ended)) => {
-            let (until, took) = (clock(ended), w.lang.span(ended - f.began));
-            if vi {
-                (format!("Đã có lại kết nối: {place}"), format!("Mất kết nối từ {began} đến {until}, tổng cộng {took}."))
-            } else {
-                (format!("Connection is back: {place}"), format!("It was lost from {began} until {until}, {took} in total."))
+    let (subject, mut body) = match &f.said {
+        Some(said) => said.words(w.lang, f, kind, place),
+        None => match (kind, f.ended) {
+            ("ended", Some(ended)) => {
+                let (until, took) = (clock(ended), w.lang.span(ended - f.began));
+                if vi {
+                    (format!("Đã có lại kết nối: {place}"), format!("Mất kết nối từ {began} đến {until}, tổng cộng {took}."))
+                } else {
+                    (format!("Connection is back: {place}"), format!("It was lost from {began} until {until}, {took} in total."))
+                }
             }
-        }
-        ("aside", _) => {
-            let (n, back) = (w.lang.count(f.aside, ("thiết bị", "device")), w.lang.count(f.back, ("thiết bị", "device")));
-            match (vi, f.back == 0) {
-                (true, true) => (
-                    format!("Ngừng theo dõi: {place}"),
-                    format!("{n} chưa trả lời lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
-                ),
-                (true, false) => (
-                    format!("Đã có lại một phần kết nối: {place}"),
-                    format!("{back} đã trả lời lại, {n} chưa (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
-                ),
-                (false, true) => (
-                    format!("No longer watched: {place}"),
-                    format!("{n} did not answer again (paused, taken out, given another address or in maintenance). The loss began at {began}."),
-                ),
-                (false, false) => (
-                    format!("Connection is partly back: {place}"),
-                    format!("Answering again: {back}. Not yet: {n} (paused, taken out, given another address or in maintenance). The loss began at {began}."),
-                ),
+            ("aside", _) => {
+                let (n, back) = (w.lang.count(f.aside, ("thiết bị", "device")), w.lang.count(f.back, ("thiết bị", "device")));
+                match (vi, f.back == 0) {
+                    (true, true) => (
+                        format!("Ngừng theo dõi: {place}"),
+                        format!("{n} chưa trả lời lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
+                    ),
+                    (true, false) => (
+                        format!("Đã có lại một phần kết nối: {place}"),
+                        format!("{back} đã trả lời lại, {n} chưa (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
+                    ),
+                    (false, true) => (
+                        format!("No longer watched: {place}"),
+                        format!("{n} did not answer again (paused, taken out, given another address or in maintenance). The loss began at {began}."),
+                    ),
+                    (false, false) => (
+                        format!("Connection is partly back: {place}"),
+                        format!(
+                            "Answering again: {back}. Not yet: {n} (paused, taken out, given another address or in maintenance). The loss began at {began}."
+                        ),
+                    ),
+                }
             }
-        }
-        ("major", _) if vi => (format!("Sự cố lớn: {place}"), format!("{devices} không trả lời. Bắt đầu lúc {began}.")),
-        ("major", _) => (format!("Major fault: {place}"), format!("No answer from {devices}. It began at {began}.")),
-        _ if vi => (format!("Mất kết nối: {place}"), format!("{devices} không trả lời. Bắt đầu lúc {began}.")),
-        _ => (format!("Connection lost: {place}"), format!("No answer from {devices}. It began at {began}.")),
+            ("major", _) if vi => (format!("Sự cố lớn: {place}"), format!("{devices} không trả lời. Bắt đầu lúc {began}.")),
+            ("major", _) => (format!("Major fault: {place}"), format!("No answer from {devices}. It began at {began}.")),
+            _ if vi => (format!("Mất kết nối: {place}"), format!("{devices} không trả lời. Bắt đầu lúc {began}.")),
+            _ => (format!("Connection lost: {place}"), format!("No answer from {devices}. It began at {began}.")),
+        },
     };
-    if w.names && !matches!(kind, "ended" | "aside") {
+    if w.names && !matches!(kind, "ended" | "aside") && !f.assets.is_empty() {
         let mut ask = db.prepare_cached("SELECT name FROM base_asset WHERE id=?1")?;
         let named = f
             .assets

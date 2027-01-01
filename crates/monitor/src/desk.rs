@@ -28,6 +28,12 @@ pub const DESK: Part = Part {
         View { path: "trend", menu: Some(("Xu hướng", "Trends")), need: Role::Reader, build: crate::trend::trend },
         View { path: "device", menu: None, need: Role::Reader, build: crate::trend::device },
         View { path: "export", menu: None, need: Role::Reader, build: export },
+        View { path: "find", menu: Some(("Tìm thiết bị", "Find devices")), need: Role::Operator, build: crate::find_desk::find },
+    ],
+    acts: &[
+        Act { path: "find-start", need: Role::Admin, run: crate::find_desk::start },
+        Act { path: "find-stop", need: Role::Operator, run: crate::find_desk::stop },
+        Act { path: "find-take", need: Role::Operator, run: crate::find_desk::take },
     ],
     figures: Some(for_overview),
     marks: Some(marks),
@@ -197,7 +203,8 @@ fn now(v: &Visit) -> Result<Answer> {
         &say!(v, "Đã khôi phục trong 7 ngày", "Recovered in 7 days"),
         table(&heads, fault_rows(v, &past), &say!(v, "Không có lỗi nào.", "There was no fault.")),
     ));
-    Ok(Answer::Page(Page { title: say!(v, "Giám sát", "Monitoring"), sub: plain(&sub), body, ..Page::default() }))
+    let right = if v.may(Role::Operator) { link_button("/monitor/find", &say!(v, "Tìm thiết bị", "Find devices")) } else { Html::new() };
+    Ok(Answer::Page(Page { title: say!(v, "Giám sát", "Monitoring"), sub: plain(&sub), right, body, ..Page::default() }))
 }
 
 fn fault(v: &Visit) -> Result<Answer> {

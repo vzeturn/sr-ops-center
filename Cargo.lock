@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "alert"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "base",
  "lettre",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "base"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "connect"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "aws-lc-rs",
  "base",
@@ -512,13 +512,14 @@ checksum = "7eed2c4702fa172d1ce21078faa7c5203e69f5394d48cc436d25928394a867a2"
 
 [[package]]
 name = "demo"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "alert",
  "base",
  "connect",
  "incidents",
  "monitor",
+ "probe",
  "risk",
  "tokio",
 ]
@@ -593,6 +594,18 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.12",
+]
+
+[[package]]
+name = "dns-lookup"
+version = "4.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "263c0ccfc6b3b6a93e959edad4f985779e76c0b36dbb2e13e3d27c690974adf1"
+dependencies = [
+ "cfg-if",
+ "libc",
+ "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -1049,7 +1062,7 @@ dependencies = [
 
 [[package]]
 name = "incidents"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "base",
 ]
@@ -1262,9 +1275,10 @@ dependencies = [
 
 [[package]]
 name = "monitor"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "base",
+ "dns-lookup",
  "socket2",
  "tokio",
  "tokio-rustls",
@@ -1479,6 +1493,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe"
+version = "1.2701.2"
+dependencies = [
+ "alert",
+ "aws-lc-rs",
+ "base",
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "incidents",
+ "rcgen",
+ "rustls-platform-verifier",
+ "time",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "proc-macro2"
 version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1583,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "risk"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "base",
  "sheet",
@@ -1880,7 +1915,7 @@ dependencies = [
 
 [[package]]
 name = "sheet"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1980,7 +2015,7 @@ dependencies = [
 
 [[package]]
 name = "sr-ops-service"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "alert",
  "base",
@@ -1988,6 +2023,7 @@ dependencies = [
  "demo",
  "incidents",
  "monitor",
+ "probe",
  "risk",
  "tokio",
  "windows-sys 0.61.2",
@@ -1995,7 +2031,7 @@ dependencies = [
 
 [[package]]
 name = "sr-ops-web"
-version = "1.2701.1"
+version = "1.2701.2"
 dependencies = [
  "alert",
  "axum",
@@ -2003,6 +2039,7 @@ dependencies = [
  "connect",
  "incidents",
  "monitor",
+ "probe",
  "risk",
  "tokio",
  "windows-sys 0.61.2",

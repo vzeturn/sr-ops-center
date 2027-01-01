@@ -68,6 +68,20 @@ const ROWS: usize = 200;
 /// Months back that can be chosen one by one.
 const LONG_AGO: u32 = 24;
 
+#[derive(Clone)]
+struct Said {
+    what: (String, String),
+    first: (String, String),
+}
+
+impl Said {
+    fn read(text: &str) -> Option<Said> {
+        let all: base::Value = base::serde_json::from_str(text).ok()?;
+        let both = |key: &str| Some((all[key][0].as_str()?.to_owned(), all[key][1].as_str()?.to_owned()));
+        Some(Said { what: both("what")?, first: both("first").unwrap_or_default() })
+    }
+}
+
 struct Full {
     id: i64,
     reference: Option<String>,
@@ -91,6 +105,8 @@ struct Full {
     solution: String,
     devices: i64,
     guessed: bool,
+    /// The words of a fault that is not about silent devices.
+    said: Option<Said>,
     due: i64,
     take_by: i64,
 }
@@ -112,6 +128,9 @@ impl Full {
     fn what(&self, v: &Visit) -> String {
         if !self.title.is_empty() {
             return self.title.clone();
+        }
+        if let Some(said) = &self.said {
+            return v.lang.pick((&said.what.0, &said.what.1)).into();
         }
         let place = &self.place;
         match self.devices {
@@ -155,7 +174,7 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Ful
     let all =
         v.db.prepare_cached(&format!(
             "SELECT id,ref,place,title,MIN(severity+low,4),began,taken,taken_by,told,told_by,ended,ended_by,opened_by,ticket,solution,
-               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id),ticket_link,ticket_state,ticket_who,ticket_asked IS NOT NULL,ticket_closed,guessed
+               (SELECT COUNT(*) FROM incidents_device d WHERE d.incident=k.id),ticket_link,ticket_state,ticket_who,ticket_asked IS NOT NULL,ticket_closed,guessed,said
              FROM incidents_case k WHERE joined IS NULL AND {which}"
         ))?
         .query_map(values, |r| {
@@ -182,6 +201,7 @@ fn load(v: &Visit, which: &str, values: impl rusqlite::Params) -> Result<Vec<Ful
                 ticket_asked: r.get(19)?,
                 ticket_closed: r.get(20)?,
                 guessed: r.get(21)?,
+                said: Said::read(&r.get::<_, String>(22)?),
                 due: began + end_in[n],
                 take_by: began + take_in[n],
             })
@@ -457,7 +477,17 @@ fn story(v: &Visit, k: &Full) -> Result<Html> {
         0,
         match &k.opened_by {
             Some(who) => html!("<b>{}</b> {}", who, say!(v, "mở sự cố.", "opened the incident.")),
-            None => plain(&say!(v, "Phần mềm thấy thiết bị không phản hồi và mở sự cố.", "The devices did not answer; the software opened the incident.")),
+            None => match &k.said {
+                Some(said) => {
+                    let first = v.lang.pick((&said.first.0, &said.first.1));
+                    plain(&say!(
+                        v,
+                        "Kiểm tra dịch vụ không được và phần mềm mở sự cố. {first}",
+                        "A check of a service failed; the software opened the incident. {first}"
+                    ))
+                }
+                None => plain(&say!(v, "Phần mềm thấy thiết bị không phản hồi và mở sự cố.", "The devices did not answer; the software opened the incident.")),
+            },
         },
     ));
     if let Some((t, who)) = &k.taken {
@@ -489,6 +519,12 @@ fn story(v: &Visit, k: &Full) -> Result<Html> {
     if let Some(t) = k.ended {
         let how = match &k.ended_by {
             Some(who) => html!("<b>{}</b> {}", who, say!(v, "kết thúc sự cố.", "closed the incident.")),
+            None if k.said.is_some() && !aside.is_empty() => plain(&say!(
+                v,
+                "Sự cố kết thúc vì kiểm tra này đã được đổi, tắt hoặc xóa.",
+                "The incident is over: the check was changed, switched off or removed."
+            )),
+            None if k.said.is_some() => plain(&say!(v, "Dịch vụ đã chạy lại, sự cố kết thúc.", "The service works again; the incident is over.")),
             None if !aside.is_empty() => plain(&say!(
                 v,
                 "Sự cố kết thúc. {aside} chưa phản hồi lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì).",

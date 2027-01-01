@@ -236,3 +236,19 @@ Written before the code. The name in square brackets is the test that holds the 
 93. An update that was cut off goes on when the script is started again, with the data of before. If somebody switched the product on since then or the data is newer, the script changes nothing and asks; going on by the word of a person sets the newer data aside and never deletes it.
 94. Removed: the data stays, the firewall rule goes. Installed again: the data is used.
 95. Another site: no request fails, IIS is not restarted, and only the module of Microsoft, when it is new, gives it a fresh process.
+
+## Find devices
+189. A range of a private network with at most 1024 addresses is taken, as `a.b.c.d/22` to `/32` or `a.b.c.d-e`. A public, too large or misspelled one is refused with a sentence that says what is allowed. [monitor: only_private_ranges_of_a_size_are_looked_at]
+190. A look finds an open port and writes the result; the ticked device is taken into the list once, however often it is taken; another device with a name that is there is added beside it and the first one is not changed. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once]
+191. One look at a time. After a stop nothing more is written into the look; a look that a restart cut off is closed and says so. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once]
+192. Only an administrator starts a look, and the log holds who and which range. While demo data is shown, the start is refused. Not tried by hand yet.
+193. A stopped look keeps what was found until about a second before, and the last 20 looks are kept. Not tried yet.
+194. A look at 1024 addresses of a real network ends, shows how far it is, and the devices watched meanwhile are asked as before. Not tried yet.
+
+## Checks of services
+195. A web page is good with status 200 to 399, or exactly the status typed, and with the text typed in what comes back; a 500, a missing text and a page that sends on more than 5 times are failures. A port takes a connection or not. Link-local, multicast and unspecified addresses are never asked. [probe: a_web_page_and_a_port]
+196. A name server that answers well is believed; an answer that is cut off or whose pointer turns in a circle is a failure and nothing crashes; an expected value that is missing is a failure. [probe: a_name_asked_and_answers_that_are_broken]
+197. A certificate that ends in 5 days, one that has run out, one for another name and one that nobody trusts are failures; a trusted-by-tick one with a long time left is good, and an https page notes its end. [probe: a_certificate]
+198. Down only after two failures; incident and alert once, an answer to a question that was changed meanwhile is dropped, the end is told once. The incident and the message name the check and what is wrong. [probe: down_only_after_two_failures_and_the_end_is_told_once, its_words_reach_the_incident_and_the_message]
+199. A check is added, shown, tried now, changed and removed; a wrong address and a name twice are refused; nothing of it stays after removing. [probe: a_check_is_added_shown_changed_and_removed]
+200. While demo data is shown, adding and trying are refused; the demo shows a few made-up checks and the real file holds none. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind; the refusal is not tested]

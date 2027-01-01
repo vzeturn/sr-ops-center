@@ -18,11 +18,13 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Sign-in with the Windows account; roles for reading, working and administering; an emergency key | works |
 | Wall pages for a TV: infrastructure, connections, stability, incidents, risks, today. Every TV has an address of its own that only reads | works |
 | Monitoring by ping, by port and by web page, faults grouped by the device in front, availability by month | works |
+| Checks of services: web page with expected status and text, port, DNS name, certificate with the days left; a failed one opens an incident and is alerted | works; proven against stand-ins on this computer |
 | Trends of an hour, a day, a week or a month against the time before, by building, area and device; incidents and risks month by month | works |
 | Devices read with an account that only reads: UniFi, MikroTik, TP-Link Omada, Cisco Meraki, Home Assistant; by SNMP 1, 2c and 3 printers, UPS, storage, switches and the own tables of Cisco, HP, FortiGate, Aruba Instant, Ruckus, Synology, QNAP and APC | works; proven against simulators, not yet on a real device of any maker |
 | Maintenance planned ahead for many devices, a pause for one, an own pace of asking for the few that need it | works |
 | A map of the network that shows where a loss begins and what it takes with it | works |
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
+| Find devices in a range of the own network and take in the ticked ones | new, tried in tests only |
 | Incidents from faults and by hand, four levels with limits, handed to a person, with steps and solutions; a list for Excel by month | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |
@@ -48,7 +50,7 @@ Open `http://127.0.0.1:3274` with the `/tv/...` address that the second command 
 Tests: `cargo test --workspace`
 
 ## Documents
-[Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [How a module is made](docs/MODULES.md) · [Test cases](docs/TEST-CASES.md) ·
+[Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [How a module is made](docs/MODULES.md) · [Test cases](docs/TEST-CASES.md) · [Beside the leading products](docs/LEADERS.md) ·
 [Decisions](docs/adr)
 
 ## Licence

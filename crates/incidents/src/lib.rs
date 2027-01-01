@@ -7,6 +7,7 @@ mod pages;
 use base::{
     Ctx, MINUTE, Module, Result, SECOND, db,
     job::{self, Event, Job, Work},
+    json,
     rusqlite::{Connection, OptionalExtension, params},
     text::fold,
     wall::{Page, Part},
@@ -15,7 +16,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "incidents",
     name: ("Sự cố", "Incidents"),
-    migrations: &[TABLES, STORY, TICKET, LOW],
+    migrations: &[TABLES, STORY, TICKET, LOW, SAID],
     wall: Some(Part {
         pages: &[Page { id: "response", name: pages::NAME, usual: true, build: pages::response }],
         script: include_str!("../static/wall.js"),
@@ -73,6 +74,10 @@ ALTER TABLE incidents_case ADD COLUMN low INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE incidents_case ADD COLUMN guessed INTEGER NOT NULL DEFAULT 0;
 ";
 
+/// A fault that is not about devices that fell silent brings its own words: what happened and what to do first,
+/// each in both languages, as `{"what": [vi, en], "first": [vi, en]}`.
+const SAID: &str = "ALTER TABLE incidents_case ADD COLUMN said TEXT NOT NULL DEFAULT '';";
+
 /// What an incident without a fault is called in events.
 const BY_HAND: &str = "incident:";
 
@@ -101,9 +106,13 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
     let place = e.data["place"].as_str().unwrap_or("");
     match e.kind.as_str() {
         "fault.began" => {
+            let said = match &e.data["what"] {
+                what if what.is_array() => json!({"what": what, "first": e.data["first"]}).to_string(),
+                _ => String::new(),
+            };
             db.execute(
-                "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began) VALUES(?1,?2,?3,?4)",
-                params![e.reference, place, severity, number("began")],
+                "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began,said) VALUES(?1,?2,?3,?4,?5)",
+                params![e.reference, place, severity, number("began"), said],
             )?;
             devices(db, e)?;
             weigh(db, &e.reference)?;

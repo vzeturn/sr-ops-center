@@ -158,7 +158,7 @@ impl Play {
         Ok(())
     }
 
-    /// What the two Wi-Fi controllers and the devices with SNMP would say now.
+    /// What the two Wi-Fi controllers, the devices with SNMP and the checks of services would say now.
     fn makers(&mut self, db: &mut Connection, now: i64, silent: &HashSet<i64>) -> Result<()> {
         for (kind, name, address, new) in [
             ("unifi", "Wi-Fi and switches, Building Old", "192.0.2.241", Some(false)),
@@ -177,6 +177,13 @@ impl Play {
                 .collect();
             let clients = new.map(|_| things.iter().filter_map(|t| t.detail.as_ref()?["clients"].as_i64()).sum());
             connect::pretend(db, now, kind, name, address, Seen { version: "demo".into(), clients, things, bare: vec![] })?;
+        }
+        for (name, kind, target, port, ms, cert_days) in [
+            ("Intranet page", "web", "https://192.0.2.10/", 0, 40, Some(200)),
+            ("Mail server", "port", "192.0.2.25", 25, 8, None),
+            ("Booking page certificate", "cert", "192.0.2.30", 443, 30, Some(21)),
+        ] {
+            probe::pretend(db, now, name, kind, target, port, ms + self.dice.below(6) as i64, cert_days)?;
         }
         Ok(())
     }
