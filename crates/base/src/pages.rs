@@ -206,7 +206,7 @@ fn own_todos(v: &Visit) -> Result<Vec<Todo>> {
         }
     }
     if let Some(at) =
-        v.db.query_row("SELECT MAX(at) FROM base_audit WHERE action='key.used' AND who='Khóa khẩn cấp' AND at>?1", [v.now - 7 * DAY], |r| {
+        v.db.query_row("SELECT MAX(at) FROM base_audit WHERE action='key.used' AND who IN ('Emergency key','Khóa khẩn cấp') AND at>?1", [v.now - 7 * DAY], |r| {
             r.get::<_, Option<i64>>(0)
         })?
         && v.may(Role::Admin)
@@ -813,7 +813,7 @@ fn device_rest(v: &Visit) -> Result<Done> {
     } else {
         let lasts = v.number("lasts")?.clamp(10 * MINUTE, 30 * DAY);
         work::rest(v.db, d.id, v.now, v.now + lasts)?;
-        db::audit(v.db, v.now, &v.who.name, "device.rest", &reference, &format!("{}: {}", d.name, Lang::Vi.span(lasts)))?;
+        db::audit(v.db, v.now, &v.who.name, "device.rest", &reference, &format!("{}: {}", d.name, Lang::En.span(lasts)))?;
     }
     Ok(Done::Go(format!("/base/device/{}", d.id)))
 }
@@ -1024,7 +1024,7 @@ fn screens(v: &Visit) -> Result<Answer> {
                 "",
                 &say!(v, "Ví dụ: TV phòng IT tầng 2.", "For example: TV in the IT room, 2nd floor.")
             ),
-            choice("lang", &say!(v, "Ngôn ngữ", "Language"), v.lang.code(), [("vi".into(), "Tiếng Việt"), ("en".into(), "English")]),
+            choice("lang", &say!(v, "Ngôn ngữ", "Language"), v.lang.code(), [("en".into(), "English"), ("vi".into(), "Tiếng Việt")]),
             field("seconds", &say!(v, "Mỗi trang hiện bao nhiêu giây", "Seconds for each page"), "20", ""),
             say!(v, "Các trang", "Pages"),
             ticks,

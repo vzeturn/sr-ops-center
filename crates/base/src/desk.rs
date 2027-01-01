@@ -473,8 +473,8 @@ pub fn frame(v: &Visit, here: &str, page: &Page, build: &str) -> Result<String> 
             "<p class=\"banner\">{}</p>",
             say!(
                 v,
-                "Bạn đang dùng khóa khẩn cấp. Mọi thao tác được ghi dưới tên \"Khóa khẩn cấp\".",
-                "You use the emergency key. Everything is logged under \"Khóa khẩn cấp\"."
+                "Bạn đang dùng khóa khẩn cấp. Mọi thao tác được ghi dưới tên \"Emergency key\".",
+                "You use the emergency key. Everything is logged under \"Emergency key\"."
             )
         );
     }

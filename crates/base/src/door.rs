@@ -81,7 +81,7 @@ impl Ask {
         Ask {
             caller,
             secret: cookie(headers, COOKIE),
-            lang: Lang::parse(cookie(headers, "lang").as_deref().unwrap_or("vi")),
+            lang: Lang::parse(cookie(headers, "lang").as_deref().unwrap_or("en")),
             sent: Fields::default(),
             module,
             path,

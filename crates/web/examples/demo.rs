@@ -15,11 +15,11 @@ pub fn fill(c: &mut base::rusqlite::Connection, state: &str, many: usize, t: i64
     let mut ids = Vec::new();
     if state != "first" {
         let tx = c.transaction()?;
-        let names = ["Tòa A", "Tòa B", "Tòa C", "Chi nhánh có một cái tên rất dài để thử", "Tòa <i>E</i>"];
+        let names = ["Building A", "Building B", "Building C", "A branch with a very long name, to try it", "Building <i>E</i>"];
         for (s, zones) in SIZES.iter().enumerate().take(many) {
             let site = asset::site(&tx, names[s])?;
             for (z, count) in zones.iter().enumerate() {
-                let zone = asset::zone(&tx, site, ["Văn phòng", "Kho", "Phòng máy"][z])?;
+                let zone = asset::zone(&tx, site, ["Office", "Warehouse", "Server room"][z])?;
                 for i in 0..*count {
                     ids.push((asset::add(&tx, t - 20 * DAY, zone, &format!("SECRET-NAME-{s}{z}{i}"), &format!("10.99.{s}{z}.{i}"))?, s, z, i));
                 }
@@ -95,12 +95,12 @@ pub fn fill(c: &mut base::rusqlite::Connection, state: &str, many: usize, t: i64
 /// Two pages and a port among the devices of the server room, one of the pages with an error.
 fn checks(c: &base::rusqlite::Connection) -> base::Result<()> {
     for (i, name, address, why) in [
-        (5, "Trang nội bộ", "https://intranet.example/", ""),
+        (5, "Intranet", "https://intranet.example/", ""),
         (6, "SQL Server", "tcp://sql-1.example:1433", ""),
-        (7, "Trang đặt phòng họp", "https://rooms.example/health", "http 503"),
+        (7, "Meeting rooms", "https://rooms.example/health", "http 503"),
     ] {
         let id: i64 = c.query_row(
-            "SELECT a.id FROM base_asset a JOIN base_zone z ON z.id=a.zone WHERE z.name='Phòng máy' ORDER BY a.id LIMIT 1 OFFSET ?1",
+            "SELECT a.id FROM base_asset a JOIN base_zone z ON z.id=a.zone WHERE z.name='Server room' ORDER BY a.id LIMIT 1 OFFSET ?1",
             [i],
             |r| r.get(0),
         )?;
@@ -121,15 +121,15 @@ fn plain_names(c: &base::rusqlite::Connection) -> base::Result<()> {
         let when: String = all.iter().enumerate().map(|(i, t)| format!(" WHEN {i} THEN '{t}'")).collect();
         format!("CASE {n}%{}{when} END", all.len())
     };
-    let people = ["An Nguyễn", "Bình Trần", "Chi Lê", "Dũng Phạm"];
+    let people = ["Ann Weber", "Ben Okafor", "Carla Rossi", "Dan Novak"];
     c.execute_batch(&format!(
-        "UPDATE base_asset SET name=(SELECT CASE z.name WHEN 'Phòng máy' THEN 'SRV-' WHEN 'Kho' THEN 'AP-' ELSE 'SW-' END||substr(s.name,-1) FROM base_zone z JOIN base_site s ON s.id=z.site WHERE z.id=base_asset.zone)
+        "UPDATE base_asset SET name=(SELECT CASE z.name WHEN 'Server room' THEN 'SRV-' WHEN 'Warehouse' THEN 'AP-' ELSE 'SW-' END||substr(s.name,-1) FROM base_zone z JOIN base_site s ON s.id=z.site WHERE z.id=base_asset.zone)
            ||printf('%02d',(SELECT COUNT(*) FROM base_asset o WHERE o.zone=base_asset.zone AND o.id<=base_asset.id));
          UPDATE monitor_fault SET place=COALESCE((SELECT z.name||', '||s.name FROM monitor_fault_zone f JOIN base_zone z ON z.id=f.zone JOIN base_site s ON s.id=z.site WHERE f.fault=monitor_fault.id LIMIT 1),place) WHERE place='-';
-         UPDATE incidents_case SET place=COALESCE((SELECT place FROM monitor_fault f WHERE 'fault:'||f.id=ref),'Văn phòng, Tòa A') WHERE place='-';
+         UPDATE incidents_case SET place=COALESCE((SELECT place FROM monitor_fault f WHERE 'fault:'||f.id=ref),'Office, Building A') WHERE place='-';
          UPDATE incidents_case SET taken_by={taken} WHERE taken_by IS NOT NULL; UPDATE incidents_case SET told_by={told} WHERE told_by IS NOT NULL;
          UPDATE risk_item SET owner={owner},title={risk}; UPDATE risk_control SET title={control};
-         UPDATE risk_action SET assignee={who},title={action}; UPDATE risk_proposal SET reason='Đã thử khôi phục thành công hai lần';",
+         UPDATE risk_action SET assignee={who},title={action}; UPDATE risk_proposal SET reason='Restored successfully twice';",
         taken = pick("id", &people),
         told = pick("id", &people),
         owner = pick("id", &people),
@@ -137,22 +137,22 @@ fn plain_names(c: &base::rusqlite::Connection) -> base::Result<()> {
         risk = pick(
             &number("risk_item"),
             &[
-                "Mạng văn phòng và mạng máy chủ chưa tách riêng",
-                "Chưa thử khôi phục bản sao lưu",
-                "Tài khoản quản trị dùng chung",
-                "Máy chủ còn chạy hệ điều hành hết hỗ trợ",
-                "Một đường Internet, không có đường dự phòng",
-                "Nhân viên nghỉ việc vẫn còn tài khoản",
-                "Bộ lưu điện phòng máy quá tuổi pin",
-                "Thư giả mạo lừa lấy mật khẩu",
-                "Nhà cung cấp vào từ xa không ghi nhật ký",
-                "Máy tính xách tay chưa mã hóa ổ đĩa",
-                "Điểm phát Wi-Fi dùng mật khẩu chung",
-                "Chưa có danh sách phần mềm đang dùng",
+                "Office and server networks are not separated",
+                "Restoring a backup was never tried",
+                "Shared administrator account",
+                "Servers run a system without support",
+                "One Internet line without a second one",
+                "People who left still have accounts",
+                "Batteries of the server room UPS are too old",
+                "Forged mail asks for passwords",
+                "Remote access of suppliers is not logged",
+                "Laptops without disk encryption",
+                "Wi-Fi uses one shared password",
+                "No list of the software in use",
             ]
         ),
-        control = pick(&number("risk_control"), &["Sao lưu hằng đêm ra nơi thứ hai", "Đăng nhập hai bước", "Soát quyền mỗi quý", "Vá lỗi hằng tháng", "Lọc thư đến"]),
-        action = pick(&number("risk_action"), &["Tách mạng máy chủ", "Thử khôi phục một máy chủ", "Bỏ tài khoản dùng chung", "Thay pin bộ lưu điện", "Bật mã hóa ổ đĩa"]),
+        control = pick(&number("risk_control"), &["Nightly copy to a second place", "Two-step sign-in", "Review of rights every quarter", "Monthly updates", "Filter for incoming mail"]),
+        action = pick(&number("risk_action"), &["Separate the server network", "Try to restore one server", "Remove the shared account", "Replace the UPS batteries", "Switch on disk encryption"]),
     ))?;
     // Hours of the last weeks for the charts, slower while people work, and kinds of devices.
     c.execute(
@@ -162,7 +162,7 @@ fn plain_names(c: &base::rusqlite::Connection) -> base::Result<()> {
         [HOUR],
     )?;
     c.execute_batch(
-        "UPDATE base_asset SET kind=CASE substr(name,1,2) WHEN 'SR' THEN 'Máy chủ' WHEN 'AP' THEN 'Điểm phát Wi-Fi' ELSE 'Thiết bị chuyển mạch' END;",
+        "UPDATE base_asset SET kind=CASE substr(name,1,2) WHEN 'SR' THEN 'Server' WHEN 'AP' THEN 'Access point' ELSE 'Switch' END;",
     )?;
     more(c, now())?;
     db::set(c, "setup.done", "1")
@@ -173,15 +173,15 @@ fn more(c: &base::rusqlite::Connection, t: i64) -> base::Result<()> {
     c.execute_batch(
         "INSERT OR IGNORE INTO incidents_device SELECT k.id,l.asset FROM incidents_case k JOIN monitor_loss l ON k.ref='fault:'||l.fault;
          UPDATE incidents_case SET low=1 WHERE severity=3 AND id%5=2;
-         INSERT INTO incidents_note(incident,at,who,kind,text) SELECT id,began+20*60000,'An Nguyễn','give',taken_by FROM incidents_case WHERE severity=2 AND taken_by<>'An Nguyễn' AND ended IS NOT NULL LIMIT 2;
-         UPDATE risk_item SET area=CASE id%3 WHEN 0 THEN 'Tòa A' WHEN 1 THEN 'Phòng máy' ELSE '' END,domain=CASE id%4 WHEN 0 THEN 'Operations' WHEN 1 THEN '' ELSE 'IT / Cyber' END;
-         UPDATE base_asset SET every=60,misses=5 WHERE id=(SELECT MAX(id) FROM base_asset WHERE kind='Điểm phát Wi-Fi');",
+         INSERT INTO incidents_note(incident,at,who,kind,text) SELECT id,began+20*60000,'Ann Weber','give',taken_by FROM incidents_case WHERE severity=2 AND taken_by<>'Ann Weber' AND ended IS NOT NULL LIMIT 2;
+         UPDATE risk_item SET area=CASE id%3 WHEN 0 THEN 'Building A' WHEN 1 THEN 'Server room' ELSE '' END,domain=CASE id%4 WHEN 0 THEN 'Operations' WHEN 1 THEN '' ELSE 'IT / Cyber' END;
+         UPDATE base_asset SET every=60,misses=5 WHERE id=(SELECT MAX(id) FROM base_asset WHERE kind='Access point');",
     )?;
-    c.execute("UPDATE base_asset SET paused=?1 WHERE id=(SELECT MIN(id)+4 FROM base_asset WHERE kind='Thiết bị chuyển mạch')", [t - 3 * DAY])?;
-    for (title, from, hours, kind) in [("Thay bộ chuyển mạch tầng 2", 26, 3, "Thiết bị chuyển mạch"), ("Cập nhật điểm phát Wi-Fi", 74, 2, "Điểm phát Wi-Fi")]
+    c.execute("UPDATE base_asset SET paused=?1 WHERE id=(SELECT MIN(id)+4 FROM base_asset WHERE kind='Switch')", [t - 3 * DAY])?;
+    for (title, from, hours, kind) in [("Replace the switch on floor 2", 26, 3, "Switch"), ("Update the access points", 74, 2, "Access point")]
     {
         let began = t - t.rem_euclid(HOUR) + from * HOUR;
-        c.execute("INSERT INTO base_work(title,began,until,by,made) VALUES(?1,?2,?3,'Bình Trần',?4)", params![title, began, began + hours * HOUR, t - DAY])?;
+        c.execute("INSERT INTO base_work(title,began,until,by,made) VALUES(?1,?2,?3,'Ben Okafor',?4)", params![title, began, began + hours * HOUR, t - DAY])?;
         c.execute(
             "INSERT INTO base_work_asset(work,asset) SELECT ?1,id FROM base_asset WHERE kind=?2 ORDER BY id LIMIT 6",
             params![c.last_insert_rowid(), kind],

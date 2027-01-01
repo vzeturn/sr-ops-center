@@ -65,7 +65,7 @@ pub struct Outcome {
 }
 
 /// Where a device goes when nobody said it.
-pub const NOWHERE: (&str, &str) = ("Chưa xếp tòa nhà", "Chưa xếp khu vực");
+pub const NOWHERE: (&str, &str) = ("No building", "No area");
 
 /// Names of the columns, as [`fold`] writes them.
 const COLUMNS: [(&str, &[&str]); 12] = [

@@ -244,7 +244,7 @@ pub fn enter(db: &Connection, now: i64, typed: &str) -> Result<Option<String>> {
 }
 
 pub(crate) fn name_of(kind: &str) -> &'static str {
-    if kind == SETUP { "Cài đặt" } else { "Khóa khẩn cấp" }
+    if kind == SETUP { "Setup" } else { "Emergency key" }
 }
 
 /// Who holds this cookie. Every key gives the administrator role.
