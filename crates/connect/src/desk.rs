@@ -173,12 +173,15 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
                 format!("/connect/link/{}", w.id),
             ));
         }
-        let (off, first): (i64, Option<String>) =
-            v.db.query_row("SELECT count(*),min(name) FROM connect_thing WHERE link=?1 AND state='off'", [w.id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        // What hangs on a controller has a space in its key, and the controller says that it is lost.
+        let (off, first, told): (i64, Option<String>, Option<bool>) =
+            v.db.query_row("SELECT count(*),min(name),max(instr(key,' ')>0) FROM connect_thing WHERE link=?1 AND state='off'", [w.id], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?;
         // Old news is no alarm.
         if let (true, Some(first)) = (w.ran.is_some_and(|at| v.now - at <= OLD), first) {
             let what = if off == 1 {
-                if by(&w.kind) == By::Snmp {
+                if by(&w.kind) == By::Snmp && told != Some(true) {
                     say!(v, "{first} không trả lời SNMP", "{first} does not answer SNMP")
                 } else {
                     say!(v, "{name} báo {first} mất kết nối", "{name} says that {first} is offline")
@@ -186,7 +189,7 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
             } else {
                 say!(v, "{name} báo {off} thiết bị mất kết nối", "{name} says that {off} devices are offline")
             };
-            let page = if by(&w.kind) == By::Snmp { "/connect/gear" } else { "/connect/things" };
+            let page = if by(&w.kind) == By::Snmp && told != Some(true) { "/connect/gear" } else { "/connect/things" };
             out.push(item(Mark(Look::Bad, say!(v, "Mất kết nối", "Offline")), what, String::new(), page.into()));
         }
     }

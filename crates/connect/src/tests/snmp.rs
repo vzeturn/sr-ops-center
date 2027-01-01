@@ -12,17 +12,17 @@ use std::{
     },
 };
 
-fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
+pub(super) fn tlv(tag: u8, body: &[u8]) -> Vec<u8> {
     let n = body.len();
     let len = if n < 128 { vec![n as u8] } else { vec![0x82, (n >> 8) as u8, n as u8] };
     [&[tag][..], &len, body].concat()
 }
 
-fn int(tag: u8, n: i64) -> Vec<u8> {
+pub(super) fn int(tag: u8, n: i64) -> Vec<u8> {
     tlv(tag, &n.to_be_bytes())
 }
 
-fn oid(name: &[u64]) -> Vec<u8> {
+pub(super) fn oid(name: &[u64]) -> Vec<u8> {
     let mut out = vec![(name[0] * 40 + name[1]) as u8];
     for n in &name[2..] {
         let parts: Vec<u8> = (0..5).rev().map(|i| (n >> (7 * i)) as u8 & 127).skip_while(|b| *b == 0).collect();
@@ -60,14 +60,14 @@ fn name(b: &[u8]) -> Vec<u64> {
     out
 }
 
-type Says = BTreeMap<Vec<u64>, Vec<u8>>;
+pub(super) type Says = BTreeMap<Vec<u64>, Vec<u8>>;
 
-struct Agent {
-    port: u16,
+pub(super) struct Agent {
+    pub(super) port: u16,
     /// The kind of every question.
-    asked: Arc<Mutex<Vec<u8>>>,
+    pub(super) asked: Arc<Mutex<Vec<u8>>>,
     says: Arc<Mutex<Says>>,
-    mute: Arc<AtomicBool>,
+    pub(super) mute: Arc<AtomicBool>,
     /// What lies below this name ends in an error of the device.
     broken: Arc<Mutex<Vec<u64>>>,
     /// It answers only every third time, and then late.
@@ -77,7 +77,7 @@ struct Agent {
 }
 
 impl Agent {
-    fn start(word: &'static str, says: Says) -> Agent {
+    pub(super) fn start(word: &'static str, says: Says) -> Agent {
         let door = UdpSocket::bind("127.0.0.1:0").unwrap();
         let it = Agent {
             port: door.local_addr().unwrap().port(),
@@ -193,7 +193,7 @@ fn printer() -> Says {
     .into()
 }
 
-fn todo(db: &Connection, now: i64) -> String {
+pub(super) fn todo(db: &Connection, now: i64) -> String {
     let all = visit(db, now, None, &[], MODULE.desk.as_ref().unwrap().todo.unwrap()).unwrap();
     all.iter().map(|t| format!("{} {}; ", t.what, t.sub)).collect()
 }
@@ -270,7 +270,7 @@ fn a_device_that_refuses_is_left_alone_until_a_person_looked() {
 }
 
 /// A connection to some addresses, with version 2c or 3.
-fn save(db: &Connection, now: i64, kind: &str, to: &str) {
+pub(super) fn save(db: &Connection, now: i64, kind: &str, to: &str) {
     let base = [("id", "0"), ("kind", kind), ("name", "All"), ("address", to)];
     let open = [("version", "2c"), ("community", "sample-word")];
     let closed = [("user", "watch"), ("safety", "SHA-256, AES-128"), ("password", "sample-one"), ("privacy", "sample-two")];

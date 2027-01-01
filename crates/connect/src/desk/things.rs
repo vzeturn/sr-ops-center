@@ -82,11 +82,11 @@ impl Thing {
         }
         match self.state {
             State::On => Mark(Look::Good, say!(v, "Đang chạy", "Online")),
-            State::Off if self.by == By::Snmp => Mark(Look::Bad, say!(v, "Không trả lời", "No answer")),
+            State::Off if self.by == By::Snmp && self.detail["hangs"] != true => Mark(Look::Bad, say!(v, "Không trả lời", "No answer")),
             State::Off => Mark(Look::Bad, say!(v, "Mất kết nối", "Offline")),
             State::Busy => Mark(Look::Info, say!(v, "Đang khởi động hoặc cập nhật", "Starting or updating")),
             State::Refused => Mark(Look::Bad, say!(v, "Từ chối tài khoản", "Refuses the account")),
-            State::Unknown if self.by == By::Snmp => Mark(Look::Quiet, say!(v, "Chưa trả lời lần nào", "Never answered")),
+            State::Unknown if self.by == By::Snmp && self.detail.is_null() => Mark(Look::Quiet, say!(v, "Chưa trả lời lần nào", "Never answered")),
             State::Unknown => Mark(Look::Quiet, say!(v, "Không rõ", "Not known")),
         }
     }
@@ -112,6 +112,10 @@ impl Thing {
                     "port_error" => say!(v, "Cổng {name} có lỗi", "Port {name} has errors"),
                     "alerting" => say!(v, "Hãng báo cần xem", "The maker says to look at it"),
                     "said" => name.to_string(),
+                    "part" if n["bad"] == true => say!(v, "{name} có lỗi", "{name} has a fault"),
+                    "part" => say!(v, "{name} cần xem", "{name} needs a look"),
+                    "battery_old" => say!(v, "Pin cần thay", "The battery needs to be replaced"),
+                    "battery_test" => say!(v, "Tự kiểm tra pin không đạt", "The self-test of the battery failed"),
                     "water" => say!(v, "Có nước", "Water found"),
                     "supply_low" => say!(v, "{name} còn {n_or} %", "{name} {n_or} % left"),
                     "box_full" => say!(v, "{name} sắp đầy", "{name} nearly full"),
@@ -186,6 +190,7 @@ impl Thing {
             "ap" => ("Access point", "Access point"),
             "switch" => ("Switch", "Switch"),
             "gateway" => ("Gateway", "Gateway"),
+            "controller" => ("Bộ điều khiển Wi-Fi", "Wi-Fi controller"),
             "camera" => ("Camera", "Camera"),
             "sensor" => ("Cảm biến", "Sensor"),
             "printer" => ("Máy in", "Printer"),
@@ -207,7 +212,7 @@ impl Thing {
 }
 
 pub(super) fn things(v: &Visit) -> Result<Answer> {
-    let mut all = each(v, "l.active AND t.kind IN ('gateway','switch','ap','router')", [])?;
+    let mut all = each(v, "l.active AND t.kind IN ('gateway','controller','switch','ap','router')", [])?;
     all.sort_by_key(|t| (t.state != State::Off, t.need(v).is_none()));
     let rows = all.iter().map(|t| {
         let ports = t.ports().map(|(up, of)| say!(v, "{up} trên {of} cổng có tín hiệu", "{up} of {of} ports up")).unwrap_or_default();
@@ -262,7 +267,7 @@ fn nothing(v: &Visit) -> String {
 
 /// Printers, UPS, storage and what only answers by SNMP; what needs somebody stands first.
 pub(super) fn gear(v: &Visit) -> Result<Answer> {
-    let mut all = each(v, "l.active AND t.kind NOT IN ('gateway','switch','ap','router')", [])?;
+    let mut all = each(v, "l.active AND t.kind NOT IN ('gateway','controller','switch','ap','router')", [])?;
     all.sort_by_key(|t| match (t.state, t.need(v)) {
         (State::Off | State::Refused, _) => 0,
         (_, Some(Mark(Look::Bad, _))) => 1,
@@ -335,6 +340,35 @@ fn gear_cards(v: &Visit, t: &Thing) -> Html {
         let heads = [say!(v, "Ổ", "Volume"), say!(v, "Đã dùng", "Used"), say!(v, "Dung lượng", "Size")];
         out.push(card(&say!(v, "Dung lượng", "Space"), table(&heads.each_ref().map(String::as_str), volumes, "")));
     }
+    let parts: Vec<Html> = list("parts")
+        .iter()
+        .map(|p| {
+            let word = |of: &str| p[of].as_str().unwrap_or("").to_string();
+            let kind = match p["what"].as_str().unwrap_or("") {
+                "disk" => say!(v, "Ổ đĩa", "Disk"),
+                "raid" => say!(v, "Nhóm đĩa", "Volume"),
+                "fan" => say!(v, "Quạt", "Fan"),
+                "power" => say!(v, "Nguồn", "Power supply"),
+                "warm" => say!(v, "Nhiệt độ", "Temperature"),
+                "member" => say!(v, "Thành viên cụm", "Cluster member"),
+                "vpn" => say!(v, "Đường VPN", "VPN tunnel"),
+                "sensor" => say!(v, "Cảm biến", "Sensor"),
+                _ => say!(v, "Hệ thống", "System"),
+            };
+            let mark = match p["how"].as_str().unwrap_or("") {
+                "good" => Mark(Look::Good, say!(v, "Tốt", "Good")),
+                "look" => Mark(Look::Warn, say!(v, "Cần xem", "Needs a look")),
+                "fault" => Mark(Look::Bad, say!(v, "Lỗi", "Fault")),
+                "rest" => Mark(Look::Quiet, say!(v, "Không nối", "Not connected")),
+                _ => Mark(Look::Quiet, say!(v, "Không rõ", "Not known")),
+            };
+            row(&[two(plain(&word("name")), &kind), mark.html(), plain(&word("more"))])
+        })
+        .collect();
+    if !parts.is_empty() {
+        let heads = [say!(v, "Bộ phận", "Part"), say!(v, "Trạng thái", "State"), say!(v, "Chi tiết", "Details")];
+        out.push(card(&say!(v, "Bộ phận", "Parts"), table(&heads.each_ref().map(String::as_str), parts, "")));
+    }
     let said: Vec<Html> = list("alerts").iter().filter_map(|a| Some(row(&[plain(a.as_str()?)]))).collect();
     if !said.is_empty() {
         let head = say!(v, "Như máy hiển thị", "As the device shows it");
@@ -367,6 +401,8 @@ pub(super) fn thing(v: &Visit) -> Result<Answer> {
         (say!(v, "Thời gian còn lại", "Time left"), number("/ups/minutes", &say!(v, " phút", " min"))),
         (say!(v, "Tải của UPS", "Load of the UPS"), number("/ups/load", " %")),
         (say!(v, "Nhiệt độ pin", "Battery temperature"), number("/ups/warm", " °C")),
+        (say!(v, "Nhiệt độ cao nhất", "Highest temperature"), number("/warm", " °C")),
+        (say!(v, "Người dùng Wi-Fi", "Wi-Fi clients"), number("/clients", "")),
         (say!(v, "Chạy liên tục", "Running for"), t.uptime.map(|s| long(v, s)).unwrap_or_default()),
         (say!(v, "Trạng thái từ", "State since"), moment(v, t.since)),
         (say!(v, "Chi tiết đọc lúc", "Details read at"), t.detailed.map(|at| moment(v, at)).unwrap_or_default()),
