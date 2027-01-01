@@ -1,5 +1,6 @@
 //! Two devices that answer as the descriptions of their makers say, over real TLS on this computer.
 
+mod meraki;
 mod omada;
 mod snmp;
 
@@ -23,6 +24,7 @@ use tokio_rustls::{
     rustls::{ServerConfig, crypto::aws_lc_rs::default_provider, pki_types::PrivateKeyDer},
 };
 
+type Link = Arc<Mutex<Option<(&'static str, String)>>>;
 type Reply = Arc<Mutex<Box<dyn Fn(&str) -> (u16, Value) + Send>>>;
 
 fn round(db: &mut Connection, now: i64, own: bool) -> base::Result<()> {
@@ -34,6 +36,10 @@ struct Device {
     /// Every question as it came, with its headers and what it brings.
     asked: Arc<Mutex<Vec<String>>>,
     reply: Reply,
+    /// Its certificate.
+    print: String,
+    /// Once, after a question with this in it: where the list goes on.
+    link: Link,
 }
 
 impl Device {
@@ -47,6 +53,9 @@ impl Device {
             .with_no_client_auth()
             .with_single_cert(vec![own.cert.der().clone()], key)
             .unwrap();
+        let print = crate::reach::print(own.cert.der());
+        let link = Link::default();
+        let goes_on = link.clone();
         let door = work.block_on(TcpListener::bind(("127.0.0.1", port))).unwrap();
         let port = door.local_addr().unwrap().port();
         let (asked, reply): (Arc<Mutex<Vec<String>>>, Reply) = (Arc::default(), Arc::new(Mutex::new(Box::new(reply))));
@@ -68,12 +77,15 @@ impl Device {
                     heard.lock().unwrap().push(ask);
                     let (status, body) = says.lock().unwrap()(&path);
                     let body = body.to_string();
-                    let text = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+                    let more = goes_on.lock().unwrap().take_if(|(at, _)| path.contains(*at));
+                    let more =
+                        more.map(|(_, to)| format!("link: <https://else.example/>; rel=first, <https://else.example{to}>; rel=next\r\n")).unwrap_or_default();
+                    let text = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n{more}content-length: {}\r\n\r\n{body}", body.len());
                     let _ = s.write_all(text.as_bytes()).await;
                 }
             }
         });
-        (Device { port, asked, reply }, task)
+        (Device { port, asked, reply, print, link }, task)
     }
     fn count(&self) -> usize {
         self.asked.lock().unwrap().len()

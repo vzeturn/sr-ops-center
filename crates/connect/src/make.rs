@@ -1,6 +1,7 @@
 //! The makers: which account a person has to add there, what is read with it, and how. Every path stands in the public description
 //! of the maker, and every question only reads.
 
+mod meraki;
 mod mikrotik;
 mod omada;
 pub mod snmp;
@@ -35,6 +36,8 @@ pub struct Field {
 pub enum By {
     /// One address, and only with a certificate that a person confirmed.
     Https,
+    /// A service of the maker at one of these addresses, with a certificate that is good for everybody.
+    Cloud(&'static [&'static str]),
     /// Many addresses that share one account.
     Snmp,
 }
@@ -58,7 +61,7 @@ pub struct Kind {
     pub tried: Tried,
 }
 
-pub const KINDS: &[Kind] = &[unifi::KIND, omada::KIND, mikrotik::KIND, snmp::CLOSED, snmp::OPEN];
+pub const KINDS: &[Kind] = &[unifi::KIND, omada::KIND, meraki::KIND, mikrotik::KIND, snmp::CLOSED, snmp::OPEN];
 
 pub fn kind(id: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.id == id)
@@ -94,7 +97,7 @@ pub struct Thing {
     /// By this it is known again.
     pub key: String,
     pub name: String,
-    /// "gateway", "switch", "ap", "router", "printer", "ups", "storage" or "device".
+    /// "gateway", "switch", "ap", "router", "camera", "sensor", "printer", "ups", "storage" or "device".
     pub kind: &'static str,
     pub model: String,
     pub address: String,
@@ -145,6 +148,10 @@ pub async fn read(kind: &str, line: &mut Line, c: &Config, known: &Known) -> Res
         "unifi" => {
             line.sign("x-api-key", c.get("key").to_string())?;
             unifi::read(line, known).await
+        }
+        "meraki" => {
+            line.sign("authorization", format!("Bearer {}", c.get("key")))?;
+            meraki::read(line).await
         }
         "omada" => omada::read(line, c, known).await,
         "mikrotik" => {
