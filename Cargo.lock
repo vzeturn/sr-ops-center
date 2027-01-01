@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "alert"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "base",
  "lettre",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "base"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -401,7 +401,7 @@ dependencies = [
 
 [[package]]
 name = "connect"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "aws-lc-rs",
  "base",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "incidents"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "base",
 ]
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "monitor"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "base",
  "socket2",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "risk"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "base",
  "sheet",
@@ -1867,7 +1867,7 @@ dependencies = [
 
 [[package]]
 name = "sheet"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "anyhow",
  "calamine",
@@ -1967,7 +1967,7 @@ dependencies = [
 
 [[package]]
 name = "sr-ops-service"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "alert",
  "base",
@@ -1981,7 +1981,7 @@ dependencies = [
 
 [[package]]
 name = "sr-ops-web"
-version = "1.2612.4"
+version = "1.2701.0"
 dependencies = [
  "alert",
  "axum",
