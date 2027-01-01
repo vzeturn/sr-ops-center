@@ -68,7 +68,11 @@ pub struct Scene {
     pub say: String,
     pub more: Vec<String>,
     pub fig: Option<Fig>,
+    /// What hardly ever changes stands in `d.big` under the name `d.key`: a screen that has it does not get it again.
     pub d: Value,
+    /// Tells every alarm itself: in trouble it stays alone on a screen that shows it.
+    #[serde(skip)]
+    pub takes: bool,
 }
 
 impl Scene {
@@ -275,12 +279,14 @@ fn today_scene(lang: Lang, t: Today) -> Scene {
         more: notes,
         fig: t.fig,
         d: json!({"bands": t.bands}),
+        takes: false,
     }
 }
 
 impl Board {
     /// What one screen gets. The clock of a TV is often wrong, so the server sends its own.
-    pub fn for_screen(&self, modules: &[Module], screen: &crate::screen::Screen, now: i64, build: &str) -> Value {
+    /// `have`: the keys of the big parts that the screen has already, with commas between them.
+    pub fn for_screen(&self, modules: &[Module], screen: &crate::screen::Screen, now: i64, build: &str, have: &str) -> Value {
         // A pinned page stays alone; without its module the screen shows its other pages.
         let pin = screen.pin.as_ref().filter(|p| self.scenes.iter().any(|s| s.page == **p));
         let wanted = |s: &&Scene| match pin {
@@ -292,11 +298,25 @@ impl Board {
         if !screen.pages.is_empty() {
             scenes.sort_by_key(|s| screen.pages.iter().position(|p| *p == s.page));
         }
+        let mut alarm = self.alarm.as_ref();
+        if let Some(s) = scenes.iter().copied().find(|s| s.takes && s.tone == Tone::Bad) {
+            (scenes, alarm) = (vec![s], None);
+        }
+        let scenes: Vec<Value> = scenes
+            .into_iter()
+            .map(|s| {
+                let mut s = json!(s);
+                if s["d"]["key"].as_str().is_some_and(|key| have.split(',').any(|h| h == key)) {
+                    s["d"]["big"] = Value::Null;
+                }
+                s
+            })
+            .collect();
         json!({
             "build": build, "lang": screen.lang.code(), "now": now, "tz": crate::text::offset_minutes(now),
             "seen": self.seen, "limit": self.limit,
             "seconds": screen.seconds, "dim": [screen.dim.0, screen.dim.1],
-            "alarm": self.alarm, "scenes": scenes,
+            "alarm": alarm, "scenes": scenes,
         })
     }
 }

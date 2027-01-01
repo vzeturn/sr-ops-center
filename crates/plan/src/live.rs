@@ -5,12 +5,12 @@ use crate::{
     devices::{self, Device},
     doc::{Doc, Floor},
 };
-use base::{Result, Value, asset::in_front, desk::Visit, json, say, serde_json::Map};
+use base::{Ctx, Result, Value, asset::in_front, json, say, serde_json::Map};
 use monitor::Mark;
 use std::collections::{HashMap, HashSet};
 
-pub fn answer(v: &Visit) -> Result<Value> {
-    let on = |id: &str| v.modules.iter().any(|m| m.id == id);
+/// The same answer for the working page and for a wall. `on`: whether a module is switched on.
+pub fn answer(v: &Ctx, on: &dyn Fn(&str) -> bool) -> Result<Value> {
     let (mut states, mut alarms) = (Map::new(), Vec::new());
     if !on("monitor") {
         return Ok(json!({"at": v.now, "state": states, "alarms": alarms}));
@@ -52,7 +52,7 @@ pub fn answer(v: &Visit) -> Result<Value> {
                     sev = "warn";
                 }
             }
-            steps = incidents::steps(&v.c, &reference)?.into_iter().map(|s| json!({"text": s.text, "at": s.at, "state": s.state})).collect();
+            steps = incidents::steps(v, &reference)?.into_iter().map(|s| json!({"text": s.text, "at": s.at, "state": s.state})).collect();
         }
         // What people wrote comes first, then what always helps, then how far the alert got.
         let front = behind.get(&root).copied().flatten().and_then(|f| by.get(format!("a{f}").as_str()).map(|d| d.name.clone()));
@@ -68,7 +68,15 @@ pub fn answer(v: &Visit) -> Result<Value> {
         };
         put("id", json!(reference));
         put("device", json!(key));
-        put("title", json!(if title.is_empty() { &d.name } else { &title }));
+        put(
+            "title",
+            json!(if title.is_empty() {
+                let name = &d.name;
+                say!(v, "{name} không trả lời", "{name} does not answer")
+            } else {
+                title.clone()
+            }),
+        );
         put("what", json!(say!(v, "Không trả lời", "Does not answer")));
         put("since", json!(f.began));
         put("sev", json!(sev));
@@ -125,12 +133,13 @@ pub fn answer(v: &Visit) -> Result<Value> {
     for (id, word) in words {
         states.insert(format!("a{id}"), json!(word));
     }
+    let last = if on("incidents") { incidents::last_end(v.db)? } else { None };
     let read: Map<String, Value> = live.ms.iter().map(|(id, ms)| (format!("a{id}"), json!([["Answers in", format!("{ms:.0} ms")]]))).collect();
-    Ok(json!({"at": v.now, "version": version, "count": all.len(), "state": states, "alarms": alarms, "read": read}))
+    Ok(json!({"at": v.now, "version": version, "count": all.len(), "state": states, "alarms": alarms, "read": read, "calm": last}))
 }
 
 /// What to do first when a device falls silent and nobody wrote down more.
-fn usual_steps(v: &Visit, front: Option<&str>) -> Vec<String> {
+pub fn usual_steps(v: &Ctx, front: Option<&str>) -> Vec<String> {
     vec![
         say!(v, "Xem thiết bị có điện không: đèn, ổ cắm, UPS", "Look whether it has power: lights, socket, UPS"),
         match front {
@@ -163,7 +172,7 @@ fn room(floor: &Floor, x: f64, y: f64) -> Option<&str> {
 }
 
 /// Where the published plan has a device; nothing when it is not on the map.
-fn spot(v: &Visit, plan: &Doc, by: &HashMap<&str, &Device>, id: &str) -> Option<String> {
+fn spot(v: &Ctx, plan: &Doc, by: &HashMap<&str, &Device>, id: &str) -> Option<String> {
     let place = plan.places.get(id)?;
     let (place, rack) = match &place.rack {
         Some(rack) => {

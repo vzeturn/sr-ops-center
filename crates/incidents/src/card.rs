@@ -2,8 +2,7 @@
 //!
 //! People write the last three as notes that begin with "Impact:", "Cause:" or "Steps:" (steps parted by ";"). The newest one counts.
 
-use base::{Result, Value, serde_json::from_str};
-use rusqlite::Connection;
+use base::{Result, Value, rusqlite::Connection, serde_json::from_str};
 
 #[derive(Default)]
 pub struct Card {
@@ -34,7 +33,7 @@ pub fn card(db: &Connection, incident: i64) -> Result<Card> {
     card.steps.extend(Some(said(&first, "first")).filter(|s| !s.is_empty()));
     let mut notes = db.prepare_cached("SELECT text FROM incidents_note WHERE incident=?1 AND kind='note' ORDER BY at,id")?;
     for text in notes.query_map([incident], |r| r.get::<_, String>(0))? {
-        let text = text?;
+        let text: String = text?;
         let Some((word, rest)) = text.split_once(':') else { continue };
         let rest = rest.trim();
         match word.trim().to_ascii_lowercase().as_str() {
@@ -70,6 +69,11 @@ pub fn open(db: &Connection) -> Result<Vec<Open>> {
     Ok(all)
 }
 
+/// When the newest incident that is over ended.
+pub fn last_end(db: &Connection) -> Result<Option<i64>> {
+    Ok(db.query_row("SELECT MAX(ended) FROM incidents_case", [], |r| r.get(0))?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,7 +92,10 @@ mod tests {
         )
         .unwrap();
         let all = open(&db).unwrap();
-        assert_eq!(all.iter().map(|o| (o.id, o.title.as_str(), o.devices.clone())).collect::<Vec<_>>(), [(1, "Out of toner", vec![7, 8]), (4, "Page does not open", vec![6])]);
+        assert_eq!(
+            all.iter().map(|o| (o.id, o.title.as_str(), o.devices.clone())).collect::<Vec<_>>(),
+            [(1, "Out of toner", vec![7, 8]), (4, "Page does not open", vec![6])]
+        );
         let c = card(&db, 1).unwrap();
         assert_eq!((c.impact.as_str(), c.cause.as_str(), c.steps.join("|").as_str()), ("", "Empty", "Take toner|Fit it"));
         assert_eq!(card(&db, 4).unwrap().steps, ["Restart the service"]);

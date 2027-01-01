@@ -4,7 +4,7 @@ use crate::{
     desk::reason,
     figures::{self, Mark, Now},
 };
-use base::{Result, asset::Park, desk::Visit, rusqlite::params};
+use base::{Ctx, Result, asset::Park, rusqlite::params};
 use std::collections::HashMap;
 
 /// A fault that is going on.
@@ -24,8 +24,8 @@ pub struct Live {
     pub faults: Vec<Silent>,
 }
 
-pub fn live(v: &Visit) -> Result<Live> {
-    let now = Now::load(&v.c)?;
+pub fn live(v: &Ctx) -> Result<Live> {
+    let now = Now::load(v)?;
     let state = now.state.iter().map(|(id, s)| (*id, (s.mark, reason(v, &s.why)))).collect();
     let ms = now.state.iter().filter(|(_, s)| matches!(s.mark, Mark::Ok | Mark::Slow)).filter_map(|(id, s)| Some((*id, s.ms?))).collect();
     let mut lost = v.db.prepare_cached("SELECT asset FROM monitor_loss WHERE fault=?1 AND ended IS NULL ORDER BY asset")?;

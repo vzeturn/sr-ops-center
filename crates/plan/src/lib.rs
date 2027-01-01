@@ -8,6 +8,7 @@ mod store;
 #[cfg(test)]
 mod tests;
 mod types;
+mod wall;
 
 use base::{
     HOUR, Module,
@@ -18,7 +19,7 @@ pub const MODULE: Module = Module {
     id: "plan",
     name: ("Sơ đồ", "Map"),
     migrations: &[TABLES],
-    wall: None,
+    wall: Some(wall::PART),
     jobs: &[Job { name: "plan.tidy", every: HOUR, work: Work::Short(tidy) }],
     desk: Some(desk::DESK),
     old: &[],

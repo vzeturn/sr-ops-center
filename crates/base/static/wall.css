@@ -60,3 +60,5 @@ body[data-tone=none] .line path{stroke:var(--none)}body[data-tone=none] .line .a
 .hx{display:flex;justify-content:space-between;color:var(--soft);font-size:3.6rem;padding-top:1rem}
 .next{display:grid;grid-template-columns:repeat(3,1fr);gap:4rem}
 .next b{display:block;font-size:6.4rem;letter-spacing:-.03em;line-height:1.1}
+/* A kind that draws by itself has the screen to the edge, above the line with the time. */
+body.whole #field{display:none}body.whole #stage{grid-column:1/3;padding:0;position:relative}body.whole #foot{grid-column:1/3;padding:0 4rem}body.whole #wall{grid-template-rows:1fr 7rem}body.whole.night #wall{filter:none}

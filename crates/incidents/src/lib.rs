@@ -5,7 +5,7 @@ mod desk;
 mod old;
 mod pages;
 
-pub use card::{Card, card, open};
+pub use card::{Card, card, last_end, open};
 pub use pages::steps;
 
 use base::{

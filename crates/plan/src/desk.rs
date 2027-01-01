@@ -115,11 +115,17 @@ pub(crate) fn current(db: &base::rusqlite::Connection) -> Result<(i64, doc::Doc)
     })
 }
 
-fn data(v: &Visit) -> Result<Answer> {
-    let all = devices::all(v.db)?;
-    let (version, mut doc) = current(v.db)?;
+/// The newest plan without the places of devices that are gone, and the devices.
+pub(crate) fn shown(db: &base::rusqlite::Connection) -> Result<(i64, doc::Doc, Vec<devices::Device>)> {
+    let all = devices::all(db)?;
+    let (version, mut doc) = current(db)?;
     let there = devices::specs(&all);
     doc.places.retain(|id, p| there.contains_key(id) && p.rack.as_ref().is_none_or(|r| there.contains_key(r)));
+    Ok((version, doc, all))
+}
+
+fn data(v: &Visit) -> Result<Answer> {
+    let (version, doc, all) = shown(v.db)?;
     Ok(Answer::Json(json!({
         "version": version,
         "doc": doc,
@@ -131,7 +137,7 @@ fn data(v: &Visit) -> Result<Answer> {
 }
 
 fn live_state(v: &Visit) -> Result<Answer> {
-    Ok(Answer::Json(live::answer(v)?))
+    Ok(Answer::Json(live::answer(v, &|id| v.modules.iter().any(|m| m.id == id))?))
 }
 
 fn draft(v: &Visit) -> Result<Answer> {

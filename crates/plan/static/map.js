@@ -152,7 +152,7 @@
     window.addEventListener('resize', function () { self.resize(); });
     if (window.matchMedia) { var mq = window.matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', function () { self.theme(); }); }
     this.resize();
-    requestAnimationFrame(function loop(t) { self.frame(t); requestAnimationFrame(loop); });
+    requestAnimationFrame(function loop(t) { if (self.c1.isConnected) self.frame(t); requestAnimationFrame(loop); });
   }
   var S = SiteMap.prototype;
   S.theme = function () {

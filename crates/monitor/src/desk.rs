@@ -88,7 +88,7 @@ pub fn word(v: &Visit, state: State) -> Mark {
 }
 
 /// Why a device does not answer, for a person; empty if nobody knows.
-pub(crate) fn reason(v: &Visit, why: &str) -> String {
+pub(crate) fn reason(v: &base::Ctx, why: &str) -> String {
     match why {
         check::SILENT => say!(v, "không trả lời", "no answer"),
         check::NAME => say!(v, "không tìm thấy tên máy trong mạng", "the host name is not known"),
