@@ -165,6 +165,7 @@ mod tests {
         assert!(count(made, &format!("SELECT COUNT(*) FROM incidents_case WHERE began>{since} AND ended IS NOT NULL")) > 0, "some of them over");
         assert!(count(made, "SELECT COUNT(*) FROM connect_thing WHERE detail LIKE '%\"supplies\"%'") > 5, "printers with toner");
         assert_eq!(count(made, "SELECT COUNT(*) FROM probe_state WHERE up"), 3, "checks of services");
+        assert_eq!(count(made, "SELECT COUNT(DISTINCT title) FROM incidents_case WHERE title<>''"), 5, "all five stories were told");
         assert_eq!(count(made, "SELECT COUNT(*) FROM alert_message"), 0);
         for table in ["base_asset", "incidents_case", "connect_link", "probe_check", "base_audit"] {
             assert_eq!(count(&real, &format!("SELECT COUNT(*) FROM {table}")), 0, "{table}");
@@ -174,6 +175,60 @@ mod tests {
         turn(&real, &folder, &mut show, t + HOUR).unwrap();
         assert!(files() == 0 && db::setting(&real, demo::FILE).unwrap().unwrap().is_empty());
         drop(real);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_map_of_the_demo_is_the_whole_plant_and_shows_what_is_wrong() {
+        use base::{
+            Ctx, Lang, Value,
+            desk::{Answer, Done, Fields, Visit},
+            user::{Role, Way, Who},
+        };
+        let folder = std::env::temp_dir().join(format!("sr-ops-demo-map-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let t = 1_800_000_000_000;
+        let mut show = Show::begin(&folder, t).unwrap();
+        // Asks the map as its page does.
+        let ask = |db: &Connection, now: i64, path: &str, sent: Vec<(String, String)>| -> Value {
+            let (who, sent) = (Who { name: "admin".into(), role: Role::Admin, way: Way::Setup }, Fields(sent));
+            let modules: Vec<&Module> = MODULES.iter().collect();
+            let c = Ctx { db, now, lang: Lang::En };
+            let v =
+                Visit { c, who: &who, me: None, id: None, sent: &sent, found: &Ok(None), site: "", demo: demo::Demo::Off, modules: &modules, every: &MODULES };
+            let desk = plan::MODULE.desk.as_ref().unwrap();
+            if let Some(act) = desk.acts.iter().find(|a| a.path == path) {
+                let Done::Json(x) = (act.run)(&v).unwrap() else { panic!("no answer from {path}") };
+                return x;
+            }
+            let Answer::Json(x) = (desk.views.iter().find(|a| a.path == path).unwrap().build)(&v).unwrap() else { panic!("no answer from {path}") };
+            x
+        };
+        let data = ask(&show.db, t, "data", vec![]);
+        let buildings = data["doc"]["buildings"].as_array().unwrap();
+        assert_eq!(buildings.len(), 2);
+        assert_eq!(buildings.iter().map(|b| b["floors"].as_array().unwrap().len()).sum::<usize>(), 8);
+        assert_eq!(data["devices"].as_array().unwrap().len(), 248);
+        // The check of the map itself: nothing of the stored version is unknown to it or breaks a rule.
+        let doc: String = show.db.query_row("SELECT doc FROM plan_version WHERE id=1", [], |r| r.get(0)).unwrap();
+        let places = base::serde_json::from_str::<Value>(&doc).unwrap()["places"].as_object().unwrap().len();
+        let published = ask(&show.db, t, "publish", vec![("base".into(), "1".into()), ("doc".into(), doc), ("note".into(), "again".into())]);
+        assert_eq!((places, published["dropped"].as_i64()), (194, Some(0)));
+
+        for s in 1..=90 {
+            show.step(t + s * SECOND).unwrap();
+        }
+        let live = ask(&show.db, t + 90 * SECOND, "live", vec![]);
+        let alarm = live["alarms"].as_array().unwrap().iter().find(|a| a["title"] == "Switch SW-N3 is down").unwrap_or_else(|| panic!("{live}"));
+        assert!(!alarm["steps"].as_array().unwrap().is_empty() && alarm["impact"].to_string().contains("14"), "{alarm}");
+        assert_eq!(alarm["owner"], "Network on call", "{alarm}");
+        // The printer answers, so its incident is one that its team opened, with the words of the story.
+        let toner = "SELECT COUNT(*) FROM incidents_note n JOIN incidents_case k ON k.id=n.incident WHERE k.opened_by='Office services' AND k.ended IS NULL";
+        for s in 91..=180 {
+            show.step(t + s * SECOND).unwrap();
+        }
+        assert_eq!(show.db.query_row(toner, [], |r| r.get::<_, i64>(0)).unwrap(), 3);
+        drop(show);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
