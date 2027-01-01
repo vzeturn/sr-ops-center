@@ -46,7 +46,7 @@ pub(super) fn tickets(db: &mut Connection, now: i64, send: Send) -> Result<()> {
         }
         t.known = db.query_row("SELECT id FROM alert_ticket WHERE mark=?1 AND id<>''", [&t.mark], |r| r.get(0)).optional()?;
         match (&t.mark, &t.known, t.kind.as_str()) {
-            (Some(mark), None, "began" | "major" | "ticket") => t.make = may_make(db, way, mark, clock())?,
+            (Some(mark), None, "began" | "major" | "more" | "ticket") => t.make = may_make(db, way, mark, clock())?,
             (Some(mark), None, "found") => t.make = must_have_come(db, mark, clock())?,
             _ => {}
         }

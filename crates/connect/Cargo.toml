@@ -19,5 +19,7 @@ http-body-util = "0.1"
 snmp2 = { version = "=0.5.2", default-features = false, features = ["tokio", "crypto-rust", "heap_buffers"] }
 
 [dev-dependencies]
+# What a device says is followed until the message.
+alert.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }

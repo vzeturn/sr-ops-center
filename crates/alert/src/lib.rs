@@ -24,7 +24,7 @@ use ticket::*;
 pub const MODULE: Module = Module {
     id: "alert",
     name: ("Cảnh báo", "Alerts"),
-    migrations: &[TABLES, TICKETS, OWN, SAID, UNTIL_TAKEN],
+    migrations: &[TABLES, TICKETS, OWN, SAID, UNTIL_TAKEN, NEWS],
     wall: None,
     jobs: &[
         Job { name: "alert.read", every: 5 * SECOND, work: Work::Short(read) },
@@ -92,6 +92,8 @@ ALTER TABLE alert_fault ADD COLUMN taken INTEGER;
 ALTER TABLE alert_told ADD COLUMN at INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE alert_told ADD COLUMN times INTEGER NOT NULL DEFAULT 1;
 ";
+/// When an open fault said something new of its own: whoever was told before that is told once more.
+const NEWS: &str = "ALTER TABLE alert_fault ADD COLUMN news INTEGER NOT NULL DEFAULT 0;";
 /// Nobody is reminded for ever.
 const TIMES: i64 = 12;
 
@@ -134,6 +136,20 @@ fn with(known: &str, more: Vec<i64>) -> Result<String> {
     Ok(serde_json::to_string(&all)?)
 }
 
+/// The own words that a fault brings.
+fn own(e: &Event) -> Option<String> {
+    let what = &e.data["what"];
+    what.is_array().then(|| base::json!({"what": what, "first": e.data["first"]}).to_string())
+}
+
+/// An open fault has new words of its own.
+fn news(db: &Connection, e: &Event) -> Result<()> {
+    if let Some(said) = own(e) {
+        db.execute("UPDATE alert_fault SET said=?2,news=?3 WHERE ref=?1", params![e.reference, said, e.at])?;
+    }
+    Ok(())
+}
+
 /// Keeps the faults that are open. An event about one that this module never heard of changes nothing.
 fn on_event(db: &Connection, e: &Event) -> Result<()> {
     let known = |r: &str| -> Result<Option<String>> { Ok(db.query_row("SELECT assets FROM alert_fault WHERE ref=?1", [r], |r| r.get(0)).optional()?) };
@@ -146,10 +162,6 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
     let (yes, place) = (|key: &str| e.data[key].as_bool() == Some(true), e.data["place"].as_str().unwrap_or(""));
     match e.kind.as_str() {
         "fault.began" => {
-            let said = match &e.data["what"] {
-                what if what.is_array() => base::json!({"what": what, "first": e.data["first"]}).to_string(),
-                _ => String::new(),
-            };
             db.execute(
                 "INSERT OR IGNORE INTO alert_fault(ref,began,place,major,everything,assets,said) VALUES(?1,?2,?3,?4,?5,?6,?7)",
                 params![
@@ -159,16 +171,20 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                     yes("major"),
                     yes("everything"),
                     with("[]", numbers(&e.data["assets"]))?,
-                    said
+                    own(e).unwrap_or_default()
                 ],
             )?;
         }
-        "fault.more" => grow(&e.reference, numbers(&e.data["assets"]))?,
+        "fault.more" => {
+            grow(&e.reference, numbers(&e.data["assets"]))?;
+            news(db, e)?;
+        }
         "fault.major" => {
             db.execute(
                 "UPDATE alert_fault SET major=1,everything=MAX(everything,?2),place=?3,grew=?4 WHERE ref=?1",
                 params![e.reference, yes("everything"), place, e.at],
             )?;
+            news(db, e)?;
         }
         "fault.joined" => {
             let into = e.data["into"].as_str().unwrap_or("");
@@ -327,6 +343,8 @@ struct Fault {
     back: i64,
     /// What happened and what to do first, for a fault that brings its own words.
     said: Option<Said>,
+    /// When those words last told something new.
+    news: i64,
     taken: bool,
 }
 
@@ -387,7 +405,7 @@ impl Way {
 fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
     Ok(db
         .prepare_cached(
-            "SELECT ref,began,place,major,everything,assets,ended,grew,aside,back,said,taken IS NOT NULL FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref",
+            "SELECT ref,began,place,major,everything,assets,ended,grew,aside,back,said,taken IS NOT NULL,news FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref",
         )?
         .query_map([one], |r| {
             let assets: String = r.get(5)?;
@@ -404,6 +422,7 @@ fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
                 back: r.get(9)?,
                 said: Said::read(&r.get::<_, String>(10)?),
                 taken: r.get(11)?,
+                news: r.get(12)?,
             })
         })?
         .collect::<Result<_, _>>()?)
@@ -413,7 +432,7 @@ fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
 fn decide(db: &Connection, now: i64) -> Result<()> {
     // The clock may have been ahead: nothing begins in the future.
     db.execute("UPDATE alert_way SET since=?1 WHERE since>?1", [now])?;
-    db.execute("UPDATE alert_fault SET began=MIN(began,?1),grew=MIN(grew,?1) WHERE MAX(began,grew)>?1", [now])?;
+    db.execute("UPDATE alert_fault SET began=MIN(began,?1),grew=MIN(grew,?1),news=MIN(news,?1) WHERE MAX(began,grew,news)>?1", [now])?;
     let faults = faults(db, None)?;
     if faults.is_empty() {
         return Ok(());
@@ -467,6 +486,7 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 // Nothing but the end is said by a way that is off, and only into a ticket.
                 None if w.off => continue,
                 None if had == 0 && w.untaken && f.taken => continue,
+                None if had >= stage && at < f.news => "more",
                 None if had >= stage && remind => "again",
                 None if had >= stage || (had == 0 && (spared || f.began.max(f.grew) < w.since || now - f.began < wait)) => continue,
                 None if f.major => "major",

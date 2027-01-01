@@ -21,7 +21,7 @@ pub use worry::needs_a_look;
 pub const MODULE: Module = Module {
     id: "connect",
     name: ("Kết nối thiết bị", "Device connections"),
-    migrations: &[TABLES, worry::TABLE],
+    migrations: &[TABLES, worry::TABLE, worry::KINDS],
     wall: None,
     jobs: &[Job { name: "connect.read", every: 5 * SECOND, work: Work::Short(|db, now| round(db, now, false, &MISSED)) }],
     desk: Some(desk::DESK),

@@ -258,7 +258,7 @@ pub fn send(c: &Config, proxy: &str, t: &Text) -> Result<Sent> {
     .pop();
     let words = if t.subject.is_empty() { t.body.clone() } else { format!("{}\n{}", t.subject, t.body) };
     let (f, kind) = match (there, t.kind.as_str()) {
-        (None, "began" | "major" | "ticket") if t.known.is_none() => return if t.make { snow.make(c, t, mark) } else { Err(stuck(LOOKED_FOR, true)) },
+        (None, "began" | "major" | "more" | "ticket") if t.known.is_none() => return if t.make { snow.make(c, t, mark) } else { Err(stuck(LOOKED_FOR, true)) },
         (None, "found") if !t.make => return Err(stuck(LOOKED_FOR, true)),
         (None, _) => return Ok(Sent { note: Some("the ticket is not there any more".into()), ..Sent::default() }),
         (Some(f), "began" | "ticket" | "found") => return Ok(sent(f)),
