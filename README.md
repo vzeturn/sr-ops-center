@@ -50,7 +50,7 @@ Open `http://127.0.0.1:3274` with the `/tv/...` address that the second command 
 Tests: `cargo test --workspace`
 
 ## Documents
-[Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [How a module is made](docs/MODULES.md) · [Test cases](docs/TEST-CASES.md) ·
+[Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md) · [Architecture](docs/ARCHITECTURE.md) · [How a module is made](docs/MODULES.md) · [Test cases](docs/TEST-CASES.md) · [Beside the leading products](docs/LEADERS.md) ·
 [Decisions](docs/adr)
 
 ## Licence

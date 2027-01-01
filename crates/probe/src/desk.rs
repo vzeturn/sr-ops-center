@@ -173,10 +173,14 @@ fn list(v: &Visit) -> Result<Answer> {
     ];
     let heads: Vec<&str> = heads.iter().map(String::as_str).collect();
     let nothing = say!(v, "Chưa có kiểm tra nào.", "No checks yet.");
-    let right = if v.may(Role::Admin) { link_button("/probe/new", &say!(v, "Thêm kiểm tra", "Add a check")) } else { Html::new() };
+    let right = if v.may(Role::Admin) { choose(v) } else { Html::new() };
     Ok(Answer::Page(Page {
         title: say!(v, "Dịch vụ", "Services"),
-        sub: plain(&say!(v, "Trang web, cổng, tên DNS và chứng chỉ có còn trả lời không.", "Whether web pages, ports, names and certificates still answer.")),
+        sub: plain(&say!(
+            v,
+            "Trang web, cổng, tên DNS và chứng chỉ có còn trả lời không. Bấm một nút để thêm.",
+            "Whether web pages, ports, names and certificates still answer. Press a button to add one."
+        )),
         right,
         body: table(&heads, lines, &nothing),
         ..Page::default()
@@ -258,68 +262,70 @@ fn tick(name: &str, text: &str, on: bool) -> Html {
 }
 
 /// The form of a new check, or of one there is.
-fn fields(v: &Visit, c: Option<&Row>) -> Result<Html> {
-    let text = |of: fn(&Row) -> String| c.map(of).unwrap_or_default();
+/// Only what counts for this kind of check is asked.
+fn fields(v: &Visit, kind: &str, c: Option<&Row>) -> Result<Html> {
+    let text = |of: fn(&Row) -> &String| c.map(of).cloned().unwrap_or_default();
     let number = |n: u16| if n == 0 { String::new() } else { n.to_string() };
     let mut read = v.db.prepare("SELECT id,name FROM base_asset WHERE removed IS NULL ORDER BY name")?;
     let assets: Vec<(String, String)> = read.query_map([], |r| Ok((r.get::<_, i64>(0)?.to_string(), r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
     let none = say!(v, "Không gắn với thiết bị nào", "Not tied to a device");
     let assets = std::iter::once((String::new(), none.as_str())).chain(assets.iter().map(|(id, name)| (id.clone(), name.as_str())));
     let asset = c.and_then(|c| c.asset).map_or_else(String::new, |a| a.to_string());
-    let kinds = KINDS.map(|(k, vi, en)| (k.to_owned(), v.lang.pick((vi, en)).to_string()));
-    Ok(html!(
-        "{}{}{}{}{}{}{}{}{}{}{}{}",
-        field(
-            "name",
-            &say!(v, "Tên", "Name"),
-            &text(|c| c.name.clone()),
-            &say!(v, "Hiện trong cảnh báo và sự cố; đừng ghi địa chỉ hay mật khẩu.", "Shown in alerts and incidents; no addresses or passwords.")
-        ),
-        choice("kind", &say!(v, "Loại", "Kind"), &text(|c| c.kind.clone()), kinds.iter().map(|(k, n)| (k.clone(), n.as_str()))),
-        field(
-            "target",
-            &say!(v, "Kiểm tra gì", "Target"),
-            &text(|c| c.target.clone()),
-            &say!(
-                v,
-                "Trang web: http://… hoặc https://…; cổng và chứng chỉ: tên hoặc địa chỉ máy; DNS: tên cần hỏi.",
-                "Web page: http://… or https://…; port and certificate: name or address of the machine; DNS: the name to ask for."
-            )
-        ),
-        field(
-            "port",
-            &say!(v, "Cổng", "Port"),
-            &number(c.map_or(0, |c| c.port)),
-            &say!(v, "Cho cổng và chứng chỉ (chứng chỉ: để trống là 443).", "For port and certificate (certificate: empty means 443).")
-        ),
-        field(
-            "status",
-            &say!(v, "Mã HTTP cần có", "HTTP status expected"),
-            &number(c.map_or(0, |c| c.status)),
-            &say!(v, "Trang web; để trống là 200 đến 399.", "Web page; empty means 200 to 399.")
-        ),
-        field(
-            "expect",
-            &say!(v, "Nội dung cần có", "Expected content"),
-            &text(|c| c.expect.clone()),
-            &say!(v, "Đoạn chữ trên trang, hoặc giá trị DNS. Có thể để trống.", "A text on the page, or the DNS value. May be empty.")
-        ),
-        choice("record", &say!(v, "Bản ghi DNS", "DNS record"), &text(|c| c.record.clone()), dns::RECORDS.map(|r| (r.to_owned(), r))),
-        field(
-            "server",
-            &say!(v, "Máy chủ tên", "Name server"),
-            &text(|c| c.server.clone()),
-            &say!(v, "Địa chỉ; để trống là máy chủ của hệ thống.", "An address; empty means the system's.")
-        ),
+    let (target, hint) = match kind {
+        "web" => (say!(v, "Địa chỉ trang", "Address of the page"), say!(v, "http://… hoặc https://…", "http://… or https://…")),
+        "dns" => (say!(v, "Tên cần hỏi", "Name to ask for"), String::new()),
+        _ => (say!(v, "Máy", "Machine"), say!(v, "Tên hoặc địa chỉ.", "A name or an address.")),
+    };
+    let port = |hint: &str| field("port", &say!(v, "Cổng", "Port"), &number(c.map_or(0, |c| c.port)), hint);
+    let expect = |label: &str, hint: &str| field("expect", label, &text(|c| &c.expect), hint);
+    let own = || {
         tick(
             "own",
             &say!(
                 v,
-                "Chứng chỉ của tổ chức mình hoặc tự ký (chỉ xét ngày và tên)",
-                "Certificate is from our own authority or self-signed (only date and name count)"
+                "Chứng chỉ của tổ chức mình hoặc tự ký: chỉ xét ngày và tên",
+                "The certificate is from our own authority or self-signed: only its date and name count"
             ),
-            c.is_some_and(|c| c.own)
+            c.is_some_and(|c| c.own),
+        )
+    };
+    let special = match kind {
+        "web" => html!(
+            "{}{}{}",
+            expect(&say!(v, "Chữ phải có trên trang", "Text that must be on the page"), &say!(v, "Có thể để trống.", "May be empty.")),
+            field(
+                "status",
+                &say!(v, "Mã HTTP cần có", "HTTP status expected"),
+                &number(c.map_or(0, |c| c.status)),
+                &say!(v, "Để trống là 200 đến 399.", "Empty means 200 to 399.")
+            ),
+            own()
         ),
+        "dns" => html!(
+            "{}{}{}",
+            choice("record", &say!(v, "Bản ghi", "Record"), &text(|c| &c.record), dns::RECORDS.map(|r| (r.to_owned(), r))),
+            expect(&say!(v, "Giá trị phải có", "Value that must be in the answer"), &say!(v, "Có thể để trống.", "May be empty.")),
+            field(
+                "server",
+                &say!(v, "Máy chủ tên", "Name server"),
+                &text(|c| &c.server),
+                &say!(v, "Địa chỉ; để trống là máy chủ của hệ thống.", "An address; empty means the one of this system.")
+            )
+        ),
+        "cert" => html!("{}{}", port(&say!(v, "Để trống là 443.", "Empty means 443.")), own()),
+        _ => port(""),
+    };
+    Ok(html!(
+        "{}{}{}{}{}{}{}",
+        hidden("kind", kind),
+        field(
+            "name",
+            &say!(v, "Tên", "Name"),
+            &text(|c| &c.name),
+            &say!(v, "Hiện trong cảnh báo và sự cố; đừng ghi địa chỉ hay mật khẩu.", "Shown in alerts and incidents; no addresses or passwords.")
+        ),
+        field("target", &target, &text(|c| &c.target), &hint),
+        special,
         choice("asset", &say!(v, "Thiết bị", "Device"), &asset, assets),
         field(
             "every",
@@ -331,14 +337,29 @@ fn fields(v: &Visit, c: Option<&Row>) -> Result<Html> {
     ))
 }
 
+/// One button for each kind; the first one is the usual.
+fn choose(v: &Visit) -> Html {
+    let mut all = Html::new();
+    for (kind, vi, en) in KINDS {
+        all.push(link_button(&format!("/probe/new?kind={kind}"), v.lang.pick((vi, en))));
+    }
+    all
+}
+
 fn new(v: &Visit) -> Result<Answer> {
-    let body = card("", form("probe/add", html!("{}{}", fields(v, None)?, button(&say!(v, "Thêm", "Add"), true))));
-    Ok(Answer::Page(Page { title: say!(v, "Thêm kiểm tra", "Add a check"), body, ..Page::default() }))
+    let kind = KINDS.iter().find(|(k, ..)| *k == v.sent.get("kind"));
+    let Some((kind, vi, en)) = kind else {
+        let title = say!(v, "Kiểm tra gì?", "What should be checked?");
+        return Ok(Answer::Page(Page { title, right: choose(v), ..Page::default() }));
+    };
+    let body = card("", form("probe/add", html!("{}{}", fields(v, kind, None)?, button(&say!(v, "Thêm", "Add"), true))));
+    let (kind, title) = (v.lang.pick((vi, en)), say!(v, "Thêm kiểm tra", "Add a check"));
+    Ok(Answer::Page(Page { title: format!("{title}: {kind}"), body, ..Page::default() }))
 }
 
 fn edit(v: &Visit) -> Result<Answer> {
     let Some(c) = v.id.map(|id| rows(v, Some(id))).transpose()?.and_then(|mut all| all.pop()) else { return Ok(Answer::Missing) };
-    let body = card("", form("probe/save", html!("{}{}{}", hidden("id", c.id), fields(v, Some(&c))?, button(&say!(v, "Lưu", "Save"), true))));
+    let body = card("", form("probe/save", html!("{}{}{}", hidden("id", c.id), fields(v, &c.kind, Some(&c))?, button(&say!(v, "Lưu", "Save"), true))));
     Ok(Answer::Page(Page { title: c.name.clone(), body, ..Page::default() }))
 }
 

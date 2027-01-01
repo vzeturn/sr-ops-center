@@ -83,7 +83,13 @@ pub fn allowed(ip: IpAddr) -> bool {
     match ip.to_canonical() {
         IpAddr::V4(a) => !(a.is_link_local() || a.is_broadcast() || a.is_unspecified() || a.is_multicast() || (a.is_loopback() && !own)),
         // The second one is where a rented computer in a data centre reads its own keys.
-        IpAddr::V6(a) => !(a.is_unicast_link_local() || a.segments() == [0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254] || a.is_unspecified() || a.is_multicast() || (a.is_loopback() && !own)),
+        IpAddr::V6(a) => {
+            !(a.is_unicast_link_local()
+                || a.segments() == [0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254]
+                || a.is_unspecified()
+                || a.is_multicast()
+                || (a.is_loopback() && !own))
+        }
     }
 }
 

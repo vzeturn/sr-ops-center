@@ -100,7 +100,15 @@ fn result(v: &Visit, l: &Look) -> Result<Html> {
         (say!(v, "Địa chỉ", "Address"), say!(v, "Tên", "Name"), say!(v, "Phản hồi", "Answer time"), say!(v, "Cổng mở", "Open ports"));
     let like = say!(v, "Có vẻ là", "Looks like");
     let any = !new.is_empty();
-    let fresh = table(&[&address, &name, &time, &open, &like], new, &say!(v, "Không có thiết bị mới nào.", "There is no new device."));
+    let fresh = table(
+        &[&address, &name, &time, &open, &like],
+        new,
+        &if l.ended.is_none() {
+            say!(v, "Chưa thấy gì.", "Nothing found yet.")
+        } else {
+            say!(v, "Không có thiết bị mới nào.", "There is no new device.")
+        },
+    );
     let fresh = if tick && any {
         form("monitor/find-take", html!("{}{}{}", hidden("id", l.id), fresh, button(&say!(v, "Nhập các thiết bị đã chọn", "Take in the ticked devices"), true)))
     } else {
