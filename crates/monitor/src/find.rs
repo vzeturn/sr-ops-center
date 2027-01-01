@@ -197,7 +197,7 @@ async fn name_of(ip: Ipv4Addr) -> String {
 }
 
 /// What answered in a look without a page.
-pub struct Answered {
+pub struct Present {
     pub ip: Ipv4Addr,
     pub name: String,
     pub ports: Vec<u16>,
@@ -206,7 +206,7 @@ pub struct Answered {
 }
 
 /// The same look as [`look`], for a caller that keeps the answers itself.
-pub async fn sweep(hosts: Vec<Ipv4Addr>) -> Vec<Answered> {
+pub async fn sweep(hosts: Vec<Ipv4Addr>) -> Vec<Present> {
     let pinger = Pinger::new().map(Arc::new).map_err(|e| eprintln!("look: no echo from this computer: {e}")).ok();
     let (ports, sockets): (Arc<[u16]>, _) = (PORTS.into(), Arc::new(Semaphore::new(SOCKETS)));
     let (mut todo, mut asked, mut found) = (hosts.into_iter(), JoinSet::new(), Vec::new());
@@ -218,7 +218,7 @@ pub async fn sweep(hosts: Vec<Ipv4Addr>) -> Vec<Answered> {
         }
         let Some(answer) = asked.join_next().await else { break };
         if let Some(f) = answer.ok().flatten() {
-            found.push(Answered { ip: f.ip, name: f.name, kind: guess(&f.ports), ports: f.ports });
+            found.push(Present { ip: f.ip, name: f.name, kind: guess(&f.ports), ports: f.ports });
         }
     }
     found
@@ -329,18 +329,9 @@ mod tests {
         assert_eq!(size("192.168.0.10-50"), Some(41));
         assert_eq!(size("192.168.0.1/32"), Some(1));
         assert_eq!(size("192.168.0.5"), Some(1));
-        for bad in [
-            "10.0.0.0/21",
-            "192.0.2.0/24",
-            "203.0.113.1-9",
-            "172.32.0.0/24",
-            "192.168.0.50-10",
-            "192.168.0.1-300",
-            "192.0.2.5",
-            "10.0.0.0/+24",
-            "",
-            "host/24",
-        ] {
+        for bad in
+            ["10.0.0.0/21", "192.0.2.0/24", "203.0.113.1-9", "172.32.0.0/24", "192.168.0.50-10", "192.168.0.1-300", "192.0.2.5", "10.0.0.0/+24", "", "host/24"]
+        {
             assert!(range(bad).is_err(), "{bad}");
         }
     }

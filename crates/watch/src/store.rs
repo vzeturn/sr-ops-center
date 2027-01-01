@@ -29,8 +29,14 @@ pub struct Heard {
 pub fn write(db: &mut Connection, all: &[Heard]) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for h in all {
-        tx.prepare_cached("INSERT INTO watch_msg(at,ip,asset,severity,app,text) VALUES(?1,?2,?3,?4,?5,?6)")?
-            .execute(params![h.at, h.ip, h.asset, h.message.severity, h.message.app, h.message.text])?;
+        tx.prepare_cached("INSERT INTO watch_msg(at,ip,asset,severity,app,text) VALUES(?1,?2,?3,?4,?5,?6)")?.execute(params![
+            h.at,
+            h.ip,
+            h.asset,
+            h.message.severity,
+            h.message.app,
+            h.message.text
+        ])?;
         judge(&tx, h)?;
     }
     Ok(tx.commit()?)
@@ -93,8 +99,7 @@ fn begin(db: &Connection, now: i64, r: &Rule, asset: i64, from: &str) -> Result<
         };
         format!("{name}: {}{other}", r.name[i])
     });
-    let data =
-        json!({"began": now, "place": name, "major": r.major, "everything": false, "devices": 1, "assets": [asset], "what": what, "first": r.first});
+    let data = json!({"began": now, "place": name, "major": r.major, "everything": false, "devices": 1, "assets": [asset], "what": what, "first": r.first});
     db::event(db, now, "fault.began", &reference, &data)?;
     db.execute("UPDATE watch_open SET fault=?2 WHERE id=?1", params![id, reference])?;
     Ok(())
@@ -108,9 +113,7 @@ pub(crate) fn end_fault(db: &Connection, now: i64, fault: &str, back: bool) -> R
 pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let open: Vec<(i64, String, i64, Option<String>, bool)> = tx
-        .prepare_cached(
-            "SELECT o.id,o.rule,o.last,o.fault,EXISTS(SELECT 1 FROM base_asset a WHERE a.id=o.asset AND a.removed IS NULL) FROM watch_open o",
-        )?
+        .prepare_cached("SELECT o.id,o.rule,o.last,o.fault,EXISTS(SELECT 1 FROM base_asset a WHERE a.id=o.asset AND a.removed IS NULL) FROM watch_open o")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))?
         .collect::<std::result::Result<_, _>>()?;
     for (id, kind, last, fault, there) in open {

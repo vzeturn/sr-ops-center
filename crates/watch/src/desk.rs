@@ -4,8 +4,8 @@ use crate::{receive, rules::RULES, rules::rule, seen};
 use base::{
     DAY, HOUR, Result, db,
     desk::{
-        Act, Answer, Done, Fact, Look, Mark, Page, Part, Setting, Todo, View, Visit, button, card, choice, field, form, hidden, link, moment, plain, query, refuse,
-        row, table, two,
+        Act, Answer, Done, Fact, Look, Mark, Page, Part, Setting, Todo, View, Visit, button, card, choice, field, form, hidden, link, moment, plain, query,
+        refuse, row, table, two,
     },
     html,
     html::Html,
@@ -102,11 +102,10 @@ fn messages(v: &Visit) -> Result<Answer> {
         PAGE + 1
     );
     type Line = (i64, i64, String, String, Option<i64>, String, String);
-    let mut all: Vec<Line> = v
-        .db
-        .prepare(&sql)?
-        .query_map(values.as_slice(), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
-        .collect::<std::result::Result<_, _>>()?;
+    let mut all: Vec<Line> =
+        v.db.prepare(&sql)?
+            .query_map(values.as_slice(), |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)))?
+            .collect::<std::result::Result<_, _>>()?;
     let more = all.len() > PAGE;
     all.truncate(PAGE);
     let last = all.last().map(|l| l.0.to_string()).unwrap_or_default();
@@ -115,17 +114,21 @@ fn messages(v: &Visit) -> Result<Answer> {
         .map(|(_, at, name, ip, sev, app, said)| row(&[plain(&moment(v, at)), two(plain(&name), &ip), severity(v, sev), two(plain(&said), &app)]))
         .collect();
 
-    let devices: Vec<(String, String)> = v
-        .db
-        .prepare("SELECT a.id,a.name FROM base_asset a WHERE a.removed IS NULL AND EXISTS(SELECT 1 FROM watch_msg m WHERE m.asset=a.id) ORDER BY a.name")?
-        .query_map([], |r| Ok((r.get::<_, i64>(0)?.to_string(), r.get(1)?)))?
-        .collect::<std::result::Result<_, _>>()?;
+    let devices: Vec<(String, String)> =
+        v.db.prepare("SELECT a.id,a.name FROM base_asset a WHERE a.removed IS NULL AND EXISTS(SELECT 1 FROM watch_msg m WHERE m.asset=a.id) ORDER BY a.name")?
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?.to_string(), r.get(1)?)))?
+            .collect::<std::result::Result<_, _>>()?;
     let every = say!(v, "Tất cả", "All");
     let levels = [say!(v, "Lỗi", "Errors"), say!(v, "Cảnh báo trở lên", "Warnings and worse")];
     let times = [say!(v, "1 giờ qua", "Last hour"), say!(v, "24 giờ qua", "Last 24 hours"), say!(v, "7 ngày qua", "Last 7 days")];
     let filter = html!(
         "<form method=\"get\" action=\"/watch\">{}{}{}{}{}</form>",
-        choice("device", &say!(v, "Thiết bị", "Device"), device, [(String::new(), every.as_str())].into_iter().chain(devices.iter().map(|d| (d.0.clone(), d.1.as_str())))),
+        choice(
+            "device",
+            &say!(v, "Thiết bị", "Device"),
+            device,
+            [(String::new(), every.as_str())].into_iter().chain(devices.iter().map(|d| (d.0.clone(), d.1.as_str())))
+        ),
         choice(
             "severity",
             &say!(v, "Mức", "Severity"),
@@ -161,15 +164,12 @@ fn messages(v: &Visit) -> Result<Answer> {
 
 /// What was not kept, if anything.
 fn turned_away(v: &Visit) -> Result<Html> {
-    let rows: Vec<Html> = v
-        .db
-        .prepare("SELECT ip,n,last FROM watch_sender ORDER BY last DESC LIMIT 20")?
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?
-        .map(|r| r.map(|(ip, n, last)| row(&[plain(&ip), plain(&n.to_string()), plain(&moment(v, last))])))
-        .collect::<std::result::Result<_, _>>()?;
-    let n = |key: &str| -> Result<i64> {
-        Ok(v.db.query_row("SELECT n FROM watch_count WHERE key=?1", [key], |r| r.get(0)).optional()?.unwrap_or(0))
-    };
+    let rows: Vec<Html> =
+        v.db.prepare("SELECT ip,n,last FROM watch_sender ORDER BY last DESC LIMIT 20")?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?
+            .map(|r| r.map(|(ip, n, last)| row(&[plain(&ip), plain(&n.to_string()), plain(&moment(v, last))])))
+            .collect::<std::result::Result<_, _>>()?;
+    let n = |key: &str| -> Result<i64> { Ok(v.db.query_row("SELECT n FROM watch_count WHERE key=?1", [key], |r| r.get(0)).optional()?.unwrap_or(0)) };
     let (limit, queue, long) = (n("limit")?, n("queue")?, n("long")?);
     if rows.is_empty() && limit + queue + long == 0 {
         return Ok(Html::new());
@@ -180,20 +180,16 @@ fn turned_away(v: &Visit) -> Result<Html> {
         "Dropped as too fast: {limit}. Dropped as the queue was full: {queue}. Too long: {long}."
     );
     let heads = [say!(v, "Địa chỉ không có trong danh sách", "Address not in the list"), say!(v, "Số lần", "Times"), say!(v, "Lần cuối", "Last")];
-    Ok(card(
-        &say!(v, "Không giữ lại", "Not kept"),
-        html!("<p>{}</p>{}", dropped, table(&heads.each_ref().map(String::as_str), rows, "")),
-    ))
+    Ok(card(&say!(v, "Không giữ lại", "Not kept"), html!("<p>{}</p>{}", dropped, table(&heads.each_ref().map(String::as_str), rows, ""))))
 }
 
 fn new(v: &Visit) -> Result<Answer> {
     let listed = seen::listed(v.db, &[])?;
     type Line = (String, String, String, String, i64, i64, i64, Option<String>);
-    let all: Vec<Line> = v
-        .db
-        .prepare("SELECT ip,name,ports,kind,first,last,state,by FROM watch_new ORDER BY state,first DESC LIMIT 500")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
-        .collect::<std::result::Result<_, _>>()?;
+    let all: Vec<Line> =
+        v.db.prepare("SELECT ip,name,ports,kind,first,last,state,by FROM watch_new ORDER BY state,first DESC LIMIT 500")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))?
+            .collect::<std::result::Result<_, _>>()?;
     let may = v.may(Role::Operator);
     let rows = all
         .into_iter()
@@ -215,13 +211,22 @@ fn new(v: &Visit) -> Result<Answer> {
             row(&[two(plain(&ip), &name), two(plain(&kind), &open), plain(&moment(v, first)), plain(&moment(v, last)), act])
         })
         .collect();
-    let heads =
-        [say!(v, "Địa chỉ", "Address"), say!(v, "Có thể là", "Perhaps"), say!(v, "Thấy lần đầu", "First seen"), say!(v, "Thấy lần cuối", "Last seen"), String::new()];
+    let heads = [
+        say!(v, "Địa chỉ", "Address"),
+        say!(v, "Có thể là", "Perhaps"),
+        say!(v, "Thấy lần đầu", "First seen"),
+        say!(v, "Thấy lần cuối", "Last seen"),
+        String::new(),
+    ];
     let nothing = say!(v, "Không có thiết bị lạ.", "No new device.");
     let sub = if db::setting(v.db, seen::ON)?.as_deref() == Some("on") {
         say!(v, "Tìm mỗi giờ trong các dải đã ghi.", "Looked for every hour in the ranges that were written down.")
     } else {
-        say!(v, "Đang tắt. Người quản trị bật và ghi dải trong Thiết lập.", "Switched off. An administrator switches it on and writes the ranges under Settings.")
+        say!(
+            v,
+            "Đang tắt. Người quản trị bật và ghi dải trong Thiết lập.",
+            "Switched off. An administrator switches it on and writes the ranges under Settings."
+        )
     };
     Ok(Answer::Page(Page {
         title: say!(v, "Mới trên mạng", "New on the network"),
@@ -242,8 +247,7 @@ fn leave(v: &Visit) -> Result<Done> {
 
 fn register(v: &Visit) -> Result<Done> {
     let ip = v.sent.get("ip");
-    let found: Option<(String, String)> =
-        v.db.query_row("SELECT name,kind FROM watch_new WHERE ip=?1", [ip], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let found: Option<(String, String)> = v.db.query_row("SELECT name,kind FROM watch_new WHERE ip=?1", [ip], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
     let Some((name, kind)) = found else {
         return Err(refuse("Trang này đã cũ. Hãy tải lại trang.", "This page is out of date. Load it again."));
     };

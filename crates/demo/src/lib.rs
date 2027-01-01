@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use tokio::{sync::watch, task::block_in_place};
 
 /// All modules, for their tables.
-const MODULES: [Module; 9] = [monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, history::MODULE, risk::MODULE, ::watch::MODULE];
+const MODULES: [Module; 9] =
+    [monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, history::MODULE, risk::MODULE, ::watch::MODULE];
 /// After this time it begins again, so that it does not grow for ever.
 const LIFE: i64 = DAY;
 

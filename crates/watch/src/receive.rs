@@ -197,11 +197,7 @@ fn flush(db: &mut Connection, gate: &Shared, queue: &mut mpsc::Receiver<Heard>) 
     let (strange, dropped) = {
         let mut g = locked(gate);
         let strange: Vec<(String, u64)> = g.strange.drain().map(|(ip, n)| (ip.to_string(), n)).collect();
-        let dropped = [
-            ("limit", std::mem::take(&mut g.over_limit)),
-            ("queue", std::mem::take(&mut g.no_room)),
-            ("long", std::mem::take(&mut g.too_long)),
-        ];
+        let dropped = [("limit", std::mem::take(&mut g.over_limit)), ("queue", std::mem::take(&mut g.no_room)), ("long", std::mem::take(&mut g.too_long))];
         (strange, dropped)
     };
     if !strange.is_empty() || dropped.iter().any(|d| d.1 > 0) {

@@ -78,8 +78,8 @@ pub const RULES: &[Rule] = &[
         quiet: 60 * MINUTE,
         major: true,
         patterns: &[
-            &["%sec_login-5-login_success"], // [cisco-login]
-            &["logged in from"],              // [mikrotik]
+            &["%sec_login-5-login_success"],   // [cisco-login]
+            &["logged in from"],               // [mikrotik]
             &["logid=\"0100032001\""],         // [forti]
             &["accepted password for"],        // [sshd]
             &["accepted publickey for"],       // [sshd]
@@ -136,10 +136,7 @@ pub const RULES: &[Rule] = &[
     Rule {
         id: "logging_off",
         name: ["Ghi nhật ký bị tắt", "Logging switched off"],
-        first: [
-            "Bật lại việc gửi nhật ký và tìm xem ai đã tắt.",
-            "Switch the sending of logs on again and find out who switched it off.",
-        ],
+        first: ["Bật lại việc gửi nhật ký và tìm xem ai đã tắt.", "Switch the sending of logs on again and find out who switched it off."],
         attack: Some(("T1685", "Disable or Modify Tools")),
         how: How::Each,
         threshold: 1,
@@ -148,17 +145,14 @@ pub const RULES: &[Rule] = &[
         major: true,
         patterns: &[
             &["%parser-5-cfglog_loggedcmd", "logged command:no logging"], // [cisco-config]
-            &["log rule removed by "],                                   // [mikrotik], words not shown there
-            &["cfgpath=\"log.", "status[enable->disable]"],              // [forti]
+            &["log rule removed by "],                                    // [mikrotik], words not shown there
+            &["cfgpath=\"log.", "status[enable->disable]"],               // [forti]
         ],
     },
     Rule {
         id: "port_guard",
         name: ["Cổng bị chặn hoặc có DHCP lạ", "Port security or a rogue DHCP server"],
-        first: [
-            "Đến cổng được nêu, xem máy gì đang cắm vào và rút máy lạ.",
-            "Go to the named port, see what is plugged in and unplug what is not yours.",
-        ],
+        first: ["Đến cổng được nêu, xem máy gì đang cắm vào và rút máy lạ.", "Go to the named port, see what is plugged in and unplug what is not yours."],
         attack: Some(("T1557", "Adversary-in-the-Middle")),
         how: How::Each,
         threshold: 1,
@@ -166,9 +160,9 @@ pub const RULES: &[Rule] = &[
         quiet: 30 * MINUTE,
         major: false,
         patterns: &[
-            &["%port_security-2-psecure_violation"], // [cisco-port]
+            &["%port_security-2-psecure_violation"],            // [cisco-port]
             &["%dhcp_snooping-5-dhcp_snooping_untrusted_port"], // [cisco-dhcp]
-            &["discovered unknown dhcp server"],     // RouterOS DHCP alert, words not shown on [mikrotik]
+            &["discovered unknown dhcp server"],                // RouterOS DHCP alert, words not shown on [mikrotik]
         ],
     },
     Rule {
@@ -223,10 +217,7 @@ impl Rule {
 
     /// Whether it is on, and its threshold.
     pub fn set(&self, db: &Connection) -> Result<(bool, i64)> {
-        let own = db
-            .prepare_cached("SELECT active,threshold FROM watch_rule WHERE id=?1")?
-            .query_row([self.id], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
+        let own = db.prepare_cached("SELECT active,threshold FROM watch_rule WHERE id=?1")?.query_row([self.id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
         Ok(own.unwrap_or((true, self.threshold)))
     }
 }

@@ -108,7 +108,7 @@ fn a_known_device_is_never_new_and_new_ones_share_one_low_fault() {
     let mut db = db::for_test(&modules());
     device(&db, "SW-1", "192.0.2.1");
     device(&db, "NAS", "tcp://nas.example:443");
-    let found = |last: u8, name: &str| monitor::Answered { ip: Ipv4Addr::new(192, 0, 2, last), name: name.into(), ports: vec![22], kind: "server" };
+    let found = |last: u8, name: &str| monitor::Present { ip: Ipv4Addr::new(192, 0, 2, last), name: name.into(), ports: vec![22], kind: "server" };
     let round = || [found(1, ""), found(5, "nas.example"), found(9, ""), found(10, "")];
     seen::keep(&mut db, NOW, &round(), &[]).unwrap();
     seen::keep(&mut db, NOW + MINUTE, &round(), &[]).unwrap();

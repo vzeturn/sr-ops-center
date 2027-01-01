@@ -425,7 +425,14 @@ pub(super) fn thing(v: &Visit) -> Result<Answer> {
     let from = &t.link;
     let history = v.modules.iter().any(|m| m.id == "history");
     let right = if history { link_button(&format!("/history/device/{}", t.id), &say!(v, "Lịch sử", "History")) } else { Html::new() };
-    Ok(Answer::Page(Page { title: t.name.clone(), sub: plain(&say!(v, "Theo {from}", "As {from} says")), mark: t.mark(v).html(), right, body, ..Page::default() }))
+    Ok(Answer::Page(Page {
+        title: t.name.clone(),
+        sub: plain(&say!(v, "Theo {from}", "As {from} says")),
+        mark: t.mark(v).html(),
+        right,
+        body,
+        ..Page::default()
+    }))
 }
 
 /// What the maker says about a device of the list, found by its address.

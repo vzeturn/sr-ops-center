@@ -148,6 +148,7 @@ pub fn answers(db: &base::rusqlite::Connection, since: i64, now: i64) -> base::R
         "SELECT m.asset,a.address,m.minute,m.avg_ms,100.0*m.lost/m.sent FROM monitor_minute m JOIN base_asset a ON a.id=m.asset
          WHERE m.minute>?1 AND m.minute<=?2 AND m.avg_ms IS NOT NULL AND m.sent>0 ORDER BY m.minute",
     )?;
-    let all = query.query_map([since, now - base::MINUTE], |r| Ok(Answered { asset: r.get(0)?, address: r.get(1)?, minute: r.get(2)?, ms: r.get(3)?, loss: r.get(4)? }))?;
+    let all = query
+        .query_map([since, now - base::MINUTE], |r| Ok(Answered { asset: r.get(0)?, address: r.get(1)?, minute: r.get(2)?, ms: r.get(3)?, loss: r.get(4)? }))?;
     Ok(all.collect::<base::rusqlite::Result<_>>()?)
 }

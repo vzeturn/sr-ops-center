@@ -3,10 +3,12 @@
 
 use crate::store::end_fault;
 use base::{
-    DAY, HOUR, Result, asset::Park, db, json, now, park,
+    DAY, HOUR, Result,
+    asset::Park,
+    db, json, now, park,
     rusqlite::{Connection, TransactionBehavior, params},
 };
-use monitor::Answered;
+use monitor::Present;
 use std::{
     collections::{BTreeSet, HashSet},
     net::Ipv4Addr,
@@ -47,7 +49,7 @@ pub(crate) fn listed(db: &Connection, more: &[String]) -> Result<HashSet<String>
 }
 
 /// Writes down a round of looking. One low fault stands for all that are new in it.
-pub(crate) fn keep(db: &mut Connection, now: i64, found: &[Answered], more: &[String]) -> Result<()> {
+pub(crate) fn keep(db: &mut Connection, now: i64, found: &[Present], more: &[String]) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let listed = listed(&tx, more)?;
     let mut new = Vec::new();

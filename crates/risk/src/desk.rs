@@ -900,10 +900,7 @@ fn take_in(v: &Visit, go: bool) -> Result<Done> {
     } else if n == 0 {
         (say!(v, "Xem trước tệp Excel", "What the file would do"), say!(v, "Tệp này không thay đổi gì.", "This file changes nothing."), another)
     } else {
-        let go = form(
-            "risk/import-run",
-            html!("<textarea name=\"book\" hidden>{}</textarea>{}", sent, button(&say!(v, "Nhập ({n})", "Take in ({n})"), true)),
-        );
+        let go = form("risk/import-run", html!("<textarea name=\"book\" hidden>{}</textarea>{}", sent, button(&say!(v, "Nhập ({n})", "Take in ({n})"), true)));
         (
             say!(v, "Xem trước tệp Excel", "What the file would do"),
             say!(v, "Chưa thay đổi gì. Hãy xem kỹ rồi bấm nhập.", "Nothing is changed yet. Look at it, then take it in."),

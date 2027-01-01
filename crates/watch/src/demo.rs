@@ -16,8 +16,7 @@ pub fn pretend(db: &mut Connection, now: i64) -> Result<()> {
         (4, "<37>sshd[977]: Failed password for root from 198.51.100.23 port 41230 ssh2"),
         (2, "<30>dnsmasq-dhcp[233]: DHCPACK(br0) 192.0.2.101 00:00:5e:00:53:02"),
     ];
-    let devices: Vec<(i64, String)> =
-        Park::load(db)?.assets.iter().map(|a| (a.id, park::host(&a.address))).filter(|a| !a.1.is_empty()).take(4).collect();
+    let devices: Vec<(i64, String)> = Park::load(db)?.assets.iter().map(|a| (a.id, park::host(&a.address))).filter(|a| !a.1.is_empty()).take(4).collect();
     if devices.is_empty() {
         return Ok(());
     }
@@ -30,6 +29,11 @@ pub fn pretend(db: &mut Connection, now: i64) -> Result<()> {
         })
         .collect();
     store::write(db, &heard)?;
-    let found = |last: u8, name: &str, ports: Vec<u16>| monitor::Answered { ip: Ipv4Addr::new(198, 51, 100, last), name: name.into(), kind: monitor::guess(&ports), ports };
+    let found = |last: u8, name: &str, ports: Vec<u16>| monitor::Present {
+        ip: Ipv4Addr::new(198, 51, 100, last),
+        name: name.into(),
+        kind: monitor::guess(&ports),
+        ports,
+    };
     crate::seen::keep(db, now - 20 * MINUTE, &[found(31, "android-4f2a", vec![]), found(32, "", vec![80, 554])], &[])
 }

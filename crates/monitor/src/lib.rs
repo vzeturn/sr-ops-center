@@ -17,8 +17,8 @@ mod track;
 mod trend;
 
 pub use engine::Pretend;
-pub use find::{Answered, guess, kind_in_list, range, sweep};
 pub use figures::Mark;
+pub use find::{Present, guess, kind_in_list, range, sweep};
 pub use live::{Live, Silent, live};
 pub use signals::{Hour, Signals, signals};
 pub use track::{Answered, answers};

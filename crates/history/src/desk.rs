@@ -95,11 +95,10 @@ fn coming(v: &Visit) -> Result<Vec<Next>> {
             continue;
         }
         let Some((column, rising, limit)) = ends(&measure) else { continue };
-        let points = v
-            .db
-            .prepare_cached(&format!("SELECT at/?3,{column} FROM history_day WHERE part=?1 AND at>=?2 ORDER BY at"))?
-            .query_map(params![id, (today - crate::forecast::DAYS) * DAY, DAY], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<base::rusqlite::Result<Vec<(i64, f64)>>>()?;
+        let points =
+            v.db.prepare_cached(&format!("SELECT at/?3,{column} FROM history_day WHERE part=?1 AND at>=?2 ORDER BY at"))?
+                .query_map(params![id, (today - crate::forecast::DAYS) * DAY, DAY], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<base::rusqlite::Result<Vec<(i64, f64)>>>()?;
         out.push(Next {
             thing,
             device: r.get(6)?,
@@ -273,9 +272,8 @@ fn device(v: &Visit) -> Result<Answer> {
         button(&say!(v, "Xem", "Show"), false),
         say!(v, "Đường là trung bình, vùng mờ là từ thấp nhất đến cao nhất.", "The line is the mean, the shaded area goes from least to greatest.")
     );
-    let parts = v
-        .db
-        .prepare(
+    let parts =
+        v.db.prepare(
             "SELECT id,measure,part,unit FROM history_part WHERE link=?1 AND key=?2
              ORDER BY INSTR('supply disk runtime battery ups_load memory cpu clients ping loss speed',measure),part",
         )?
@@ -283,11 +281,10 @@ fn device(v: &Visit) -> Result<Answer> {
         .collect::<base::rusqlite::Result<Vec<(i64, String, String, String)>>>()?;
     let mut ports = Html::new();
     for (part, measure, about, unit) in &parts {
-        let all = v
-            .db
-            .prepare_cached(&format!("SELECT at,least,mean,most FROM {} WHERE part=?1 AND at>=?2 AND at<=?3 ORDER BY at", span.table))?
-            .query_map([*part, v.now - span.long - span.step / 2, v.now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<base::rusqlite::Result<Vec<Point>>>()?;
+        let all =
+            v.db.prepare_cached(&format!("SELECT at,least,mean,most FROM {} WHERE part=?1 AND at>=?2 AND at<=?3 ORDER BY at", span.table))?
+                .query_map([*part, v.now - span.long - span.step / 2, v.now], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+                .collect::<base::rusqlite::Result<Vec<Point>>>()?;
         let one = card(&what(v, measure, about), chart(v, span, &all, unit));
         if measure == "speed" {
             ports.push(one);

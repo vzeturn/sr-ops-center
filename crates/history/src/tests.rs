@@ -10,7 +10,18 @@ fn data() -> Connection {
 
 fn toner(at: i64, value: f64) -> Figure {
     let word = |s: &str| s.to_string();
-    Figure { thing: 1, link: 1, key: word("p"), device: word("Printer"), address: word("192.0.2.9"), measure: "supply", part: word("Black"), value, unit: "%", at }
+    Figure {
+        thing: 1,
+        link: 1,
+        key: word("p"),
+        device: word("Printer"),
+        address: word("192.0.2.9"),
+        measure: "supply",
+        part: word("Black"),
+        value,
+        unit: "%",
+        at,
+    }
 }
 
 fn row(c: &Connection, table: &str) -> (i64, i64, f64, f64, f64, f64) {

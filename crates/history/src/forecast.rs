@@ -13,7 +13,10 @@ const JUMP: f64 = 5.0;
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
     /// The day, counted like the days given, and whether the line is a good one.
-    On { day: i64, sure: bool },
+    On {
+        day: i64,
+        sure: bool,
+    },
     TooFew,
     NoDirection,
     TooFar,
@@ -52,8 +55,7 @@ pub fn forecast(points: &[(i64, f64)], rising: bool, limit: f64, today: i64) -> 
     if line.len() < FEWEST {
         return Forecast { per_day: None, outcome: Outcome::TooFew };
     }
-    let slopes: Vec<f64> =
-        line.iter().enumerate().flat_map(|(i, a)| line[i + 1..].iter().map(move |b| (b.1 - a.1) / (b.0 - a.0) as f64)).collect();
+    let slopes: Vec<f64> = line.iter().enumerate().flat_map(|(i, a)| line[i + 1..].iter().map(move |b| (b.1 - a.1) / (b.0 - a.0) as f64)).collect();
     let good = slopes.iter().filter(|s| **s * toward < 0.0).count();
     let bad = slopes.iter().filter(|s| **s * toward > 0.0).count();
     let slope = middle(slopes);
