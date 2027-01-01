@@ -11,7 +11,7 @@ use crate::{
 use rusqlite::Connection;
 
 /// The setting with which an administrator switches it on.
-const ON: &str = "demo.on";
+pub const ON: &str = "demo.on";
 /// The name of the file. The service writes it down when the file is ready.
 pub const FILE: &str = "demo.file";
 

@@ -4,7 +4,7 @@
 mod fill;
 mod play;
 
-use base::{DAY, HOUR, Module, Result, SECOND, db, demo, job::Work, now, rusqlite::Connection};
+use base::{DAY, HOUR, Module, Result, SECOND, db, demo, job::Work, now, rusqlite::{self, Connection}};
 use play::Play;
 use std::path::{Path, PathBuf};
 use tokio::{sync::watch, task::block_in_place};
@@ -61,7 +61,9 @@ impl Show {
 fn sweep(folder: &Path, but: Option<&str>) -> Result<()> {
     for file in std::fs::read_dir(folder)?.flatten() {
         let name = file.file_name().to_string_lossy().into_owned();
-        let old = name.starts_with("demo-") && [".db", ".db-wal", ".db-shm"].iter().any(|end| name.ends_with(end));
+        // Only the names made here: a file that a person put here stays.
+        let time = name.strip_prefix("demo-").and_then(|n| n.split_once('.'));
+        let old = time.is_some_and(|(t, end)| t.bytes().all(|b| b.is_ascii_digit()) && matches!(end, "db" | "db-wal" | "db-shm"));
         if old && !but.is_some_and(|b| name.starts_with(b)) {
             let _ = std::fs::remove_file(file.path());
         }
@@ -89,6 +91,18 @@ fn turn(real: &Connection, folder: &Path, show: &mut Option<Show>, at: i64) -> R
     }
 }
 
+/// Clears up after an error, so that a half-made file does not take the room of the real work. A full disk ends the demo.
+fn failed(real: &Connection, folder: &Path, e: &base::Error, at: i64) -> Result<()> {
+    sweep(folder, None)?;
+    let full = e.chain().filter_map(|c| c.downcast_ref::<rusqlite::Error>()).any(|c| c.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull));
+    if full {
+        db::set(real, demo::ON, "0")?;
+        db::set(real, demo::FILE, "")?;
+        db::audit(real, at, "service", "demo.off", "", "disk full")?;
+    }
+    Ok(())
+}
+
 /// Goes on beside the real work until `stop`. What goes wrong here never stops the real work.
 pub async fn run(path: PathBuf, mut stop: watch::Receiver<bool>) {
     let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -105,7 +119,11 @@ pub async fn run(path: PathBuf, mut stop: watch::Receiver<bool>) {
             Ok(()) => SECOND,
             Err(e) => {
                 eprintln!("demo: {e:#}");
-                (show, real) = (None, None);
+                // The file is closed first, or its room is not given back.
+                show = None;
+                if let Some(Err(e)) = real.take().map(|r| block_in_place(|| failed(&r, &folder, &e, now()))) {
+                    eprintln!("demo: {e:#}");
+                }
                 30 * SECOND
             }
         };
@@ -149,6 +167,27 @@ mod tests {
         db::set(&real, "demo.on", "0").unwrap();
         turn(&real, &folder, &mut show, t + HOUR).unwrap();
         assert!(files() == 0 && db::setting(&real, demo::FILE).unwrap().unwrap().is_empty());
+        drop(real);
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_full_disk_ends_the_demo_and_gives_the_room_back() {
+        let folder = std::env::temp_dir().join(format!("sr-ops-demo-full-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut real = db::open(&folder.join("sr-ops-center.db")).unwrap();
+        db::migrate(&mut real, &MODULES).unwrap();
+        db::set(&real, demo::ON, "1").unwrap();
+        for name in ["demo-1.db", "demo-1.db-wal", "demo-person.db"] {
+            std::fs::write(folder.join(name), "x").unwrap();
+        }
+        let busy = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY), None);
+        failed(&real, &folder, &busy.into(), 5).unwrap();
+        assert!(demo::on(&real).unwrap() && !folder.join("demo-1.db").exists() && !folder.join("demo-1.db-wal").exists());
+        assert!(folder.join("demo-person.db").exists());
+        let full = rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+        failed(&real, &folder, &full.into(), 6).unwrap();
+        assert!(!demo::on(&real).unwrap());
         drop(real);
         std::fs::remove_dir_all(&folder).unwrap();
     }

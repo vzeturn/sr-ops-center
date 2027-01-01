@@ -198,6 +198,7 @@ fn show(app: &App, ask: &Ask) -> Result<Response> {
             Ok(Answer::Page(p)) => whole(v, app, &here, StatusCode::OK, &p),
             Ok(Answer::File { name, kind, bytes }) => {
                 let name: String = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_')).collect();
+                let name = if v.demo == Demo::Shown { format!("demo-{name}") } else { name };
                 let mut answer = ([(header::CONTENT_TYPE, kind.to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}\""))], bytes)
                     .into_response();
                 // On every page, and a new one has a new address.

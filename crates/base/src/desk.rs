@@ -509,7 +509,7 @@ pub fn frame(v: &Visit, here: &str, page: &Page, build: &str) -> Result<String> 
         leave,
         say!(v, "Các mục", "Sections"),
         menu(v, here),
-        html!("{}{}", crate::demo::banner(v), note),
+        note,
         inner(v, page)
     );
     Ok(document(v.lang, &page.title, build, body))
@@ -525,7 +525,8 @@ pub fn inner(v: &Visit, page: &Page) -> Html {
         page.right,
         page.body
     );
-    crate::demo::mark(v, page)
+    // Inside, because an answer without the frame takes the place of the whole page.
+    html!("{}{}", crate::demo::banner(v), crate::demo::mark(v, page))
 }
 
 /// A page for somebody who is not signed in: no menu, no name, no count.
