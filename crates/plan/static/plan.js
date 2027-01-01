@@ -112,7 +112,37 @@
   }
   function byLevel(b) { b.floors.sort(function (a, c) { return a.level - c.level; }); }
 
+  /* limits; the server has the same or wider ones */
+  function num(v, lo, hi, what) { if (v !== undefined && !(typeof v === 'number' && v >= lo && v <= hi)) throw new Error(what + ': ' + lo + ' to ' + hi + '.'); }
+  function named(v, text) { if (v !== undefined && !String(v).trim()) throw new Error(text); }
+  Plan.SPARE = .3; /* a wall may stand this far over the edge */
+  /* an item inside the building: first moved, then cut */
+  function keep(it, b) {
+    var g = Plan.SPARE, far = [b.w + g, b.d + g];
+    if (it.pts) {
+      var bx = box(it.pts), dx = Math.max(-g - bx.x, Math.min(0, far[0] - bx.x - bx.w)), dy = Math.max(-g - bx.y, Math.min(0, far[1] - bx.y - bx.d));
+      it.pts = it.pts.map(function (q) { return [Math.max(-g, Math.min(far[0], q[0] + dx)), Math.max(-g, Math.min(far[1], q[1] + dy))]; });
+      Object.assign(it, box(it.pts)); return;
+    }
+    it.w = Math.min(it.w, b.w + 2 * g); it.d = Math.min(it.d, b.d + 2 * g);
+    it.x = Math.max(-g, Math.min(far[0] - it.w, it.x)); it.y = Math.max(-g, Math.min(far[1] - it.d, it.y));
+  }
+  /* walls were moved in: rooms and drawings are cut there, nothing is lost without a word */
+  function shrink(n, b) {
+    var lost = [], left = 0;
+    b.floors.forEach(function (f) {
+      Object.keys(n.doc.places).forEach(function (id) { var p = n.doc.places[id]; if (p.floor === f.id && (p.x > b.w || p.y > b.d)) lost.push(Plan.device(n, id).name); });
+      f.rooms.concat(f.things).forEach(function (i) {
+        if (i.x > b.w - .5 || i.y > b.d - .5) { if (i.x + i.w > b.w + Plan.SPARE || i.y + i.d > b.d + Plan.SPARE) left++; return; }
+        if (i.pts) { i.pts = i.pts.map(function (q) { return [Math.min(b.w, q[0]), Math.min(b.d, q[1])]; }); Object.assign(i, box(i.pts)); return; }
+        if (i.x + i.w > b.w + Plan.SPARE) i.w = b.w - i.x; if (i.y + i.d > b.d + Plan.SPARE) i.d = b.d - i.y;
+      });
+    });
+    if (lost.length) throw new Error((lost.length === 1 ? '1 device' : lost.length + ' devices') + ' would stand outside (' + lost.slice(0, 3).join(', ') + (lost.length > 3 ? ', …' : '') + '). Move them first.');
+    if (left) throw new Error((left === 1 ? '1 room or drawing' : left + ' rooms or drawings') + ' would be outside. Move or delete them first.');
+  }
   op.addBuilding = function (s, o) {
+    num(o.w, 4, 500, 'Width in metres'); num(o.d, 4, 500, 'Depth in metres'); num(o.floors, 1, 20, 'Floors'); num(o.x, -5000, 5000, 'Left'); num(o.y, -5000, 5000, 'Front');
     var id = uid('b');
     var n = ch(s, function (n) {
       var right = n.doc.buildings.reduce(function (m, b) { return Math.max(m, b.x + b.w); }, -16), i;
@@ -123,9 +153,12 @@
     n.added = id; return n;
   };
   op.updateBuilding = function (s, id, patch) {
-    if (patch.name !== undefined && !String(patch.name).trim()) throw new Error('A building needs a name.');
-    if ((patch.w !== undefined && patch.w < 4) || (patch.d !== undefined && patch.d < 4)) throw new Error('A building is at least 4 m wide and deep.');
-    return ch(s, function (n) { Object.assign(Plan.building(n.doc, id), patch); });
+    named(patch.name, 'A building needs a name.'); named(patch.short, 'A building needs a short name. It stands on the map.');
+    num(patch.w, 4, 500, 'Width in metres'); num(patch.d, 4, 500, 'Depth in metres'); num(patch.x, -5000, 5000, 'Left'); num(patch.y, -5000, 5000, 'Front');
+    return ch(s, function (n) {
+      var b = Plan.building(n.doc, id), w = b.w, d = b.d; Object.assign(b, patch);
+      if (b.w < w || b.d < d) { if (b.outline) b.outline = b.outline.map(function (q) { return [Math.min(b.w, q[0]), Math.min(b.d, q[1])]; }); shrink(n, b); }
+    });
   };
   function reid(f) { f.rooms.forEach(function (r) { r.id = uid('room'); }); f.things.forEach(function (t) { t.id = uid('thing'); }); }
   op.duplicateBuilding = function (s, id) {
@@ -150,7 +183,7 @@
     n.added = fid; return n;
   };
   op.updateFloor = function (s, fid, patch) {
-    if (patch.name !== undefined && !String(patch.name).trim()) throw new Error('A floor needs a name.');
+    named(patch.name, 'A floor needs a name.'); named(patch.short, 'A floor needs a short name. It stands on the map.');
     return ch(s, function (n) { var h = Plan.floor(n.doc, fid); Object.assign(h.f, patch); byLevel(h.b); });
   };
   op.duplicateFloor = function (s, fid) {
@@ -171,15 +204,20 @@
   op.addItems = function (s, fid, items) {
     var ids = [];
     var n = ch(s, function (n) {
-      var f = Plan.floor(n.doc, fid).f;
-      ['rooms', 'things'].forEach(function (k) { (items[k] || []).forEach(function (it) { var c = copy(it); c.id = uid(k === 'rooms' ? 'room' : 'thing'); ids.push(c.id); f[k].push(c); }); });
+      var h = Plan.floor(n.doc, fid), f = h.f;
+      ['rooms', 'things'].forEach(function (k) { (items[k] || []).forEach(function (it) { var c = copy(it); keep(c, h.b); c.id = uid(k === 'rooms' ? 'room' : 'thing'); ids.push(c.id); f[k].push(c); }); });
     });
     n.added = ids; return n;
   };
   op.patchItems = function (s, fid, patches) {
     return ch(s, function (n) {
-      var f = Plan.floor(n.doc, fid).f;
-      f.rooms.concat(f.things).forEach(function (it) { var p = patches[it.id]; if (p) Object.assign(it, p); });
+      var h = Plan.floor(n.doc, fid), f = h.f;
+      f.rooms.concat(f.things).forEach(function (it) {
+        var p = patches[it.id]; if (!p) return;
+        if (f.rooms.indexOf(it) >= 0) named(p.name, 'A room needs a name.');
+        num(p.w, .1, 500, 'Width in metres'); num(p.d, .1, 500, 'Depth in metres'); num(p.x, -5000, 5000, 'Left'); num(p.y, -5000, 5000, 'Front');
+        Object.assign(it, p); if (p.x !== undefined || p.y !== undefined || p.w || p.d || p.pts) keep(it, h.b);
+      });
     });
   };
   op.removeItems = function (s, fid, ids) {
@@ -201,6 +239,7 @@
       else if (!Plan.floor(n.doc, p.floor)) throw new Error('Unknown floor.');
       var was = n.doc.places[id], q = copy(p);
       if (q.floor && q.turn === undefined && was && was.turn) q.turn = was.turn;
+      if (q.floor) { var at = Plan.floor(n.doc, q.floor).b; num(q.x, -5000, 5000, 'Left'); num(q.y, -5000, 5000, 'Front'); q.x = Math.max(.5, Math.min(at.w - .5, q.x)); q.y = Math.max(.5, Math.min(at.d - .5, q.y)); }
       n.doc.places[id] = q;
     });
     return n;
@@ -212,8 +251,12 @@
     if (!name) return 'A name is needed.';
     if (!TYPES[d.type]) return 'A type is needed.';
     if (s.devices.some(function (o) { return o.id !== id && o.name.toLowerCase() === name.toLowerCase() && !(o.type === 'rack' && d.type === 'rack'); })) return 'The name ' + name + ' is already used.';
-    if (d.every && (d.every < 10 || d.every > 86400)) return 'Check every: 10 to 86400 seconds.';
-    if (d.type === 'rack' && (d.units < 1 || d.units > 60)) return 'A rack has 1 to 60 U.';
+    if (name.length > 120) return 'The name is too long. At most 120 characters.';
+    var off = function (v, lo, hi) { return v !== '' && v !== null && v !== undefined && !(+v >= lo && +v <= hi && +v % 1 === 0); };
+    if (off(d.every, 10, 86400)) return 'Check every: 10 to 86400 seconds.';
+    if (d.type === 'rack' ? !d.units || off(d.units, 1, 60) : off(d.units, 0, 60)) return 'A rack has 1 to 60 U.';
+    if (off(d.height, 0, 60)) return 'Height: 0 to 60 U.';
+    if (off(d.port, 1, 9999)) return 'Port: 1 to 9999.';
     if (d.parent && d.parent === id) return 'A device cannot hang on itself.';
     if (d.parent && d.port && s.devices.some(function (o) { return o.id !== id && o.parent === d.parent && o.port === d.port; })) return 'Port ' + d.port + ' of that switch is already used.';
     return null;
@@ -272,6 +315,7 @@
       d.type = exact[0] || (part.length === 1 ? part[0] : d.type);
       var unknown = d.type && !TYPES[d.type] ? 'Type "' + d.type + '" is not known.' : '';
       ['every', 'height', 'units', 'port'].forEach(function (k) { if (d[k] !== undefined) d[k] = d[k] === '' ? BLANK[k] : Number(d[k]); });
+      if (d.critical && !/^(0|1|yes|no|true|false)$/i.test(d.critical)) unknown = unknown || 'Critical is "yes" or "no".';
       if (d.critical !== undefined) d.critical = /^(1|yes|true)$/i.test(d.critical);
       if (d.how === '') delete d.how;
       if (d.type === 'rack' && !d.units) d.units = 42;

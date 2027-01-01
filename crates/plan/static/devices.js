@@ -54,12 +54,12 @@
     }
     fill();
   };
-  ED.openSheet = function () { if (!ED.sheetOpen) opener = document.activeElement; ED.sheetOpen = true; $('edSheet').className = 'on'; ED.sheet(); $('dvFind').focus(); };
+  ED.openSheet = function () { if (!ED.sheetOpen) opener = document.activeElement; ED.sheetOpen = true; $('edSheet').className = 'on'; ED.sheet(); $('dvFind').focus(); ED.mark(); };
   ED.closeSheet = function () {
     $('edMsg').classList.remove('top'); ED.sheetOpen = false; $('edSheet').className = ''; $('edSheet').innerHTML = '';
     if (location.hash === '#devices') history.replaceState(null, '', location.pathname + location.search);
     if (ED.view !== 'rack' && ED.fit) { ED.fit(); ED.draw(); }
-    if (opener && document.body.contains(opener)) opener.focus();
+    if (opener && document.body.contains(opener)) opener.focus(); ED.mark();
   };
   ED.acts.devices = function () { ED.openSheet(); };
   ED.acts.closeSheet = function () { ED.closeSheet(); };
@@ -67,7 +67,7 @@
   ED.changes.fType = function (el) { type = el.value; fill(); };
   ED.changes.fPlace = function (el) { place = el.value; fill(); };
   ED.changes.tick = function (el) { var id = el.getAttribute('data-id'), i = ticked.indexOf(id); if (el.checked && i < 0) ticked.push(id); if (!el.checked && i >= 0) ticked.splice(i, 1); fill(); var b = $('dvBody').querySelector('[data-id="' + id + '"]'); if (b) b.focus({ preventScroll: true }); };
-  ED.changes.tickAll = function (el) { var ids = rows().map(function (d) { return d.id; }); ticked = el.checked ? ids : []; fill(); };
+  ED.changes.tickAll = function (el) { var ids = rows().map(function (d) { return d.id; }); ticked = ticked.filter(function (i) { return ids.indexOf(i) < 0; }).concat(el.checked ? ids : []); fill(); };
   ED.acts.sort = function (el) { var k = el.getAttribute('data-key'); if (sort === k) dir = -dir; else { sort = k; dir = 1; } fill(); var b = $('dvHead').querySelector('[data-key="' + k + '"]'); if (b) b.focus(); };
   ED.acts.untick = function () { ticked = []; fill(); };
 
@@ -146,10 +146,10 @@
         good = r.rows.filter(function (x) { return !x.why; }); seen = good.length ? text : null;
         f.querySelector('.err').textContent = '';
         f.querySelector('#csvLook').innerHTML = '<p><b>' + good.length + ' can be added</b>' + (r.rows.length - good.length ? ', ' + (r.rows.length - good.length) + ' cannot and are left out.' : '.') + '</p><div class="tablewrap"><table><thead><tr><th>Line</th><th>Name</th><th>Type</th><th>Address</th><th>Result</th></tr></thead><tbody>' + r.rows.map(function (x) { return '<tr><td>' + x.line + '</td><td>' + esc(x.dev.name) + '</td><td>' + esc(T[x.dev.type] ? T[x.dev.type].name : x.dev.type) + '</td><td>' + esc(x.dev.address || '') + '</td><td class="' + (x.why ? 'off' : '') + '">' + esc(x.why || 'OK') + '</td></tr>'; }).join('') + '</tbody></table></div>';
-        ok.textContent = good.length ? 'Add ' + good.length + ' devices' : 'Look first';
+        ok.textContent = good.length ? 'Add ' + ED.many(good.length, 'device') : 'Look first';
         return false;
       }
-      if (ED.run('Took in ' + good.length + ' devices', function (s) { good.forEach(function (x) { s = P.op.addDevice(s, x.dev); }); return s; })) ED.say(good.length + ' devices added. They are not on the map yet.', 'good', ['undo', 'Undo']);
+      if (ED.run('Took in ' + ED.many(good.length, 'device'), function (s) { good.forEach(function (x) { s = P.op.addDevice(s, x.dev); }); return s; })) ED.say(ED.many(good.length, 'device') + ' added, not on the map yet.', 'good', ['undo', 'Undo']);
     } });
   };
   ED.changes.csvText = function (el) { if (seen === el.value) return; seen = null; el.form.querySelector('[type=submit]').textContent = 'Look first'; };

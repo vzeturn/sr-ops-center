@@ -20,6 +20,7 @@ pub const DESK: Part = Part {
         View { path: "draft", menu: None, need: Role::Operator, build: draft },
         View { path: "versions", menu: None, need: Role::Reader, build: versions },
         View { path: "version", menu: None, need: Role::Reader, build: version },
+        View { path: "about", menu: None, need: Role::Reader, build: about },
         View { path: "picture", menu: None, need: Role::Reader, build: picture },
         View { path: "boot.js", menu: None, need: Role::Reader, build: boot },
         View { path: "view.js", menu: None, need: Role::Reader, build: view_script },
@@ -142,7 +143,7 @@ fn live_state(v: &Visit) -> Result<Answer> {
 
 fn draft(v: &Visit) -> Result<Answer> {
     let found = match store::draft(v.db, &v.who.name)? {
-        Some((at, base, text)) => json!({"at": at, "base": base, "doc": kept(&text, &devices::all(v.db)?)?}),
+        Some((at, base, rev, text)) => json!({"at": at, "base": base, "rev": rev, "doc": kept(&text, &devices::all(v.db)?)?}),
         None => Value::Null,
     };
     Ok(Answer::Json(json!({"draft": found})))
@@ -167,6 +168,32 @@ fn version(v: &Visit) -> Result<Answer> {
     Ok(Answer::Json(json!({"id": id, "at": at, "who": who, "note": note, "doc": doc})))
 }
 
+/// What plain answers tell about a device, what else is read from it, and what an account would add.
+fn about(v: &Visit) -> Result<Answer> {
+    let Some(id) = v.id else { return Ok(Answer::Missing) };
+    let key = format!("a{id}");
+    let Some(device) = devices::all(v.db)?.into_iter().find(|d| d.id == key) else { return Ok(Answer::Missing) };
+    let module = |id: &str| v.modules.iter().find(|m| m.id == id);
+    let signals = match module("monitor") {
+        Some(_) => {
+            let s = monitor::signals(v, id)?;
+            json!({
+                "hours": s.hours.iter().map(|h| json!([h.sent, h.lost, h.ms])).collect::<Vec<_>>(),
+                "usual": s.usual_ms, "day": s.day, "week": s.week, "last": s.last,
+                "with": s.with.iter().map(|(id, times)| json!([format!("a{id}"), times])).collect::<Vec<_>>(),
+            })
+        }
+        None => Value::Null,
+    };
+    let reads = match module("connect").and_then(|m| m.desk.as_ref()?.about) {
+        Some(about) => about(v, id)?,
+        None => Vec::new(),
+    };
+    let reads: Vec<Value> = reads.into_iter().map(|l| json!({"by": l.kind, "text": l.text, "sub": l.sub, "link": l.link})).collect();
+    let more = if module("connect").is_some() && reads.is_empty() { types::more(&device.r#type) } else { None };
+    Ok(Answer::Json(json!({"signals": signals, "reads": reads, "more": more})))
+}
+
 fn picture(v: &Visit) -> Result<Answer> {
     let Some((kind, bytes)) = store::picture(v.db, v.id.unwrap_or(-1))? else { return Ok(Answer::Missing) };
     let (kind, end) = match kind.as_str() {
@@ -189,8 +216,9 @@ fn sent_doc(v: &Visit) -> Result<doc::Doc> {
 
 fn draft_save(v: &Visit) -> Result<Done> {
     let (base, doc) = (base_of(v)?, sent_doc(v)?);
-    store::draft_save(v.db, v.now, &v.who.name, base, &doc)?;
-    Ok(Done::Json(json!({"saved": true, "at": v.now, "dropped": doc.dropped})))
+    let from = store::From { tab: v.sent.get("tab"), rev: v.sent.get("rev").parse().unwrap_or(0) };
+    let rev = store::draft_save(v.db, v.now, &v.who.name, &from, base, &doc)?;
+    Ok(Done::Json(json!({"saved": true, "rev": rev, "at": v.now, "dropped": doc.dropped})))
 }
 
 fn draft_drop(v: &Visit) -> Result<Done> {

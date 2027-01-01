@@ -107,7 +107,17 @@
 
   function selectedItems() { return ED.sel.map(byId).filter(Boolean); }
   function moved(it, dx, dy) { var p = { x: mm(it.x + dx), y: mm(it.y + dy) }; if (it.pts) p.pts = it.pts.map(function (q) { return [mm(q[0] + dx), mm(q[1] + dy)]; }); return p; }
+  /* how far the selection can go before it meets a wall */
+  function limit(s, dx, dy) {
+    var h = P.floor(s.doc, ED.fid), g = P.SPARE, lo = [-1e9, -1e9], hi = [1e9, 1e9];
+    function fit(i, from, to, far, m) { lo[i] = Math.max(lo[i], Math.min(0, m - from)); hi[i] = Math.min(hi[i], Math.max(0, far - m - to)); }
+    h.f.rooms.concat(h.f.things).forEach(function (t) { if (ED.sel.indexOf(t.id) < 0) return; fit(0, t.x, t.x + t.w, h.b.w, -g); fit(1, t.y, t.y + t.d, h.b.d, -g); });
+    ED.sel.forEach(function (id) { var p = s.doc.places[id]; if (!p || p.floor !== ED.fid) return; fit(0, p.x, p.x, h.b.w, .5); fit(1, p.y, p.y, h.b.d, .5); });
+    return { dx: mm(Math.max(lo[0], Math.min(hi[0], dx))), dy: mm(Math.max(lo[1], Math.min(hi[1], dy))) };
+  }
+  function inside(q) { if (ED.view !== 'floor') return q; var b = floor().b; return { x: Math.max(0, Math.min(b.w, q.x)), y: Math.max(0, Math.min(b.d, q.y)) }; }
   function commitMove(dx, dy) {
+    var l = limit(ED.s, dx, dy); dx = l.dx; dy = l.dy;
     if (!dx && !dy) return;
     var patches = {}, places = {}, n = 0;
     selectedItems().forEach(function (it) { patches[it.id] = moved(it, dx, dy); n++; });
@@ -174,7 +184,6 @@
     /* two quick presses on the same thing open it; the drawing is made anew between them, so the browser's own double-click is not used */
     var now = Date.now(), again = now - lastDown.at < 450 && Math.hypot(e.clientX - lastDown.x, e.clientY - lastDown.y) < 6;
     lastDown = { at: again ? 0 : now, x: e.clientX, y: e.clientY };
-    if (again && ED.tool === 'select' && !ED.poly && !ED.armed.length && !ED.cal && k) { drag = null; open(k, id); return; }
     if (again && ED.poly) { ED.finishPoly(); return; }
     if (ED.view === 'floor') {
       if (ED.armed.length) { ED.placeAt(ED.armed, p.x, p.y); return; }
@@ -186,7 +195,7 @@
       }
       if (ED.tool === 'door') { door(p); return; }
       if (ED.tool === 'label') { var at = point(p, off); ED.ask({ title: 'New label', ok: 'Add label', body: ED.field('Text', 'text', '', 'text', 'maxlength="60" required'), run: function (f) { var v = f.elements.text.value.trim(); if (!v) return 'Write the text.'; addThing('label', { x: at.x, y: at.y, w: Math.max(2, half(v.length * .45)), d: 1 }, v); } }); return; }
-      if (ED.tool !== 'select') { var a = point(p, off); drag = { kind: 'draw', a: a, what: ED.tool }; return; }
+      if (ED.tool !== 'select') { var a = inside(point(p, off)); drag = { kind: 'draw', a: a, what: ED.tool }; return; }
     } else if (ED.tool === 'building') { var a2 = point(p, off); drag = { kind: 'draw', a: a2, what: 'building' }; return; }
     if (k === 'handle') { var one_ = t.getAttribute('data-of') === 'building' ? P.building(ED.s.doc, ED.sel[0]) : byId(ED.sel[0]); drag = { kind: 'size', h: t.getAttribute('data-h'), of: t.getAttribute('data-of'), from: JSON.parse(JSON.stringify(one_)), base: ED.s }; return; }
     if (k === 'vertex') { drag = { kind: 'vertex', i: +t.getAttribute('data-i'), from: JSON.parse(JSON.stringify(byId(ED.sel[0]))), base: ED.s }; return; }
@@ -196,7 +205,7 @@
       if (at2 < 0) ED.sel = [id];
       ED.tab = 'props';
       var anchor = k === 'building' ? P.building(ED.s.doc, id) : k === 'device' ? { x: ED.s.doc.places[id].x, y: ED.s.doc.places[id].y, w: 0, d: 0 } : byId(id);
-      drag = { kind: 'move', p: p, sx: e.clientX, sy: e.clientY, a: { x: anchor.x, y: anchor.y, w: anchor.w, d: anchor.d }, base: ED.s, dx: 0, dy: 0, k: k, id: id };
+      drag = { kind: 'move', p: p, sx: e.clientX, sy: e.clientY, a: { x: anchor.x, y: anchor.y, w: anchor.w, d: anchor.d }, base: ED.s, dx: 0, dy: 0, k: k, id: id, twice: again };
       ED.draw(); ED.panel(); return;
     }
     if (!e.shiftKey) ED.sel = [];
@@ -214,7 +223,7 @@
     if (drag.kind === 'pan') { ED.cam.ox = drag.ox + e.clientX - drag.sx; ED.cam.oy = drag.oy + e.clientY - drag.sy; ED.redraw(); return; }
     if (drag.kind === 'box') { ED.marquee = { x0: ED.X(drag.p.x), y0: ED.Y(drag.p.y), x1: p.sx, y1: p.sy }; ED.redraw(); return; }
     if (drag.kind === 'draw') {
-      var b = point(p, off), a = drag.a, g = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: mm(Math.abs(b.x - a.x)), d: mm(Math.abs(b.y - a.y)) };
+      var b = inside(point(p, off)), a = drag.a, g = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: mm(Math.abs(b.x - a.x)), d: mm(Math.abs(b.y - a.y)) };
       if (drag.what === 'wall') { if (g.w >= g.d) { g.y = a.y - .1; g.d = .2; } else { g.x = a.x - .1; g.w = .2; } }
       ED.ghost = g; drag.moved = g.w > .2 || g.d > .2; ED.redraw(); return;
     }
@@ -224,6 +233,7 @@
       var skip = {}; ED.sel.forEach(function (i) { skip[i] = 1; }); var ed = edges(skip), A = drag.a, dx = p.x - drag.p.x, dy = p.y - drag.p.y; ED.guides = [];
       dx += snapShift(A.w ? [A.x + dx, A.x + dx + A.w] : [A.x + dx], ed.x, 'x', off); dy += snapShift(A.d ? [A.y + dy, A.y + dy + A.d] : [A.y + dy], ed.y, 'y', off);
       drag.dx = mm(dx); drag.dy = mm(dy); ED.s = drag.base;
+      if (ED.view === 'floor') { var lim = limit(drag.base, drag.dx, drag.dy); drag.dx = lim.dx; drag.dy = lim.dy; offMap(e); }
       if (ED.view === 'site') { var bl = P.building(drag.base.doc, drag.id); ED.s = P.op.updateBuilding(drag.base, drag.id, { x: mm(bl.x + drag.dx), y: mm(bl.y + drag.dy) }); }
       else {
         var patches = {}, places = {};
@@ -234,6 +244,7 @@
       ED.redraw(); return;
     }
     var q2 = point(p, off, (function () { var s = {}; s[ED.sel[0]] = 1; return s; })());
+    q2 = drag.of === 'building' ? q2 : inside(q2);
     if (drag.kind === 'vertex') {
       var pts = drag.from.pts.slice(); pts[drag.i] = [q2.x, q2.y]; var bx = P.box(pts); drag.patch = { pts: pts, x: bx.x, y: bx.y, w: bx.w, d: bx.d };
     } else {
@@ -242,9 +253,24 @@
       if (h.indexOf('s') >= 0) y0 = Math.min(q2.y, y1 - min); if (h.indexOf('n') >= 0) y1 = Math.max(q2.y, y0 + min);
       drag.patch = { x: mm(x0), y: mm(y0), w: mm(x1 - x0), d: mm(y1 - y0) };
     }
-    ED.s = drag.of === 'building' ? P.op.updateBuilding(drag.base, ED.sel[0], drag.patch) : P.op.patchItems(drag.base, ED.fid, one(ED.sel[0], drag.patch));
+    /* a size that does not go stays as it was; the reason comes when the button is let go */
+    try { ED.s = drag.of === 'building' ? P.op.updateBuilding(drag.base, ED.sel[0], drag.patch) : P.op.patchItems(drag.base, ED.fid, one(ED.sel[0], drag.patch)); drag.why = ''; } catch (x) { drag.why = x.message; }
     ED.redraw();
   });
+  /* devices dragged over the list on the right go off the map there */
+  function offMap(e) {
+    var under = document.elementFromPoint(e.clientX, e.clientY), g = $('edGhost'), devs = ED.sel.filter(function (i) { return P.device(ED.s, i); });
+    drag.off = !!(under && under.closest('#edSide')) && devs.length === ED.sel.length ? devs : null;
+    if (!drag.off) { g.className = ''; return; }
+    if (ED.tab !== 'devices') { drag.tab = ED.tab; ED.tab = 'devices'; ED.panel(); }
+    g.innerHTML = ED.icon(P.device(ED.s, devs[0]).type) + '<b>' + ED.esc(nameOf(devs[0])) + (devs.length > 1 ? ' + ' + (devs.length - 1) : '') + '</b><small>Take off the map</small>';
+    g.className = 'on'; g.style.left = (e.clientX - 150) + 'px'; g.style.top = (e.clientY + 12) + 'px';
+  }
+  function stopDrag() {
+    if (!drag) return false;
+    if (drag.base) ED.s = drag.base; if (drag.tab) ED.tab = drag.tab; if (drag.keep) ED.sel = drag.keep;
+    drag = null; ED.ghost = ED.marquee = null; ED.guides = []; $('edGhost').className = ''; ED.draw(); ED.panel(); return true;
+  }
 
   function up(e) {
     var d = drag; drag = null; ED.guides = [];
@@ -272,8 +298,11 @@
       ED.draw(); ED.panel(); return;
     }
     if (d.kind === 'move') {
-      var now = ED.s; ED.s = d.base;
-      if (!d.on || (!d.dx && !d.dy)) { ED.draw(); return; }
+      var now = ED.s; ED.s = d.base; $('edGhost').className = '';
+      if (d.tab) ED.tab = d.tab;
+      if (d.off) { ED.takeOff(d.off); ED.panel(); return; }
+      if (d.tab) ED.panel();
+      if (!d.on || (!d.dx && !d.dy)) { ED.draw(); if (!d.on && d.twice) open(d.k, d.id); return; }
       /* a device dropped on a rack goes into it */
       if (d.k === 'device' && ED.sel.length === 1) {
         var me = P.device(ED.s, d.id), pos = now.doc.places[d.id];
@@ -285,13 +314,14 @@
     }
     if (d.kind === 'size' || d.kind === 'vertex') {
       var next = ED.s; ED.s = d.base;
-      if (d.patch) ED.run('Resized ' + (d.of === 'building' ? P.building(next.doc, ED.sel[0]).name : nameOf(ED.sel[0])), function () { return next; }); else ED.draw();
+      if (d.why) { ED.say(d.why, 'bad'); ED.draw(); ED.panel(); }
+      else if (d.patch) ED.run('Resized ' + (d.of === 'building' ? P.building(next.doc, ED.sel[0]).name : nameOf(ED.sel[0])), function () { return next; }); else ED.draw();
       return;
     }
     ED.draw();
   }
   svg.addEventListener('pointerup', up);
-  svg.addEventListener('pointercancel', function () { if (drag && drag.base) ED.s = drag.base; drag = null; ED.ghost = ED.marquee = null; ED.draw(); });
+  svg.addEventListener('pointercancel', stopDrag);
   svg.addEventListener('wheel', function (e) {
     e.preventDefault(); var p = ED.world(e);
     if (e.shiftKey) { ED.cam.ox -= e.deltaY + e.deltaX; ED.redraw(); } else ED.zoomAt(Math.pow(1.0015, -e.deltaY), p.sx, p.sy);
@@ -299,8 +329,13 @@
 
   document.addEventListener('keydown', function (e) {
     var tag = e.target.tagName, typing = /INPUT|TEXTAREA|SELECT/.test(tag), key = e.key, mod = e.ctrlKey || e.metaKey;
+    if (ED.dragStop || drag) { if (key === 'Escape') { if (ED.dragStop) ED.dragStop(); else stopDrag(); } if (key !== ' ') e.preventDefault(); return; }
     if ($('edDialog').className) { if (key === 'Escape') ED.acts.close(); return; }
-    if (ED.sheetOpen) { if (key === 'Escape') ED.closeSheet(); return; }
+    if (ED.sheetOpen) {
+      if (key === 'Escape') ED.closeSheet();
+      else if (mod && /^[zy]$/i.test(key) && (!typing || /checkbox/.test(e.target.type))) { e.preventDefault(); ED.acts[e.shiftKey || /y/i.test(key) ? 'redo' : 'undo'](); }
+      return;
+    }
     if (typing) { if (key === 'Escape') e.target.blur(); return; }
     var low = key.toLowerCase();
     if (mod && low === 'z') { e.preventDefault(); ED.acts[e.shiftKey ? 'redo' : 'undo'](); return; }
@@ -312,7 +347,15 @@
     if (mod) return;
     if (key === ' ') { if (tag !== 'BUTTON' && tag !== 'A') { space = true; e.preventDefault(); } return; }
     if (key === 'Escape') { if (ED.poly || ED.armed.length || ED.cal || ED.tool !== 'select') ED.setTool('select'); else { ED.sel = []; ED.draw(); ED.panel(); } return; }
+    /* with the drawing in focus, Tab goes from thing to thing and leaves after the last */
+    if (key === 'Tab' && e.target === svg && ED.view !== 'rack') {
+      var all = ED.view === 'site' ? ED.s.doc.buildings.map(function (b) { return b.id; }) : items().map(function (i) { return i.id; }).concat(Object.keys(ED.s.doc.places).filter(function (i) { return ED.s.doc.places[i].floor === ED.fid; }));
+      var nx = all[ED.sel.length ? all.indexOf(ED.sel[0]) + (e.shiftKey ? -1 : 1) : e.shiftKey ? all.length - 1 : 0];
+      ED.sel = nx ? [nx] : []; if (nx) { e.preventDefault(); ED.tab = 'props'; }
+      ED.draw(); ED.panel(); svg.setAttribute('aria-label', nx ? 'Drawing. Selected: ' + (ED.view === 'site' ? P.building(ED.s.doc, nx).name : nameOf(nx)) : 'Drawing. Tab goes through what is on it, arrows move the selection, Enter opens it.'); return;
+    }
     if (key === 'Enter') {
+      if (e.target === svg && ED.sel.length === 1 && !ED.poly && !ED.armed.length) { e.preventDefault(); open(ED.kindOf(ED.sel[0]), ED.sel[0]); return; }
       if (ED.poly) { e.preventDefault(); ED.finishPoly(); }
       else if (ED.armed.length && ED.view === 'floor' && tag !== 'BUTTON') { e.preventDefault(); var h = floor(); ED.placeAt(ED.armed, h.b.w / 2, h.b.d / 2); }
       return;

@@ -17,7 +17,7 @@ window.EDIT_HTML = `<div id="edRoot">
     <aside id="edTree" aria-label="Buildings, floors, racks"></aside>
     <div id="edTools" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical"></div>
     <main id="edMain">
-      <svg id="edSvg" tabindex="0" role="application" aria-label="Drawing. Arrows move the selection by half a metre."></svg>
+      <svg id="edSvg" tabindex="0" role="application" aria-label="Drawing. Tab goes through what is on it, arrows move the selection, Enter opens it."></svg>
       <div id="edRack"></div>
       <div id="edStart"></div>
       <div id="edTip"></div>

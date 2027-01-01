@@ -59,17 +59,35 @@ pub fn publish(db: &Connection, now: i64, who: &str, base: i64, doc: &Doc, note:
     Ok(id)
 }
 
-pub fn draft_save(db: &Connection, now: i64, who: &str, base: i64, doc: &Doc) -> Result<()> {
-    known_pictures(db, doc)?;
-    db.execute(
-        "INSERT INTO plan_draft(who,at,base,doc) VALUES(?1,?2,?3,?4) ON CONFLICT(who) DO UPDATE SET at=excluded.at,base=excluded.base,doc=excluded.doc",
-        params![who, now, base, json!(doc).to_string()],
-    )?;
-    Ok(())
+/// Where a save comes from: the page's own mark and the number of the draft it read last.
+pub struct From<'a> {
+    pub tab: &'a str,
+    pub rev: i64,
 }
 
-pub fn draft(db: &Connection, who: &str) -> Result<Option<(i64, i64, String)>> {
-    Ok(db.query_row("SELECT at,base,doc FROM plan_draft WHERE who=?1", [who], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?)
+/// A page may save over its own draft, or over the one it has read; not over newer work of another tab.
+pub fn draft_save(db: &Connection, now: i64, who: &str, from: &From, base: i64, doc: &Doc) -> Result<i64> {
+    known_pictures(db, doc)?;
+    let there: Option<(i64, String)> = db.query_row("SELECT rev,tab FROM plan_draft WHERE who=?1", [who], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let rev = match there {
+        Some((rev, tab)) if rev != from.rev && tab != from.tab => {
+            return Err(refuse(
+                "Bản nháp này vừa được sửa ở một tab khác. Hãy tải lại trang để vẽ tiếp từ bản mới hơn.",
+                "This draft was changed in another tab. Nothing of this page is saved over it.",
+            ));
+        }
+        Some((rev, _)) => rev + 1,
+        None => 1,
+    };
+    db.execute(
+        "INSERT INTO plan_draft(who,at,base,rev,tab,doc) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(who) DO UPDATE SET at=excluded.at,base=excluded.base,rev=excluded.rev,tab=excluded.tab,doc=excluded.doc",
+        params![who, now, base, rev, from.tab, json!(doc).to_string()],
+    )?;
+    Ok(rev)
+}
+
+pub fn draft(db: &Connection, who: &str) -> Result<Option<(i64, i64, i64, String)>> {
+    Ok(db.query_row("SELECT at,base,rev,doc FROM plan_draft WHERE who=?1", [who], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?)
 }
 
 pub fn draft_drop(db: &Connection, who: &str) -> Result<()> {

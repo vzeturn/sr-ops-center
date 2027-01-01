@@ -4,7 +4,7 @@
 (function () {
   var P = window.Plan, BOOT = window.BOOT, base = BOOT.draft ? BOOT.draft.base : BOOT.version, kept = BOOT.draft;
   var FIELDS = ['name', 'type', 'maker', 'model', 'serial', 'height', 'units', 'virt', 'address', 'every', 'critical', 'parent', 'port', 'host', 'owner', 'note'];
-  var have = {}, mine = {}, timer = null, running = null, again = false, down = false;
+  var have = {}, mine = {}, clash = null, rev = kept ? kept.rev : 0, tab = Math.random().toString(36).slice(2, 12), timer = null, running = null, again = false, down = false;
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function word(v) { return v === null || v === undefined || v === false || v === 0 ? '' : v === true ? '1' : String(v); }
   function mirror() { have = {}; window.SEED.devices.forEach(function (d) { have[d.id] = copy(d); }); }
@@ -84,31 +84,32 @@
         if (!kept) return null;
         return post('draft-drop', {}).then(function () { kept = null; base = window.SEED.version; });
       }
-      return post('draft-save', { base: base, doc: doc }).then(function () { kept = { base: base, doc: JSON.parse(doc) }; });
+      return post('draft-save', { base: base, doc: doc, rev: rev, tab: tab }).then(function (a) { rev = a.rev; kept = { base: base, doc: JSON.parse(doc) }; });
     });
   }
   function run() {
     clearTimeout(timer); timer = null;
     if (running) { again = true; return running; }
     if (down) { later(200); return Promise.resolve(); } /* not while something is dragged */
-    running = step().then(function () { note('Saved'); }, function (e) { note('Not saved'); window.ED.say(e.message, 'bad', window.ED.undo.length ? ['undo', 'Undo'] : undefined); throw e; })
+    running = step().then(function () { note('Saved'); }, function (e) { note('Not saved'); if (/another tab/.test(e.message)) { clash = e; window.ED.say(e.message, 'bad', ['reload', 'Load the newer one']); throw e; } window.ED.say(e.message, 'bad', window.ED.undo.length ? ['undo', 'Undo'] : undefined); throw e; })
       .finally(function () { running = null; if (again) { again = false; run().catch(function () {}); } });
     running.catch(function () {});
     return running;
   }
   document.addEventListener('pointerdown', function () { down = true; }, true);
   ['pointerup', 'pointercancel'].forEach(function (k) { document.addEventListener(k, function () { down = false; }, true); });
-  window.addEventListener('beforeunload', function (e) { if (timer || running) { e.preventDefault(); e.returnValue = ''; } });
+  window.ED.acts.reload = function () { clash = 1; location.reload(); };
+  window.addEventListener('beforeunload', function (e) { if (clash) return; if (timer || running) { e.preventDefault(); e.returnValue = ''; } });
 
   function settled() { down = false; return (running || Promise.resolve()).catch(function () {}).then(run).then(function () { return running ? settled() : null; }); }
   P.publish = function (what) {
     var ED = window.ED;
-    return settled().then(function () { return post('publish', { base: base, doc: JSON.stringify(ED.s.doc), note: what }); }).then(function (a) {
+    return settled().then(function () { if (clash) throw clash; return post('publish', { base: base, doc: JSON.stringify(ED.s.doc), note: what }); }).then(function (a) {
       window.SEED.version = BOOT.version = base = a.version; window.SEED.plan = copy(ED.s.doc); kept = null;
       return devices(true);
     }, function (e) {
-      if (e.status !== 409) throw e;
-      return window.Live.get('/plan/data').then(function (d) { base = d.version; throw new Error('Somebody else published while you were drawing. Publish again to put your plan over it; the other one stays under Versions.'); });
+      if (e.status !== 409 || e === clash) throw e;
+      return window.Live.get('/plan/data').then(function (d) { if (d.version === base) throw e; base = d.version; throw new Error('Somebody else published while you were drawing. Publish again to put your plan over it; the other one stays under Versions.'); });
     });
   };
   P.history = function () { return window.Live.get('/plan/versions').then(function (a) { return a.versions; }); };

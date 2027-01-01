@@ -61,12 +61,15 @@
 
   /* drag from the list or from a rack */
   ED.dragDevices = function (ids, e, grab) {
-    var start = { x: e.clientX, y: e.clientY }, on = false, g = $('edGhost');
+    var start = { x: e.clientX, y: e.clientY }, on = false, g = $('edGhost'), roll = 0, last = null;
+    /* near the top or the bottom a long rack moves by itself */
+    var timer = setInterval(function () { if (!roll || !last) return; var r = $('edRack'), was = r.scrollTop; r.scrollTop += roll; if (r.scrollTop !== was) move(last); }, 30);
     function move(ev) {
       if (!on && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 6) return;
       if (!on) { on = true; g.innerHTML = ED.icon(P.device(ED.s, ids[0]).type) + '<b>' + esc(P.device(ED.s, ids[0]).name) + (ids.length > 1 ? ' + ' + (ids.length - 1) : '') + '</b><small></small>'; g.className = 'on'; }
       g.style.left = (ev.clientX + 14) + 'px'; g.style.top = (ev.clientY + 10) + 'px';
-      var under = document.elementFromPoint(ev.clientX, ev.clientY), note = '';
+      var under = document.elementFromPoint(ev.clientX, ev.clientY), note = '', rb = $('edRack').getBoundingClientRect(); last = ev;
+      roll = ED.view !== 'rack' || ev.clientX < rb.left || ev.clientX > rb.right ? 0 : ev.clientY < rb.top + 44 ? -12 : ev.clientY > rb.bottom - 44 ? 12 : 0;
       ED.cursor = null;
       if (under && under.closest('#edSvg') && ED.view === 'floor') { ED.armed = ids.slice(); ED.cursor = ED.world(ev); }
       else ED.armed = [];
@@ -76,6 +79,7 @@
       g.querySelector('small').textContent = note;
     }
     function up(ev) {
+      clearInterval(timer); ED.dragStop = null;
       document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up);
       if (!on) return;
       g.className = ''; ED.armed = []; ED.cursor = null;
@@ -87,6 +91,7 @@
       ED.render();
     }
     document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+    ED.dragStop = function () { up({ type: 'stop' }); ED.say('Nothing moved.'); };
   };
   document.addEventListener('pointerdown', function (e) {
     var el = e.target.closest('[data-drag]'); if (!el || e.button) return;
@@ -171,6 +176,7 @@
   ED.changes.prop = function (el) {
     var k = el.name, v = el.type === 'number' || el.type === 'range' ? parseFloat(el.value) : el.value, id = ED.sel[0], kind = id && ED.kindOf(id), h = ED.view !== 'site' && P.floor(ED.s.doc, ED.fid), patch = {};
     if (v !== v) { ED.say('Write a number.', 'bad'); ED.panel(); return; }
+    if (typeof v === 'string') v = v.trim();
     patch[k] = v;
     var ok = true;
     if (kind === 'building') ok = ED.run('Changed ' + P.building(ED.s.doc, id).name, function (s) { return P.op.updateBuilding(s, id, patch); });
@@ -179,7 +185,9 @@
       if (k === 'units') ok = ED.run('Changed units of ' + d.name, function (s) { return P.op.updateDevice(s, id, patch); });
       else { var np = Object.assign({}, p, patch), o = {}; o[id] = np; ok = ED.run('Moved ' + d.name, function (s) { return P.op.place(s, o); }); }
     } else if (kind) {
-      if ((k === 'w' || k === 'd') && v < .2) { ED.say('At least 0.2 m.', 'bad'); ED.panel(); return; }
+      var far = k === 'x' || k === 'w' ? h.b.w : h.b.d;
+      if ((k === 'w' || k === 'd') && !(v >= .1 && v <= far + 2 * P.SPARE)) { ED.say('From 0.1 m to ' + far + ' m, the size of the building.', 'bad'); ED.panel(); return; }
+      if ((k === 'x' || k === 'y') && !(v >= -P.SPARE && v <= far)) { ED.say('That is outside the building: 0 to ' + far + ' m.', 'bad'); ED.panel(); return; }
       var it = h.f.rooms.concat(h.f.things).filter(function (i) { return i.id === id; })[0], one = {};
       if (it.pts && (k === 'x' || k === 'y')) patch.pts = it.pts.map(function (q2) { return [q2[0] + (k === 'x' ? v - it.x : 0), q2[1] + (k === 'y' ? v - it.y : 0)]; });
       one[id] = patch; ok = ED.run('Changed ' + (it.name || it.kind), function (s) { return P.op.patchItems(s, ED.fid, one); });

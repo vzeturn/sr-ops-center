@@ -238,8 +238,8 @@ button:focus,a:focus,select:focus,input:focus,[tabindex]:focus{outline:3px solid
 #edTip.on{display:flex;gap:10px;align-items:center;position:absolute;left:12px;bottom:56px;max-width:460px;background:var(--surface);border:1px solid var(--text);border-left:6px solid var(--primary);padding:8px 8px 8px 12px;font-size:13px;z-index:4}
 #edTip.on.strip{left:0;right:0;bottom:45px;max-width:none;border-width:1px 0 0 6px}
 #edMsg{display:none}
-#edMsg.on{display:flex;align-items:center;gap:12px;position:fixed;left:50%;transform:translateX(-50%);top:66px;z-index:40;width:-webkit-max-content;width:max-content;max-width:min(620px,94vw);background:var(--surface);border:1px solid var(--text);border-left:6px solid var(--text);padding:6px 8px 6px 14px;font-weight:600;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
-#edMsg.on.top{top:6px}
+#edMsg.on{display:flex;align-items:center;gap:12px;position:fixed;left:50%;transform:translateX(-50%);bottom:56px;z-index:40;width:-webkit-max-content;width:max-content;max-width:min(620px,94vw);background:var(--surface);border:1px solid var(--text);border-left:6px solid var(--text);padding:6px 8px 6px 14px;font-weight:600;font-size:14px;box-shadow:0 6px 24px rgba(0,0,0,.25)}
+#edMsg.on.top{top:6px;bottom:auto}
 #edMsg.on.bad{border-left-color:var(--crit)}
 #edMsg.on.good{border-left-color:var(--ok)}
 #edGhost{display:none}

@@ -12,12 +12,14 @@ mod map;
 mod old;
 mod pages;
 mod ping;
+mod signals;
 mod track;
 mod trend;
 
 pub use engine::Pretend;
 pub use figures::Mark;
 pub use live::{Live, Silent, live};
+pub use signals::{Hour, Signals, signals};
 
 use base::{
     HOUR, MINUTE, Module,

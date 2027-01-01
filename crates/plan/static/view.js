@@ -57,11 +57,43 @@
   function device(id) {
     var v = M.vmById[id], d = v ? null : M.byId[id], a = alarmOn(id), list = function (l) { return '<div class="links">' + l.map(function (x) { return idButton(x.id); }).join('') + '</div>'; };
     var h = '<h3>' + whole(M.name(id)) + '</h3><p>' + st(id) + '</p><p>' + esc(M.where(id)) + '</p><div class="acts">' + (a ? '<button type="button" class="btn main" data-inc="' + esc(a.key) + '">Open alarm: ' + esc(a.short) + '</button>' : '') +
-      (M.path(id).length ? '<button type="button" class="btn" data-act="show">Show on the map</button>' : '') + (/^a\d+$/.test(id) ? '<a class="btn" href="/monitor/device/' + id.slice(1) + '">History</a>' : '') + '</div>' + part('Known', bars(id));
+      (M.path(id).length ? '<button type="button" class="btn" data-act="show">Show on the map</button>' : '') + (/^a\d+$/.test(id) ? '<a class="btn" href="/monitor/device/' + id.slice(1) + '">History</a>' : '') + '</div>' + part('Known', bars(id)) + '<div id="sig">' + (told.id === id ? told.html : '') + '</div>';
     if (v && v.host) h += part('Runs on', '<div class="links">' + idButton(v.host) + '</div>');
     if (d && d.virt) { var l = M.vms.filter(function (x) { return x.host === id; }); h += part('Virtual machines: ' + l.length, l.length ? list(l) : ''); }
     if (d) { var on = M.devices.filter(function (x) { return x.sw === id; }); if (on.length) h += part('Plugged into it: ' + on.length, list(on)); }
     return h;
+  }
+  /* what plain answers tell, and what an account would add */
+  var told = { id: '', html: '', at: 0 };
+  function count(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function signals(s) {
+    if (!s) return '';
+    var sent = 0, lost = 0, sum = 0, n = 0, top = s.usual || 1;
+    s.hours.forEach(function (h) { sent += h[0]; lost += h[1]; if (h[2] !== null) { sum += h[2]; n++; top = Math.max(top, h[2]); } });
+    if (!sent) return part('Answers, last 24 hours', '<p>Nothing was measured yet.</p>');
+    var ms = function (x) { return x < 10 ? Math.round(x * 10) / 10 : Math.round(x); }, share = lost / sent * 100, now = s.hours.filter(function (h) { return h[2] !== null; }).slice(-1)[0];
+    var h = '<svg class="beat" viewBox="0 0 240 48" preserveAspectRatio="none" role="img" aria-label="Answer time and lost questions for each of the last 24 hours">' + s.hours.map(function (x, i) {
+      if (!x[0]) return '<rect class="no" x="' + i * 10 + '" y="44" width="8" height="4"/>';
+      var hi = x[2] === null ? 0 : Math.max(3, 46 * x[2] / top), bad = Math.min(48, 48 * x[1] / x[0]);
+      return '<rect x="' + i * 10 + '" y="' + (48 - hi) + '" width="8" height="' + hi + '"/>' + (x[1] ? '<rect class="bad" x="' + i * 10 + '" y="0" width="8" height="' + Math.max(4, bad) + '"/>' : '');
+    }).join('') + '</svg><div class="ends"><span>24 h ago</span><span>now</span></div>';
+    var row = function (a, b, hot) { return '<div class="bar"><span>' + a + '</span><b' + (hot ? ' class="hot"' : '') + '>' + b + '</b></div>'; };
+    h += row('Lost', lost ? (share < .1 ? 'under 0.1' : Math.round(share * 10) / 10) + ' % of ' + sent + ' questions' : 'none of ' + sent + ' questions', share >= 2);
+    if (now) h += row('Answers in', ms(now[2]) + ' ms' + (s.usual ? ', usually ' + ms(s.usual) + ' ms' : ''), s.usual && now[2] > 3 * s.usual && now[2] > s.usual + 20);
+    h += row('Went away', s.week ? count(s.day, 'time') + ' today, ' + s.week + ' in 7 days' : 'not once in 7 days', s.day >= 3);
+    if (s.day >= 3) h += '<p class="tell"><b>It comes and goes.</b> Look at its cable, plug and power supply before you restart it.</p>';
+    return part('Answers, last 24 hours', h) + part('Goes down together with', s.with.length ? '<div class="links">' + s.with.map(function (w) { return M.all[w[0]] ? idButton(w[0]) : ''; }).join('') + '</div><p class="tell">Two times or more in 90 days. They likely share a switch, a cable or a power line.</p>' : '');
+  }
+  function tell(id) {
+    if (!/^a\d+$/.test(id) || (told.id === id && Date.now() - told.at < 60000)) return;
+    told = { id: id, html: told.id === id ? told.html : '', at: Date.now() };
+    window.Live.get('/plan/about/' + id.slice(1)).then(function (a) {
+      if (told.id !== id) return;
+      var watched = M.state(id) !== 'none';
+      told.html = (watched ? signals(a.signals) : '') + part('Read from the device', a.reads.map(function (r) { return '<p><a href="' + esc(r.link || '#') + '"><b>' + esc(r.text.trim() || r.by) + '</b></a> ' + esc(r.sub) + ' <span class="by">through ' + esc(r.by) + '</span></p>'; }).join('')) +
+        (a.more ? part('With an account you see more', '<p class="tell">' + (watched ? 'Now only its answer is watched. ' : '') + 'A read-only account adds: ' + esc(a.more) + '.</p>' + (window.BOOT.may.admin ? '<div class="acts"><a class="btn" href="/connect/new">Add the account</a></div>' : '<p class="tell">An administrator adds it under Device connections.</p>')) : '');
+      if (open && open.kind === 'dev' && open.id === id && $('sig')) $('sig').innerHTML = told.html;
+    }, function () { told.at = 0; });
   }
   function details(kind, id) {
     var p = $('panel'), a = kind === 'inc' ? M.alarms[id] : null, fresh = !open || open.kind !== kind || open.id !== id;
@@ -69,7 +101,7 @@
     if (fresh && !p.classList.contains('on')) opener = document.activeElement;
     open = { kind: kind, id: id }; p.classList.add('on');
     $('pband').className = 'band ' + (a ? U.sev(a) : ''); $('pband').innerHTML = (a ? icon(U.sev(a)) + U.sevWord(a) : 'Device') + '<button type="button" data-act="close">Close</button>';
-    var y = $('pbody').scrollTop; $('pbody').innerHTML = a ? incident(a) : device(id); widths($('pbody')); $('pbody').scrollTop = fresh ? 0 : y; side();
+    var y = $('pbody').scrollTop; $('pbody').innerHTML = a ? incident(a) : device(id); widths($('pbody')); $('pbody').scrollTop = fresh ? 0 : y; side(); if (!a) tell(id);
   }
   function close(quiet) { if (!open) return; open = null; $('panel').classList.remove('on'); side(); if (!quiet && opener && document.contains(opener)) opener.focus(); }
   $('plan').addEventListener('click', function (e) {

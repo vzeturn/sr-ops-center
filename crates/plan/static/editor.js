@@ -29,6 +29,7 @@
     var m = $('edMsg'), dlg = $('edDialog'); m.className = 'on ' + (kind || '') + (dlg && dlg.className === 'on' ? ' top' : ''); m.innerHTML = '<span>' + esc(text) + '</span>' + (act ? '<button type="button" data-act="' + act[0] + '">' + esc(act[1]) + '</button>' : '') + '<button type="button" data-act="hush" aria-label="Close message">&times;</button>';
     clearTimeout(ED.msgT); ED.msgT = setTimeout(function () { m.className = ''; }, kind === 'bad' ? 9000 : 6000);
   };
+  ED.many = function (n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); };
   ED.acts.hush = function () { $('edMsg').className = ''; };
 
   function clean() {
@@ -67,6 +68,32 @@
 
   /* ---- dialogs ---- */
   var after = null;
+  /* Tab stays inside what lies on top */
+  document.addEventListener('keydown', function (e) {
+    var box = $('edDialog').className ? $('edDialog') : ED.sheetOpen ? $('edSheet') : null; if (e.key !== 'Tab' || !box) return;
+    var all = [].filter.call(box.querySelectorAll('a[href],button,input,select,textarea'), function (x) { return !x.disabled && x.getClientRects().length; }); if (!all.length) return;
+    var i = all.indexOf(document.activeElement); if (i > 0 && i < all.length - 1) return;
+    if (i < 0 || (e.shiftKey ? i === 0 : i === all.length - 1)) { e.preventDefault(); all[e.shiftKey ? all.length - 1 : 0].focus(); }
+  });
+  /* the browser's Back goes where you were in the editor; the draft does not change */
+  function spot() { return { ed: 1, view: ED.view, fid: ED.fid, bid: ED.bid, racks: ED.racks.slice(), sheet: !!ED.sheetOpen }; }
+  var moving = false;
+  ED.mark = function () {
+    var a = spot(), b = history.state; if (moving || !b || !b.ed) return;
+    if (a.view === b.view && a.sheet === b.sheet && (a.view === 'site' || a.fid === b.fid) && (a.view !== 'rack' || a.racks.join() === b.racks.join())) return;
+    history.pushState(a, '', location.pathname + location.search);
+  };
+  window.addEventListener('popstate', function (e) {
+    var a = e.state; if (!a || !a.ed) { if (location.hash === '#devices') ED.openSheet(); return; }
+    moving = true;
+    if ($('edDialog').className) ED.acts.close();
+    if (ED.dragStop) ED.dragStop();
+    ED.view = a.view; ED.fid = a.fid; ED.bid = a.bid; ED.racks = a.racks.slice(); ED.sel = []; ED.armed = []; ED.poly = ED.polyFor = ED.cal = null; ED.tool = 'select'; clean();
+    if (ED.sheetOpen && !a.sheet) ED.closeSheet();
+    ED.render(); if (ED.view !== 'rack') { ED.fit(); ED.draw(); }
+    if (a.sheet && !ED.sheetOpen) ED.openSheet();
+    moving = false;
+  });
   ED.ask = function (o) {
     var d = $('edDialog'); after = document.activeElement;
     d.innerHTML = '<form role="dialog" aria-modal="true" aria-label="' + esc(o.title) + '"' + (o.wide ? ' class="wide"' : '') + '><h2>' + esc(o.title) + '</h2><div class="body">' + o.body + '</div><p class="err" role="alert"></p><div class="foot"><button type="button" data-act="close">' + (o.ok ? 'Cancel' : 'Close') + '</button>' + (o.ok ? '<button type="submit" class="' + (o.danger ? 'danger' : 'primary') + '">' + esc(o.ok) + '</button>' : '') + '</div></form>';
@@ -83,13 +110,13 @@
     ED.view = view; ED.sel = []; ED.armed = [];
     if (view === 'floor') { var h = P.floor(ED.s.doc, id); if (!h) { ED.view = 'site'; } else { ED.fid = id; ED.bid = h.b.id; } }
     if (view === 'site' && id) { ED.bid = id; ED.sel = [id]; ED.tab = 'props'; }
-    ED.tool = 'select'; ED.render(); if (window.ED.fit && ED.view !== 'rack') { ED.fit(); ED.draw(); }
+    ED.tool = 'select'; ED.render(); if (window.ED.fit && ED.view !== 'rack') { ED.fit(); ED.draw(); } ED.mark();
   };
   ED.openRack = function (id, keepOthers) {
     var p = ED.s.doc.places[id]; if (!p) return;
     if (ED.fid !== p.floor) { ED.fid = p.floor; ED.bid = P.floor(ED.s.doc, p.floor).b.id; }
     if (!keepOthers) ED.racks = [id]; else if (ED.racks.indexOf(id) < 0) ED.racks.push(id);
-    ED.view = 'rack'; ED.sel = []; ED.render();
+    ED.view = 'rack'; ED.sel = []; ED.render(); ED.mark();
   };
   /* go to where a device is */
   ED.jump = function (id) {
@@ -229,6 +256,7 @@
     var q = location.hash;
     if (q === '#site') ED.view = 'site';
     ED.render(); ED.fit(); ED.draw();
+    history.replaceState(spot(), '', location.href);
     if (q === '#devices') ED.openSheet();
     window.addEventListener('resize', function () { ED.fit(); ED.draw(); });
     window.addEventListener('hashchange', function () { if (location.hash === '#devices') ED.openSheet(); });

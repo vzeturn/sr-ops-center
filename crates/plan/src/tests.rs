@@ -179,3 +179,18 @@ async fn served_at_its_addresses() {
         assert!(answer.starts_with(&format!("HTTP/1.1 {status}")), "{path}: {answer}");
     }
 }
+
+#[test]
+fn a_draft_is_not_lost_to_another_tab() {
+    let db = database();
+    let doc = plan(json!({})).to_string();
+    let save = |tab: &str, rev: i64| act(&db, NOW, "draft-save", &[("base", "0"), ("doc", &doc), ("tab", tab), ("rev", &rev.to_string())]);
+    assert_eq!(save("one", 0).unwrap()["rev"], 1);
+    // A lost answer: the same page sends again with the number it knew.
+    assert_eq!(save("one", 0).unwrap()["rev"], 2);
+    // Another tab that has read it goes on with it, and then the first one is refused.
+    assert_eq!(save("two", 2).unwrap()["rev"], 3);
+    assert!(save("one", 2).is_err());
+    assert!(save("three", 0).is_err());
+    assert_eq!(get(&db, NOW, "draft")["draft"]["rev"], 3);
+}

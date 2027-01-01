@@ -44,6 +44,26 @@ pub const TYPES: [Type; 25] = [
     t("other", "Other", 0, true, true),
 ];
 
+/// What a read-only account shows beyond "it answers"; nothing for what has no account.
+pub fn more(key: &str) -> Option<&'static str> {
+    Some(match key {
+        "ups" => "battery charge and age, minutes left, load, mains power",
+        "pdu" => "load of each outlet, switched outlets",
+        "server" | "blade" | "pc" => "processor, memory, disks, services, sign-ins",
+        "storage" => "broken disks, state of the volumes, free space, temperature",
+        "switch" => "ports up or down, traffic, errors, PoE, what is plugged in where",
+        "router" | "firewall" => "internet lines, traffic, processor, memory, VPN tunnels",
+        "ap" => "number of clients, channels, signal, which controller leads it",
+        "printer" | "label" => "toner or ribbon, paper, trays, pages printed, the text on its display",
+        "camera" | "nvr" => "which cameras record, disks, days kept",
+        "sensor" => "temperature, humidity, battery",
+        "door" | "plc" => "state of inputs and outputs, battery",
+        "phone" | "pbx" => "registered phones, lines, calls that fail",
+        "vm" => "processor, memory, disks, services",
+        _ => return None,
+    })
+}
+
 pub fn of(key: &str) -> Option<&'static Type> {
     TYPES.iter().find(|t| t.key == key)
 }
