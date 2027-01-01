@@ -43,14 +43,31 @@
   function fill() {
     var list = rows(), off = ED.s.devices.filter(function (d) { return placeable(d) && !ED.s.doc.places[d.id]; }).length;
     $('dvHead').innerHTML = head(list); $('dvBody').innerHTML = body(list); $('dvBulk').innerHTML = bulk();
+    var n = hints().length; $('dvCables').hidden = !n; $('dvCables').textContent = 'Connect by found cables (' + n + ')';
     $('dvCount').textContent = list.length + ' of ' + ED.s.devices.length + ' · ' + off + ' not on the map';
   }
+  /* what the devices told of their cables, for devices that nobody has connected yet */
+  function hints() { return (window.SEED.hints || []).filter(function (h) { var d = P.device(ED.s, h.id); return d && !d.parent && P.device(ED.s, h.parent); }); }
+  ED.acts.cables = function () {
+    var all = hints(); if (!all.length) return;
+    ED.ask({ title: 'Connect devices by the cables that were found', ok: 'Connect', wide: true, body: '<p class="sub">Switches and other devices told who is at the other end of each port. A device that is connected to a switch here counts as cut off, not as a fault of its own, when that switch fails.</p><div class="tablewrap"><table><thead><tr><th class="tick"></th><th>Device</th><th>Connected to</th><th>Port</th></tr></thead><tbody>' + all.map(function (h, i) {
+      var d = P.device(ED.s, h.id); return '<tr><td class="tick"><label><input type="checkbox" name="c' + i + '" checked aria-label="Connect ' + esc(d.name) + '"></label></td><td>' + esc(d.name) + '</td><td>' + esc(P.device(ED.s, h.parent).name) + '</td><td>' + esc(h.port || '') + '</td></tr>';
+    }).join('') + '</tbody></table></div>', run: function (f) {
+      var on = all.filter(function (h, i) { return f.elements['c' + i].checked; }); if (!on.length) return 'Tick at least one device.';
+      if (ED.run('Connected ' + ED.many(on.length, 'device'), function (s) {
+        on.forEach(function (h) {
+          var port = h.port && !s.devices.some(function (o) { return o.parent === h.parent && String(o.port) === h.port; }) ? +h.port : null;
+          s = P.op.updateDevice(s, h.id, { parent: h.parent, port: port });
+        }); return s;
+      })) ED.say(ED.many(on.length, 'device') + ' connected.', 'good', ['undo', 'Undo']);
+    } });
+  };
   ED.sheet = function () {
     if (!ED.sheetOpen) return;
     var el = $('edSheet');
     ticked = ticked.filter(function (i) { return P.device(ED.s, i); });
     if (!$('dvBody')) {
-      el.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="Device list"><header><h2>Device list</h2><span id="dvCount"></span><button type="button" class="primary" data-act="newDevice">Register a device</button><button type="button" data-act="csv">Take in a list (CSV)</button><button type="button" data-act="closeSheet">Close</button></header><div class="tools"><input type="search" id="dvFind" placeholder="Name, address, type, maker, serial" aria-label="Search devices" value="' + esc(q) + '"><select data-chg="fType" aria-label="Type"><option value="">All types</option>' + Object.keys(T).map(function (k) { return opt(k, T[k].name, type); }).join('') + '</select><select data-chg="fPlace" aria-label="On the map">' + opt('', 'On the map or not', place) + opt('off', 'Not on the map', place) + opt('on', 'On the map', place) + '</select><span id="dvBulk"></span></div><div class="tablewrap"><table><thead id="dvHead"></thead><tbody id="dvBody"></tbody></table></div></div>';
+      el.innerHTML = '<div class="sheet" role="dialog" aria-modal="true" aria-label="Device list"><header><h2>Device list</h2><span id="dvCount"></span><button type="button" class="primary" data-act="newDevice">Register a device</button><button type="button" data-act="csv">Take in a list (CSV)</button><button type="button" id="dvCables" data-act="cables" hidden></button><button type="button" data-act="closeSheet">Close</button></header><div class="tools"><input type="search" id="dvFind" placeholder="Name, address, type, maker, serial" aria-label="Search devices" value="' + esc(q) + '"><select data-chg="fType" aria-label="Type"><option value="">All types</option>' + Object.keys(T).map(function (k) { return opt(k, T[k].name, type); }).join('') + '</select><select data-chg="fPlace" aria-label="On the map">' + opt('', 'On the map or not', place) + opt('off', 'Not on the map', place) + opt('on', 'On the map', place) + '</select><span id="dvBulk"></span></div><div class="tablewrap"><table><thead id="dvHead"></thead><tbody id="dvBody"></tbody></table></div></div>';
     }
     fill();
   };

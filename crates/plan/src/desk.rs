@@ -1,6 +1,6 @@
 //! The two pages, the answers for their scripts, and the changes.
 
-use crate::{devices, doc, live, store, types};
+use crate::{cables, devices, doc, live, store, types};
 use base::{
     Result, Value, db,
     desk::{self, Act, Answer, Done, Fact, Page, Part, View, Visit},
@@ -142,7 +142,11 @@ pub(crate) fn shown(db: &base::rusqlite::Connection) -> Result<(i64, doc::Doc, V
 
 fn data(v: &Visit) -> Result<Answer> {
     let (version, doc, all) = shown(v.db)?;
+    let told = if v.modules.iter().any(|m| m.id == "connect") { connect::cables(v.db)? } else { Vec::new() };
+    let cables = cables::links(&all, &told);
     Ok(Answer::Json(json!({
+        "hints": cables::hints(&all, &cables),
+        "cables": cables,
         "version": version,
         "doc": doc,
         "devices": all,

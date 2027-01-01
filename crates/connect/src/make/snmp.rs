@@ -2,6 +2,7 @@
 //! RFC 3805 (printers), RFC 1628 (UPS), RFC 2790 (computers and storage) and RFC 2863 (ports).
 
 mod maker;
+mod near;
 
 use super::{Bare, By, Config, Field, Kind, Known, Seen, State, Thing, Tried, percent};
 use crate::{
@@ -362,7 +363,9 @@ async fn more(talk: &mut Talk, base: Base) -> Result<(Thing, Vec<Thing>), Troubl
             _ if bridge.is_some_and(|n| n >= 4) => "switch",
             _ => "device",
         };
-        (kind, json!({"volumes": detail.0, "notes": detail.1, "ports": ports}))
+        // Many devices know no neighbours, and some answer this with an error: the rest counts without it.
+        let (near, mac) = (near::read(talk).await.unwrap_or_default(), near::own(talk).await.unwrap_or_default());
+        (kind, json!({"volumes": detail.0, "notes": detail.1, "ports": ports, "near": near, "mac": mac}))
     };
     thing.kind = kind;
     // The common table of printers has it all.

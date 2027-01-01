@@ -1,23 +1,27 @@
 //! What the makers of network equipment know about their devices, read with an account that a person added. It only reads, stops
 //! after one refused sign-in, and sends the account only to the certificate that a person confirmed.
 
+mod cable;
 mod desk;
 mod make;
 mod reach;
 mod talk;
 #[cfg(test)]
 mod tests;
+mod worry;
 
 use base::{MINUTE, Module, Result, SECOND, job::Job, job::Work, rusqlite::Connection, rusqlite::params, secret, serde_json};
+pub use cable::{Cable, End, cables};
 pub use make::{Bare, Seen, State, Thing};
 use make::{By, Config, Known};
 use reach::{Line, Trouble, other};
 use std::{sync::Mutex, time::Duration};
+pub use worry::needs_a_look;
 
 pub const MODULE: Module = Module {
     id: "connect",
     name: ("Kết nối thiết bị", "Device connections"),
-    migrations: &[TABLES],
+    migrations: &[TABLES, worry::TABLE],
     wall: None,
     jobs: &[Job { name: "connect.read", every: 5 * SECOND, work: Work::Short(|db, now| round(db, now, false, &MISSED)) }],
     desk: Some(desk::DESK),
@@ -161,11 +165,11 @@ type Heard = std::result::Result<Seen, Trouble>;
 pub fn pretend(db: &mut Connection, now: i64, kind: &str, name: &str, address: &str, seen: Seen) -> Result<()> {
     db.execute("INSERT OR IGNORE INTO connect_link(kind,name,address,config,created) VALUES(?1,?2,?3,x'',?4)", params![kind, name, address, now])?;
     let link = db.query_row("SELECT id,rev FROM connect_link WHERE name=?1", [name], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    keep(db, now, link, &Ok(seen))
+    keep(db, now, link, &Ok(seen), false)
 }
 
 fn store(db: &mut Connection, now: i64, (id, rev): (i64, i64), seen: Heard, missed: &mut Vec<(i64, i64, Trouble)>, wrong: &mut Option<base::Error>) {
-    if let Err(e) = keep(db, now, (id, rev), &seen) {
+    if let Err(e) = keep(db, now, (id, rev), &seen, true) {
         *wrong = Some(e);
         if let Err(e @ (Trouble::Denied(_) | Trouble::Certificate(_))) = seen {
             missed.push((id, rev, e));
@@ -173,7 +177,8 @@ fn store(db: &mut Connection, now: i64, (id, rev): (i64, i64), seen: Heard, miss
     }
 }
 
-fn keep(db: &mut Connection, now: i64, (id, rev): (i64, i64), seen: &Heard) -> Result<()> {
+/// `tells`: what the devices say is wrong becomes a fault.
+fn keep(db: &mut Connection, now: i64, (id, rev): (i64, i64), seen: &Heard, tells: bool) -> Result<()> {
     let tx = db.transaction_with_behavior(base::rusqlite::TransactionBehavior::Immediate)?;
     // What a person changed in between is newer than this answer.
     if !tx.query_row("SELECT EXISTS(SELECT 1 FROM connect_link WHERE id=?1 AND rev=?2)", [id, rev], |r| r.get::<_, bool>(0))? {
@@ -223,5 +228,8 @@ fn keep(db: &mut Connection, now: i64, (id, rev): (i64, i64), seen: &Heard) -> R
     }
     let keys = serde_json::to_string(&seen.things.iter().map(|t| &t.key).chain(seen.bare.iter().map(|b| &b.key)).collect::<Vec<_>>())?;
     tx.execute("DELETE FROM connect_thing WHERE link=?1 AND key NOT IN (SELECT value FROM json_each(?2))", params![id, keys])?;
+    if tells {
+        worry::follow(&tx, now, id)?;
+    }
     Ok(tx.commit()?)
 }

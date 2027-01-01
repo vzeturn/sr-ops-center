@@ -573,6 +573,7 @@ fn switch(v: &Visit) -> Result<Done> {
     let w = known(v)?;
     let on = v.sent.get("to") == "on";
     if on != w.active {
+        crate::worry::forget(v.db, v.now, w.id)?;
         v.db.execute("UPDATE connect_link SET active=?2,next=0,rev=rev+1 WHERE id=?1", params![w.id, on])?;
         note(v, if on { "connect.on" } else { "connect.off" }, w.id, &w.name)?;
     }
@@ -581,6 +582,7 @@ fn switch(v: &Visit) -> Result<Done> {
 
 fn remove(v: &Visit) -> Result<Done> {
     let w = known(v)?;
+    crate::worry::forget(v.db, v.now, w.id)?;
     v.db.execute("DELETE FROM connect_link WHERE id=?1", [w.id])?;
     note(v, "connect.remove", w.id, &w.name)?;
     Ok(Done::Go("/connect/links".into()))

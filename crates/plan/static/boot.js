@@ -17,9 +17,9 @@
       if (x.port && !isNaN(x.port)) x.port = +x.port;
       if (x.maker && makers.indexOf(x.maker) < 0) makers.push(x.maker);
     });
-    window.SEED = { version: d.version, types: types, plan: d.doc, devices: d.devices, makers: makers.sort() };
+    window.SEED = { version: d.version, types: types, plan: d.doc, devices: d.devices, cables: d.cables || [], hints: d.hints || [], makers: makers.sort() };
     window.BOOT = { version: d.version, may: d.may, demo: d.demo };
-    text = JSON.stringify([d.version, d.doc, d.devices]);
+    text = JSON.stringify([d.version, d.doc, d.devices, d.cables]);
   }
   function load(src) {
     return new Promise(function (ok, no) { var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { no(new Error('A part of this page did not load.')); }; document.head.appendChild(s); });

@@ -61,7 +61,7 @@
       (M.path(id).length ? '<button type="button" class="btn" data-act="show">Show on the map</button>' : '') + (/^a\d+$/.test(id) ? '<a class="btn" href="/monitor/device/' + id.slice(1) + '">History</a>' : '') + '</div>' + part('Known', bars(id)) + '<div id="sig">' + (told.id === id ? told.html : '') + '</div>';
     if (v && v.host) h += part('Runs on', '<div class="links">' + idButton(v.host) + '</div>');
     if (d && d.virt) { var l = M.vms.filter(function (x) { return x.host === id; }); h += part('Virtual machines: ' + l.length, l.length ? list(l) : ''); }
-    if (d) { var on = M.devices.filter(function (x) { return x.sw === id; }); if (on.length) h += part('Plugged into it: ' + on.length, list(on)); }
+    if (d) { var on = M.devices.filter(function (x) { return x.sw === id; }); var wires = window.SEED.cables.filter(function (c) { return c.a === id || c.b === id; }); h += part('Cables it told of: ' + wires.length, wires.map(function (c) { var me = c.a === id, to = me ? c.b : c.a, here = me ? c.a_port : c.b_port, there = me ? c.b_port : c.a_port; return '<div class="bar"><span>' + (here ? 'Port ' + esc(here) : 'Port not told') + '</span><b>' + esc(M.name(to)) + (there ? ', ' + esc(there) : '') + '</b></div>'; }).join('')); if (on.length) h += part('Plugged into it: ' + on.length, list(on)); }
     return h;
   }
   /* what plain answers tell, and what an account would add */

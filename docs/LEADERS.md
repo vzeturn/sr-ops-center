@@ -1,9 +1,9 @@
 # SR Ops Center beside leading network and security operations products
 
-Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 25 are there (4 tried only against simulators), 2 better, 29 missing.
+Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 29 are there (6 tried only against simulators), 2 better, 25 missing.
 Gap 1: security operations - no syslog, Windows events, CVE match, unknown-device alarm or MITRE ATT&CK mapping.
-Gap 2: on call - no timed escalation or schedules, and readings from devices raise no alarm.
-Gap 3: network depth - no LLDP/CDP links and no copies of device configurations.
+Gap 2: on call - no schedules and rotations: who is on duty this week is not known to the program.
+Gap 3: network depth - no copies of device configurations, no SNMP traps.
 Better: a whole area that goes silent is one fault before any dependency is entered, and a TV address shows the state without addresses, and without device names where you choose so.
 
 Notes: "Leaders" lists only what a maker's page, opened for this comparison, says; no entry means no claim. Order letters are steps of the plan: a editor and device list; b discovery, LLDP/CDP; c one cause, maintenance, on call, acknowledge; d do-now card; e history, forecasts; f configuration copies; g syslog, Windows events, unknown devices, CVE, cases, ATT&CK; h SSO, MFA, roles, action log, reports; "-" outside the plan or nothing to do. LogicMonitor documentation and the Auvik help centre could not be opened, so LogicMonitor is not compared and Auvik rests on one public product page.
@@ -30,7 +30,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 |---|---|---|---|---|---|---|
 | Scan an IP range and add ticked devices | SolarWinds [swdisc]; PRTG [pdisc]; Zabbix [zdisc] | have (simulator) | crates/monitor/src/find.rs; private ranges up to 1024; tried in tests and on single addresses, not yet on a whole network | high | b | S |
 | Scheduled rediscovery | SolarWinds [swdisc]; Zabbix [zdisc] | missing | find.rs: one look, started by a person | middle | b | S |
-| Links from LLDP/CDP, topology drawn by itself | Datadog [ddtopo] | missing | no LLDP/CDP reading in crates/connect | high | b | M |
+| Links from LLDP/CDP, topology drawn by itself | Datadog [ddtopo] | have (simulator) | crates/connect/src/make/snmp/near.rs, cable.rs; crates/plan/src/cables.rs draws the links; not yet on a real switch | high | b | - |
 
 ## Protocols and templates
 
@@ -50,8 +50,8 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Parent/child suppression | PRTG dependencies [pdep] | have | fault.rs: device and those behind it are one fault | high | c | - |
 | One fault for a whole area even when no dependency was entered | PRTG documents dependencies on a parent sensor [pdep] | better | fault.rs; TEST-CASES 4: area without entered order is one fault, so it works before anyone models it | high | c | - |
 | Maintenance windows, pause | Zabbix [zmaint] | have | crates/base/src/work.rs: planned ahead for many devices | high | c | - |
-| Repeating maintenance (daily, weekly, monthly) | Zabbix [zmaint] | missing | work.rs: one beginning and one end | middle | c | S |
-| Alarms from what is read on a device (toner, CPU, supply) | PRTG [pnot] | missing | readings are shown (crates/connect/src/desk/things.rs); no event reaches crates/alert | high | c | M |
+| Repeating maintenance (daily, weekly, monthly) | Zabbix [zmaint] | have | crates/base/src/work.rs: daily, weekly, monthly | middle | c | - |
+| Alarms from what is read on a device (toner, CPU, supply) | PRTG [pnot] | have (simulator) | crates/connect/src/worry.rs: one fault for each device that needs somebody; no limits set by the user yet | high | c | - |
 | SNMP traps received | Zabbix [ztrap] | missing | talk.rs only reads | middle | g | M |
 
 ## On call
@@ -60,7 +60,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 |---|---|---|---|---|---|---|
 | Notify by mail, Teams, Telegram, webhook, per level and building | PRTG [pnot] | have | crates/alert/src/send.rs, lib.rs | high | c | - |
 | Acknowledge an incident with who and when; pass on, notes | SolarWinds [swack]; PRTG [palarm] | have | crates/incidents/src/lib.rs take(), desk.rs | high | c | - |
-| Timed escalation and repeat until acknowledged | SolarWinds [swesc]; Zabbix [zesc]; Datadog [ddon] | missing | escalation is a button (incidents/src/desk.rs); alert tells once | high | c | M |
+| Timed escalation and repeat until acknowledged | SolarWinds [swesc]; Zabbix [zesc]; Datadog [ddon] | have | crates/alert/src/lib.rs decide(): a way that waits and tells only what nobody has taken, and tells again until then | high | c | - |
 | On-call schedules and rotations | Datadog [ddon] | missing | no schedule table | high | c | M |
 | Tickets in ServiceNow | - | have (simulator) | crates/alert/src/snow.rs; stand-in only | middle | c | S |
 

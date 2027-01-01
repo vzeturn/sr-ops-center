@@ -2,8 +2,12 @@
 //! First what has to be said is written down, then it is sent, so that nothing is lost while a server does not answer.
 
 mod desk;
+mod say;
 mod send;
 mod snow;
+#[cfg(test)]
+mod tests;
+mod ticket;
 
 use base::{
     DAY, Lang, MINUTE, Module, Result, SECOND, db,
@@ -12,13 +16,15 @@ use base::{
     rusqlite::{Connection, OptionalExtension, params},
     secret, serde_json, text,
 };
+use say::{Said, words};
 use send::{Config, Text};
 use std::collections::{BTreeMap, HashMap};
+use ticket::*;
 
 pub const MODULE: Module = Module {
     id: "alert",
     name: ("Cảnh báo", "Alerts"),
-    migrations: &[TABLES, TICKETS, OWN, SAID],
+    migrations: &[TABLES, TICKETS, OWN, SAID, UNTIL_TAKEN],
     wall: None,
     jobs: &[
         Job { name: "alert.read", every: 5 * SECOND, work: Work::Short(read) },
@@ -76,6 +82,18 @@ ALTER TABLE alert_fault ADD COLUMN back INTEGER NOT NULL DEFAULT 0;
 
 /// The own words of a fault that is not about devices that fell silent, as `{"what": [vi, en], "first": [vi, en]}`.
 const SAID: &str = "ALTER TABLE alert_fault ADD COLUMN said TEXT NOT NULL DEFAULT '';";
+
+/// `untaken`: this way is only used while nobody has taken the incident, so with a longer wait it is the next step.
+/// `again`: minutes after which it is said once more while nobody has taken it; 0 means never.
+const UNTIL_TAKEN: &str = "
+ALTER TABLE alert_way ADD COLUMN untaken INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alert_way ADD COLUMN again INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alert_fault ADD COLUMN taken INTEGER;
+ALTER TABLE alert_told ADD COLUMN at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE alert_told ADD COLUMN times INTEGER NOT NULL DEFAULT 1;
+";
+/// Nobody is reminded for ever.
+const TIMES: i64 = 12;
 
 /// Minutes that a fault has to last before anybody is told.
 const WAIT: (&str, i64) = ("alert.wait", 1);
@@ -165,8 +183,8 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
             grow(into, serde_json::from_str(&assets)?)?;
             // Who was told about one of them is not told again about both.
             db.execute(
-                "INSERT INTO alert_told(way,ref,stage) SELECT way,?1,stage FROM alert_told WHERE ref=?2
-                 ON CONFLICT(way,ref) DO UPDATE SET stage=MAX(stage,excluded.stage)",
+                "INSERT INTO alert_told(way,ref,stage,at,times) SELECT way,?1,stage,at,times FROM alert_told WHERE ref=?2
+                 ON CONFLICT(way,ref) DO UPDATE SET stage=MAX(stage,excluded.stage),at=MAX(at,excluded.at)",
                 params![into, e.reference],
             )?;
             db.execute("DELETE FROM alert_fault WHERE ref=?1", [&e.reference])?;
@@ -176,6 +194,9 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                 "UPDATE alert_fault SET ended=MAX(began,?2),aside=?3,back=?4 WHERE ref=?1",
                 params![e.reference, e.data["ended"].as_i64().unwrap_or(e.at), e.data["aside"].as_i64().unwrap_or(0), e.data["back"].as_i64().unwrap_or(0)],
             )?;
+        }
+        "incident.taken" => {
+            db.execute("UPDATE alert_fault SET taken=COALESCE(taken,?2) WHERE ref=?1", params![e.reference, e.at])?;
         }
         "incident.ticket" => ask(db, e)?,
         kind @ ("incident.note" | "incident.resolve") => {
@@ -242,6 +263,8 @@ fn ask(db: &Connection, e: &Event) -> Result<()> {
                 off: false,
                 wait: None,
                 sites: Vec::new(),
+                untaken: false,
+                again: 0,
             })
         })
         .optional()?;
@@ -261,7 +284,7 @@ fn ask(db: &Connection, e: &Event) -> Result<()> {
     let fault = faults(db, Some(&e.reference))?.pop();
     let (began, stage) = (fault.as_ref().map_or(e.data["began"].as_i64().unwrap_or(e.at), |f| f.began), fault.as_ref().map(Fault::stage));
     let (subject, body) = match &fault {
-        Some(f) => words(db, &w, f, if f.major { "major" } else { "began" })?,
+        Some(f) => words(db, e.at, &w, f, if f.major { "major" } else { "began" })?,
         None => {
             let (place, at) = (words_of("place"), clock(began));
             let began = w.lang.pick((&format!("Bắt đầu lúc {at}."), &format!("It began at {at}."))).to_string();
@@ -275,15 +298,15 @@ fn ask(db: &Connection, e: &Event) -> Result<()> {
     let level = e.data["severity"].as_i64().unwrap_or(3);
     queue(db, w.id, &Text { kind: "ticket".into(), subject, body, at: e.at, mark: Some(mark), level, ..Text::default() })?;
     if let Some(stage) = stage {
-        told(db, w.id, &e.reference, stage)?;
+        told(db, e.at, w.id, &e.reference, stage)?;
     }
     Ok(())
 }
 
-fn told(db: &Connection, way: i64, reference: &str, stage: i64) -> Result<()> {
+fn told(db: &Connection, now: i64, way: i64, reference: &str, stage: i64) -> Result<()> {
     db.execute(
-        "INSERT INTO alert_told(way,ref,stage) VALUES(?1,?2,?3) ON CONFLICT(way,ref) DO UPDATE SET stage=excluded.stage",
-        params![way, reference, stage],
+        "INSERT INTO alert_told(way,ref,stage,at) VALUES(?1,?2,?3,?4) ON CONFLICT(way,ref) DO UPDATE SET stage=excluded.stage,at=excluded.at,times=times+1",
+        params![way, reference, stage, now],
     )?;
     Ok(())
 }
@@ -304,40 +327,7 @@ struct Fault {
     back: i64,
     /// What happened and what to do first, for a fault that brings its own words.
     said: Option<Said>,
-}
-
-struct Said {
-    what: [String; 2],
-    first: [String; 2],
-}
-
-impl Said {
-    fn read(text: &str) -> Option<Said> {
-        let all: base::Value = base::serde_json::from_str(text).ok()?;
-        let both = |key: &str| Some([all[key][0].as_str()?.to_owned(), all[key][1].as_str()?.to_owned()]);
-        Some(Said { what: both("what")?, first: both("first").unwrap_or_default() })
-    }
-
-    /// Subject and text of a message about it.
-    fn words(&self, lang: Lang, f: &Fault, kind: &str, place: &str) -> (String, String) {
-        let (vi, i, began) = (lang == Lang::Vi, usize::from(lang != Lang::Vi), clock(f.began));
-        match (kind, f.ended) {
-            ("ended", Some(ended)) => {
-                let (until, took) = (clock(ended), lang.span(ended - f.began));
-                if vi {
-                    (format!("Dịch vụ đã chạy lại: {place}"), format!("Không được từ {began} đến {until}, tổng cộng {took}."))
-                } else {
-                    (format!("The service works again: {place}"), format!("It failed from {began} until {until}, {took} in total."))
-                }
-            }
-            ("aside", _) if vi => (format!("Ngừng theo dõi: {place}"), format!("Kiểm tra này đã được đổi, tắt hoặc xóa. Không được từ {began}.")),
-            ("aside", _) => (format!("No longer watched: {place}"), format!("The check was changed, switched off or removed. It failed since {began}.")),
-            _ => {
-                let since = if vi { format!("Bắt đầu lúc {began}.") } else { format!("It began at {began}.") };
-                (self.what[i].clone(), format!("{since} {}", self.first[i]))
-            }
-        }
-    }
+    taken: bool,
 }
 
 impl Fault {
@@ -373,6 +363,8 @@ struct Way {
     wait: Option<i64>,
     /// The buildings it is for. Empty: all.
     sites: Vec<i64>,
+    untaken: bool,
+    again: i64,
 }
 
 impl Way {
@@ -395,7 +387,7 @@ impl Way {
 fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
     Ok(db
         .prepare_cached(
-            "SELECT ref,began,place,major,everything,assets,ended,grew,aside,back,said FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref",
+            "SELECT ref,began,place,major,everything,assets,ended,grew,aside,back,said,taken IS NOT NULL FROM alert_fault WHERE ?1 IS NULL OR ref=?1 ORDER BY began,ref",
         )?
         .query_map([one], |r| {
             let assets: String = r.get(5)?;
@@ -411,6 +403,7 @@ fn faults(db: &Connection, one: Option<&str>) -> Result<Vec<Fault>> {
                 aside: r.get(8)?,
                 back: r.get(9)?,
                 said: Said::read(&r.get::<_, String>(10)?),
+                taken: r.get(11)?,
             })
         })?
         .collect::<Result<_, _>>()?)
@@ -428,7 +421,7 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
     let wait = db::setting_or(db, WAIT.0, WAIT.1)?;
     let known: Vec<i64> = db.prepare_cached("SELECT id FROM base_site")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let ways: Vec<Way> = db
-        .prepare_cached("SELECT id,lang,only_major,names,since,kind=?1,NOT active,wait,sites FROM alert_way WHERE active OR kind=?1 ORDER BY id")?
+        .prepare_cached("SELECT id,lang,only_major,names,since,kind=?1,NOT active,wait,sites,untaken,again FROM alert_way WHERE active OR kind=?1 ORDER BY id")?
         .query_map([SNOW], |r| {
             let sites: String = r.get(8)?;
             let mut sites: Vec<i64> = serde_json::from_str(&sites).unwrap_or_default();
@@ -444,6 +437,8 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 off: r.get(6)?,
                 wait: r.get(7)?,
                 sites,
+                untaken: r.get(9)?,
+                again: r.get(10)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -457,11 +452,13 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
     for w in &ways {
         let wait = w.wait.unwrap_or(wait) * MINUTE;
         for f in &faults {
-            let had: i64 = db
-                .prepare_cached("SELECT stage FROM alert_told WHERE way=?1 AND ref=?2")?
-                .query_row(params![w.id, f.key], |r| r.get(0))
+            let (had, at, times): (i64, i64, i64) = db
+                .prepare_cached("SELECT stage,at,times FROM alert_told WHERE way=?1 AND ref=?2")?
+                .query_row(params![w.id, f.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
                 .optional()?
-                .unwrap_or(0);
+                .unwrap_or((0, 0, 0));
+            // Told before there was a time to it: from now on.
+            let remind = !f.taken && w.again > 0 && times < TIMES && now - at >= w.again * MINUTE;
             let (stage, spared) = (f.stage(), !w.hears(f, &place));
             let kind = match f.ended {
                 Some(_) if had > 0 && !w.off => f.end(),
@@ -469,15 +466,17 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 Some(_) => continue,
                 // Nothing but the end is said by a way that is off, and only into a ticket.
                 None if w.off => continue,
+                None if had == 0 && w.untaken && f.taken => continue,
+                None if had >= stage && remind => "again",
                 None if had >= stage || (had == 0 && (spared || f.began.max(f.grew) < w.since || now - f.began < wait)) => continue,
                 None if f.major => "major",
                 None => "began",
             };
-            let (subject, body) = words(db, w, f, kind)?;
+            let (subject, body) = words(db, now, w, f, kind)?;
             let mark = if w.tickets { Some(mark(db, now, w.id, &f.key, f.began)?) } else { None };
             queue(db, w.id, &Text { kind: kind.into(), subject, body, at: now, mark, level: f.level(), ..Text::default() })?;
             if f.ended.is_none() {
-                told(db, w.id, &f.key, stage)?;
+                told(db, now, w.id, &f.key, stage)?;
             }
         }
     }
@@ -495,77 +494,6 @@ fn queue(db: &Connection, way: i64, t: &Text) -> Result<()> {
 
 fn clock(at: i64) -> String {
     text::local(at).format("%H:%M %d/%m/%Y").to_string()
-}
-
-/// So many devices are named at most.
-const NAMED: usize = 10;
-
-fn words(db: &Connection, w: &Way, f: &Fault, kind: &str) -> Result<(String, String)> {
-    let vi = w.lang == Lang::Vi;
-    let place = match (f.everything, vi) {
-        (true, true) => "toàn bộ mạng",
-        (true, false) => "the whole network",
-        _ => &f.place,
-    };
-    let devices = w.lang.count(f.assets.len() as i64, ("thiết bị", "device"));
-    let began = clock(f.began);
-    let (subject, mut body) = match &f.said {
-        Some(said) => said.words(w.lang, f, kind, place),
-        None => match (kind, f.ended) {
-            ("ended", Some(ended)) => {
-                let (until, took) = (clock(ended), w.lang.span(ended - f.began));
-                if vi {
-                    (format!("Đã có lại kết nối: {place}"), format!("Mất kết nối từ {began} đến {until}, tổng cộng {took}."))
-                } else {
-                    (format!("Connection is back: {place}"), format!("It was lost from {began} until {until}, {took} in total."))
-                }
-            }
-            ("aside", _) => {
-                let (n, back) = (w.lang.count(f.aside, ("thiết bị", "device")), w.lang.count(f.back, ("thiết bị", "device")));
-                match (vi, f.back == 0) {
-                    (true, true) => (
-                        format!("Ngừng theo dõi: {place}"),
-                        format!("{n} chưa trả lời lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
-                    ),
-                    (true, false) => (
-                        format!("Đã có lại một phần kết nối: {place}"),
-                        format!("{back} đã trả lời lại, {n} chưa (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì). Mất kết nối từ {began}."),
-                    ),
-                    (false, true) => (
-                        format!("No longer watched: {place}"),
-                        format!("{n} did not answer again (paused, taken out, given another address or in maintenance). The loss began at {began}."),
-                    ),
-                    (false, false) => (
-                        format!("Connection is partly back: {place}"),
-                        format!(
-                            "Answering again: {back}. Not yet: {n} (paused, taken out, given another address or in maintenance). The loss began at {began}."
-                        ),
-                    ),
-                }
-            }
-            ("major", _) if vi => (format!("Sự cố lớn: {place}"), format!("{devices} không trả lời. Bắt đầu lúc {began}.")),
-            ("major", _) => (format!("Major fault: {place}"), format!("No answer from {devices}. It began at {began}.")),
-            _ if vi => (format!("Mất kết nối: {place}"), format!("{devices} không trả lời. Bắt đầu lúc {began}.")),
-            _ => (format!("Connection lost: {place}"), format!("No answer from {devices}. It began at {began}.")),
-        },
-    };
-    if w.names && !matches!(kind, "ended" | "aside") && !f.assets.is_empty() {
-        let mut ask = db.prepare_cached("SELECT name FROM base_asset WHERE id=?1")?;
-        let named = f
-            .assets
-            .iter()
-            .take(NAMED)
-            .filter_map(|id| ask.query_row([id], |r| r.get::<_, String>(0)).optional().transpose())
-            .collect::<Result<Vec<_>, _>>()?;
-        body += &format!("\n{}", named.join(", "));
-        if let more @ 1.. = f.assets.len().saturating_sub(NAMED) {
-            body += &if vi { format!(" và {more} thiết bị khác") } else { format!(" and {more} more") };
-        }
-    }
-    if let Some(site) = db::setting(db, SITE)?.filter(|s| !s.is_empty()) {
-        body += &format!("\n{site}");
-    }
-    Ok((subject, body))
 }
 
 /// With more than this many waiting for one way, one message says it all.
@@ -719,233 +647,6 @@ fn deliver(db: &mut Connection, now: i64, send: Send) -> Result<()> {
         }
         Ok(())
     })
-}
-
-/// Does what is due with tickets. Each of them waits on its own; all wait only while ServiceNow does not answer or not take the
-/// account.
-fn tickets(db: &mut Connection, now: i64, send: Send) -> Result<()> {
-    tidy(db, now)?;
-    let begun = std::time::Instant::now();
-    let clock = || now + i64::try_from(begun.elapsed().as_millis()).unwrap_or(0);
-    type Snow = (i64, Vec<u8>, i64, i64);
-    let way: Option<Snow> = db
-        .query_row("SELECT id,config,tries,next FROM alert_way WHERE kind=?1 AND active", [SNOW], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .optional()?;
-    let Some((way, config, tries, _)) = way.filter(|w| !waits_for(w.3, now)) else { return Ok(()) };
-    // What each ticket waits for, in its order. Those come first that were tried least.
-    type Waits = Vec<(i64, i64, i64, Text)>;
-    let mut waits: BTreeMap<Option<String>, Waits> = BTreeMap::new();
-    let mut ask = db.prepare_cached(
-        "SELECT id,tries,next,kind,subject,body,made,mark,level FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL ORDER BY id",
-    )?;
-    let mut rows = ask.query([way])?;
-    while let Some(r) = rows.next()? {
-        let text = Text { kind: r.get(3)?, subject: r.get(4)?, body: r.get(5)?, at: r.get(6)?, mark: r.get(7)?, level: r.get(8)?, ..Text::default() };
-        waits.entry(text.mark.clone()).or_default().push((r.get(0)?, r.get(1)?, r.get(2)?, text));
-    }
-    drop(rows);
-    drop(ask);
-    let mut due: Vec<_> = waits.into_values().filter(|all| !waits_for(all[0].2, now)).collect();
-    if due.is_empty() {
-        return Ok(());
-    }
-    due.sort_by_key(|all| (all[0].1, all[0].0));
-    // Written down before anything goes out, as with the other ways.
-    let hold = |db: &Connection, tries: i64, next: i64| db.execute("UPDATE alert_way SET tries=?2,next=?3 WHERE id=?1", params![way, tries, next]);
-    hold(db, tries + 1, now + pause(tries + 1))?;
-    let proxy = db::setting(db, PROXY)?.unwrap_or_default();
-    let config = open(&config);
-    let mut held = None;
-    for (message, tries, _, mut t) in due.into_iter().flatten().take(TICKETS_AT_ONCE) {
-        if clock() - now > ROUND {
-            break;
-        }
-        if held.is_some() && held == t.mark {
-            continue;
-        }
-        t.known = db.query_row("SELECT id FROM alert_ticket WHERE mark=?1 AND id<>''", [&t.mark], |r| r.get(0)).optional()?;
-        match (&t.mark, &t.known, t.kind.as_str()) {
-            (Some(mark), None, "began" | "major" | "ticket") => t.make = may_make(db, way, mark, clock())?,
-            (Some(mark), None, "found") => t.make = must_have_come(db, mark, clock())?,
-            _ => {}
-        }
-        let sent = config.as_ref().map_err(|e| base::anyhow!("{e:#}")).and_then(|c| send(SNOW, c, &proxy, &t));
-        let at = clock();
-        let tx = db.unchecked_transaction()?;
-        let stuck = sent.as_ref().err().map(|e| e.downcast_ref::<snow::Stuck>().map(|s| s.unsure));
-        if t.make && t.kind != "found" {
-            // Without an answer the time counts from now on: it may have been asked just before.
-            tx.execute("UPDATE alert_ticket SET asked=?2 WHERE mark=?1", params![t.mark, (stuck == Some(Some(true))).then_some(at)])?;
-        }
-        match sent {
-            Ok(Sent { note, ticket, .. }) => {
-                if let (Some(mark), Some(ticket)) = (&t.mark, ticket) {
-                    seen(&tx, now, mark, &ticket)?;
-                }
-                tx.execute("UPDATE alert_message SET sent=?2,why=?3 WHERE id=?1", params![message, now, note])?;
-            }
-            Err(e) => {
-                let unsure = stuck == Some(Some(true));
-                let next = if stuck == Some(None) { now } else { at + if unsure { LOOK_AGAIN } else { pause(tries + 1) } };
-                // Not found, and without a mark that proves nothing: a person has to look.
-                let nobody_knows =
-                    unsure && t.mark.as_deref().map_or(Ok(false), |mark| Ok::<_, base::Error>(must_have_come(&tx, mark, at)? && !kept(&tx, mark)?))?;
-                let why = if nobody_knows { snow::NOT_KNOWN.to_string() } else { format!("{e:#}") };
-                tx.execute(
-                    "UPDATE alert_message SET tries=tries+1,why=?2,next=?3,given_up=?4 WHERE id=?1",
-                    params![message, why, next, nobody_knows.then_some(now)],
-                )?;
-                if nobody_knows
-                    && let Some(reference) = tx.query_row("SELECT ref FROM alert_ticket WHERE mark=?1", [&t.mark], |r| r.get::<_, Option<String>>(0))?
-                {
-                    db::event(&tx, now, "ticket.unsure", &reference, &json!({}))?;
-                }
-            }
-        }
-        if stuck != Some(None) {
-            hold(&tx, 0, 0)?;
-        }
-        tx.commit()?;
-        match stuck {
-            None => {}
-            Some(None) => break,
-            Some(Some(_)) => held = t.mark,
-        }
-    }
-    Ok(())
-}
-
-/// Whether the newest ticket came back with its mark, if there is one.
-fn newest_kept(db: &Connection, way: i64) -> Result<Option<bool>> {
-    let newest = "SELECT kept FROM alert_ticket WHERE way=?1 AND number<>'' ORDER BY made DESC,mark LIMIT 1";
-    Ok(db.query_row(newest, [way], |r| r.get(0)).optional()?)
-}
-
-/// Switches a way on or off. Nobody hears later about what happened while it was off, only the end is written into the tickets
-/// that are there.
-fn turn(db: &Connection, now: i64, way: i64, on: bool) -> Result<()> {
-    db.execute("UPDATE alert_way SET active=?2,tries=0,next=0,since=CASE WHEN ?2 THEN ?3 ELSE since END WHERE id=?1", params![way, on, now])?;
-    // One that ServiceNow may have made without saying so is still looked for, but not made any more.
-    db.execute(
-        "UPDATE alert_message SET kind='found' WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND kind IN ('began','major','ticket')
-           AND mark IN (SELECT mark FROM alert_ticket WHERE asked IS NOT NULL AND number='')",
-        [way],
-    )?;
-    db.execute(
-        "DELETE FROM alert_message WHERE way=?1 AND sent IS NULL AND given_up IS NULL AND NOT (mark IS NOT NULL AND kind IN ('ended','aside','joined','note','resolve','found'))",
-        [way],
-    )?;
-    db.execute("UPDATE alert_message SET tries=0,next=?2 WHERE way=?1 AND sent IS NULL AND given_up IS NULL", params![way, now])?;
-    db.execute(
-        "DELETE FROM alert_told WHERE way=?1 AND NOT EXISTS(SELECT 1 FROM alert_ticket t WHERE t.way=?1 AND t.ref=alert_told.ref AND (t.number<>'' OR t.asked IS NOT NULL))",
-        [way],
-    )?;
-    Ok(())
-}
-
-/// The tickets of a way that is removed stay in ServiceNow, and nothing is written into them any more.
-fn forget_tickets(db: &Connection, now: i64, way: i64) -> Result<()> {
-    let all = db
-        .prepare_cached("SELECT ref FROM alert_ticket WHERE way=?1 AND ref IS NOT NULL")?
-        .query_map([way], |r| r.get::<_, String>(0))?
-        .collect::<Result<Vec<_>, _>>()?;
-    for reference in all {
-        db::event(db, now, "ticket.gone", &reference, &json!({}))?;
-    }
-    Ok(())
-}
-
-/// Whether a ticket that was asked for without an answer must be in ServiceNow by now, if it was made.
-fn must_have_come(db: &Connection, mark: &str, at: i64) -> Result<bool> {
-    let asked: Option<i64> = db.query_row("SELECT asked FROM alert_ticket WHERE mark=?1", [mark], |r| r.get(0)).optional()?.flatten();
-    Ok(asked.is_none_or(|asked| asked <= at - MAY_COME))
-}
-
-/// Whether this ticket carries its mark, or would if it was made.
-fn kept(db: &Connection, mark: &str) -> Result<bool> {
-    Ok(db.query_row("SELECT kept FROM alert_ticket WHERE mark=?1", [mark], |r| r.get(0)).optional()?.unwrap_or(false))
-}
-
-/// Whether the ticket may be made now if it is not found, and writes down that it is asked for: a stop in between tells nobody
-/// how it ended. After such an end it may only be made again when the first one must have come by now and would have been found:
-/// that is only known when the ticket before it came back with its mark.
-fn may_make(db: &Connection, way: i64, mark: &str, at: i64) -> Result<bool> {
-    // The clock may have been ahead.
-    db.execute("UPDATE alert_ticket SET asked=?2 WHERE mark=?1 AND asked>?2", params![mark, at])?;
-    let proven = newest_kept(db, way)? == Some(true);
-    Ok(db.execute(
-        "UPDATE alert_ticket SET asked=?2,kept=?4 WHERE mark=?1 AND (asked IS NULL OR asked<=?3 AND kept)",
-        params![mark, at, at - MAY_COME, proven],
-    )? > 0)
-}
-
-/// Writes down how a ticket is. Others hear of it only when something changed.
-fn seen(db: &Connection, now: i64, mark: &str, t: &snow::Ticket) -> Result<()> {
-    db.execute("UPDATE alert_ticket SET id=?2,kept=?3 WHERE mark=?1", params![mark, t.id, t.mark == mark])?;
-    let changed = db.execute(
-        "UPDATE alert_ticket SET number=?2,link=?3,state=?4,who=?5,closed=?6 WHERE mark=?1 AND (number,link,state,who,closed)<>(?2,?3,?4,?5,?6)",
-        params![mark, t.number, t.link, t.state, t.who, t.closed],
-    )?;
-    if changed > 0 { tell_number(db, now, mark) } else { Ok(()) }
-}
-
-/// Says to the other modules how the ticket is, once it has a number.
-fn tell_number(db: &Connection, now: i64, mark: &str) -> Result<()> {
-    let known = db
-        .query_row("SELECT ref,number,link,state,who,closed FROM alert_ticket WHERE mark=?1 AND ref IS NOT NULL AND number<>''", [mark], |r| {
-            let part = |n| r.get::<_, String>(n);
-            Ok((part(0)?, json!({"number": part(1)?, "link": part(2)?, "state": part(3)?, "who": part(4)?, "closed": r.get::<_, bool>(5)?})))
-        })
-        .optional()?;
-    if let Some((reference, how)) = known {
-        db::event(db, now, "ticket.seen", &reference, &how)?;
-    }
-    Ok(())
-}
-
-type Read = fn(&Config, &str, &[String]) -> Result<Vec<snow::Ticket>>;
-
-/// Asks how the tickets are that are not closed yet.
-fn look(db: &mut Connection, now: i64, read: Read) -> Result<()> {
-    let way: Option<(i64, Vec<u8>, i64, i64)> = db
-        .query_row("SELECT id,config,tries,next FROM alert_way WHERE kind=?1 AND active", [SNOW], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
-        .optional()?;
-    // Asking about tickets waits as well while nothing goes through: ServiceNow locks an account that tries again and again.
-    let Some((way, config, tries, next)) = way.filter(|w| !waits_for(w.3, now)) else { return Ok(()) };
-    let open_ones: Vec<(String, String)> = db
-        .prepare_cached(
-            "SELECT id,mark FROM alert_ticket WHERE way=?1 AND ref IS NOT NULL AND number<>'' AND NOT closed AND made>?2 ORDER BY made DESC LIMIT 200",
-        )?
-        .query_map([way, now - KEEP], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-    if open_ones.is_empty() {
-        return Ok(());
-    }
-    let ids: Vec<String> = open_ones.iter().map(|(id, _)| id.clone()).collect();
-    let proxy = db::setting(db, PROXY)?.unwrap_or_default();
-    let all = open(&config).and_then(|c| read(&c, &proxy, &ids));
-    let tx = db.transaction_with_behavior(base::rusqlite::TransactionBehavior::Immediate)?;
-    let why = match all {
-        Ok(all) => {
-            for t in &all {
-                for (_, mark) in open_ones.iter().filter(|(id, _)| *id == t.id) {
-                    seen(&tx, now, mark, t)?;
-                }
-            }
-            None
-        }
-        Err(e) => Some(format!("{e:#}")),
-    };
-    let hold = match &why {
-        None => Some((0, 0)),
-        Some(why) => snow::leave_it_alone(why).then(|| (tries + 1, now + pause(tries + 1))),
-    };
-    if let Some((more, until)) = hold {
-        // Not when somebody put it right meanwhile.
-        tx.execute("UPDATE alert_way SET tries=?4,next=?5 WHERE id=?1 AND tries=?2 AND next=?3", params![way, tries, next, more, until])?;
-    }
-    tx.execute("UPDATE alert_way SET unread=?2 WHERE id=?1 AND unread IS NOT ?2", params![way, why])?;
-    Ok(tx.commit()?)
 }
 
 /// What was typed in for a way, or that this server cannot read it.

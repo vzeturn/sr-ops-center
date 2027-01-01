@@ -106,11 +106,19 @@ pub fn answer(v: &Ctx, on: &dyn Fn(&str) -> bool) -> Result<Value> {
         }
         alarms.push(Value::Object(alarm));
     }
+    if on("connect") {
+        // It answers, but it says itself that something is wrong or soon will be.
+        for id in connect::needs_a_look(v.db, v.now)? {
+            if matches!(words.get(&id), None | Some(&"ok")) {
+                words.insert(id, "warn");
+            }
+        }
+    }
     for case in if on("incidents") { incidents::open(v.db)? } else { vec![] } {
         let Some((id, d)) = case.devices.iter().find_map(|id| by.get(format!("a{id}").as_str()).map(|d| (*id, *d))) else { continue };
         let sev = if case.level > 3 { "warn" } else { "crit" };
         for device in &case.devices {
-            if matches!(words.get(device), None | Some(&"ok")) {
+            if matches!(words.get(device), None | Some(&"ok" | &"warn")) {
                 words.insert(*device, if case.taken_by.is_some() { "ack" } else { sev });
             }
         }

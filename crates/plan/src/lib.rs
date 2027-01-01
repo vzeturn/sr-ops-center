@@ -1,5 +1,6 @@
 //! The plan of the buildings: where everything stands, with versions, and the live state the map draws.
 
+mod cables;
 mod desk;
 mod devices;
 mod doc;

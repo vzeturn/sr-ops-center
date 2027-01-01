@@ -209,3 +209,41 @@ fn access_points_of_a_controller_stand_one_by_one() {
     round(&mut db, now, true).unwrap();
     assert_eq!(one::<String>(&db, states), calm);
 }
+
+#[test]
+fn a_switch_tells_who_is_at_the_other_end_of_its_cables() {
+    let mut says = device(
+        9,
+        "SW-CORE",
+        &[
+            ("2.1.31.1.1.1.1.7", T("Gi1/0/7")),
+            ("4.1.9.9.23.1.2.1.1.3.7.1", N(1)),
+            ("4.1.9.9.23.1.2.1.1.6.7.1", T("PHONE-7")),
+            ("4.1.9.9.23.1.2.1.1.7.7.1", T("Port 1")),
+        ],
+    );
+    let mut lldp = |more: &[u64], body: Vec<u8>| says.insert([&[1, 0, 8802, 1, 1, 2, 1][..], more].concat(), body);
+    let text = |t: &str| tlv(4, t.as_bytes());
+    lldp(&[3, 1, 0], int(2, 4));
+    lldp(&[3, 2, 0], tlv(4, &[2, 0, 0, 0, 0, 1]));
+    lldp(&[3, 7, 1, 2, 24], int(2, 5));
+    lldp(&[3, 7, 1, 3, 24], text("Gi1/0/24"));
+    lldp(&[4, 1, 1, 4, 0, 24, 1], int(2, 4));
+    lldp(&[4, 1, 1, 5, 0, 24, 1], tlv(4, &[2, 0, 0, 0, 0, 0xfe]));
+    lldp(&[4, 1, 1, 6, 0, 24, 1], int(2, 3));
+    lldp(&[4, 1, 1, 7, 0, 24, 1], tlv(4, &[2, 0, 0, 0, 0, 0xff]));
+    lldp(&[4, 1, 1, 8, 0, 24, 1], text("uplink"));
+    lldp(&[4, 1, 1, 9, 0, 24, 1], text("sw-2.example.org"));
+    lldp(&[4, 2, 1, 3, 0, 24, 1, 1, 4, 192, 0, 2, 3], int(2, 2));
+    let it = Agent::start("sample-word", says);
+    let (mut db, now) = (for_test(&[MODULE]), 1_800_000_000_000);
+    save(&db, now, "snmp", &format!("127.0.0.1:{}", it.port));
+    round(&mut db, now, true).unwrap();
+    let told: Vec<_> = crate::cables(&db).unwrap().into_iter().map(|c| (c.from.name, c.from.port, c.to.name, c.to.address, c.to.port, c.by)).collect();
+    let want = |a: [&str; 6]| a.map(String::from).into();
+    assert_eq!(
+        told,
+        [want(["SW-CORE", "Gi1/0/24", "sw-2.example.org", "192.0.2.3", "uplink", "LLDP"]), want(["SW-CORE", "Gi1/0/7", "PHONE-7", "", "Port 1", "CDP"])]
+    );
+    assert_eq!(one::<String>(&db, "SELECT json_extract(detail,'$.mac') FROM connect_thing"), "02:00:00:00:00:01");
+}

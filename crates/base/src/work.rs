@@ -12,6 +12,7 @@ use crate::{
     text::{self, fold},
     user::Role,
 };
+use chrono::Datelike;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::collections::{BTreeSet, HashSet};
 
@@ -20,6 +21,7 @@ pub const JOB: job::Job = job::Job { name: "base.work", every: 20 * SECOND, work
 /// So long before the beginning the devices get to know the time. More than two rounds of the job, so that it is never late.
 const AHEAD: i64 = MINUTE;
 const LONGEST: i64 = 60 * DAY;
+const EVERY: [&str; 4] = ["", "day", "week", "month"];
 
 const PLANNED: i64 = 0;
 const BEGUN: i64 = 1;
@@ -33,16 +35,18 @@ struct Work {
     by: String,
     state: i64,
     devices: i64,
+    /// "" once, or "day", "week", "month".
+    every: String,
 }
 
 fn load(db: &Connection, which: &str, values: impl rusqlite::Params) -> Result<Vec<Work>> {
     Ok(db
         .prepare_cached(&format!(
-            "SELECT w.id,w.title,w.began,w.until,w.by,w.state,(SELECT COUNT(*) FROM base_work_asset x JOIN base_asset a ON a.id=x.asset AND a.removed IS NULL WHERE x.work=w.id)
+            "SELECT w.id,w.title,w.began,w.until,w.by,w.state,(SELECT COUNT(*) FROM base_work_asset x JOIN base_asset a ON a.id=x.asset AND a.removed IS NULL WHERE x.work=w.id),w.every
              FROM base_work w WHERE {which}"
         ))?
         .query_map(values, |r| {
-            Ok(Work { id: r.get(0)?, title: r.get(1)?, began: r.get(2)?, until: r.get(3)?, by: r.get(4)?, state: r.get(5)?, devices: r.get(6)? })
+            Ok(Work { id: r.get(0)?, title: r.get(1)?, began: r.get(2)?, until: r.get(3)?, by: r.get(4)?, state: r.get(5)?, devices: r.get(6)?, every: r.get(7)? })
         })?
         .collect::<rusqlite::Result<_>>()?)
 }
@@ -71,8 +75,49 @@ fn give(db: &Connection, now: i64) -> Result<()> {
             )?;
         }
         db.execute("UPDATE base_work SET state=?2 WHERE id=?1", [w.id, BEGUN])?;
+        follow(db, &w, now)?;
     }
     Ok(())
+}
+
+/// The same hour by the clock of the server, one day, week or month later.
+fn later(at: i64, every: &str) -> Option<i64> {
+    let at = text::local(at).naive_local();
+    let then = match every {
+        "day" => at.checked_add_days(chrono::Days::new(1)),
+        "week" => at.checked_add_days(chrono::Days::new(7)),
+        "month" => at.checked_add_months(chrono::Months::new(1)),
+        _ => None,
+    }?;
+    text::parse_local(&then.format("%Y-%m-%dT%H:%M:%S").to_string())
+}
+
+/// Plans the next time of maintenance that comes again. Times that went by while nothing ran are left out.
+fn follow(db: &Connection, w: &Work, now: i64) -> Result<()> {
+    let (mut from, mut until) = (w.began, w.until);
+    while until == w.until || until <= now {
+        let (Some(a), Some(b)) = (later(from, &w.every), later(until, &w.every)) else { return Ok(()) };
+        (from, until) = (a, b);
+    }
+    db.execute("INSERT INTO base_work(title,began,until,by,made,every) VALUES(?1,?2,?3,?4,?5,?6)", params![w.title, from, until, w.by, now, w.every])?;
+    let next = db.last_insert_rowid();
+    db.execute(
+        "INSERT INTO base_work_asset(work,asset) SELECT ?2,x.asset FROM base_work_asset x JOIN base_asset a ON a.id=x.asset AND a.removed IS NULL WHERE x.work=?1",
+        [w.id, next],
+    )?;
+    if db.changes() == 0 {
+        db.execute("DELETE FROM base_work WHERE id=?1", [next])?;
+    }
+    Ok(())
+}
+
+fn rhythm(v: &Visit, every: &str) -> String {
+    match every {
+        "day" => say!(v, "Mỗi ngày", "Every day"),
+        "week" => say!(v, "Mỗi tuần", "Every week"),
+        "month" => say!(v, "Mỗi tháng", "Every month"),
+        _ => say!(v, "Một lần", "Once"),
+    }
 }
 
 /// The latest end of the plans that are on for the device of the row, the plan ?3 left out.
@@ -155,7 +200,14 @@ pub fn page(v: &Visit) -> Result<Answer> {
             let n = w.devices;
             row(&[
                 state(v, w).html(),
-                two(link(&format!("/base/work/{}", w.id), &w.title), &say!(v, "{n} thiết bị", "{n} devices")),
+                two(
+                    link(&format!("/base/work/{}", w.id), &w.title),
+                    &[
+                        say!(v, "{n} thiết bị", "{n} devices"),
+                        if w.every.is_empty() { String::new() } else { format!(", {}", rhythm(v, &w.every).to_lowercase()) },
+                    ]
+                    .concat(),
+                ),
                 plain(&moment(v, w.began)),
                 plain(&moment(v, w.until)),
                 plain(&w.by),
@@ -192,7 +244,7 @@ fn devices_of(db: &Connection, work: i64) -> Result<Vec<(i64, String)>> {
 
 fn one(v: &Visit, id: i64) -> Result<Answer> {
     let Some(w) = load(v.db, "w.id=?1", [id])?.pop() else { return Ok(Answer::Missing) };
-    let (from, until, by, n) = (moment(v, w.began), moment(v, w.until), &w.by, w.devices);
+    let (from, until, by, n, rhythm) = (moment(v, w.began), moment(v, w.until), &w.by, w.devices, rhythm(v, &w.every));
     let list: Html = devices_of(v.db, id)?.iter().map(|(id, name)| html!("<li>{}</li>", link(&format!("/base/device/{id}"), name))).collect();
     let mut right = Html::new();
     if v.may(Role::Operator) && w.state != CALLED_OFF && w.until > v.now {
@@ -202,15 +254,33 @@ fn one(v: &Visit, id: i64) -> Result<Answer> {
         } else {
             say!(v, "Hủy kế hoạch bảo trì này?", "Call this maintenance off?")
         };
-        let text = if on { say!(v, "Kết thúc ngay", "End it now") } else { say!(v, "Hủy kế hoạch", "Call it off") };
+        let again = !on && w.state == PLANNED && !w.every.is_empty();
+        let text = if on {
+            say!(v, "Kết thúc ngay", "End it now")
+        } else if again {
+            say!(v, "Bỏ lần này", "Skip this time")
+        } else {
+            say!(v, "Hủy kế hoạch", "Call it off")
+        };
         right = html!("<form method=\"post\" action=\"/base/work-end\" data-ask=\"{}\">{}{}</form>", ask, hidden("id", id), button(&text, false));
+        if again {
+            let ask = say!(v, "Hủy lần này và mọi lần sau?", "Call off this time and all that follow?");
+            let text = say!(v, "Hủy tất cả", "Stop repeating");
+            right.push(html!(
+                "<form method=\"post\" action=\"/base/work-end\" data-ask=\"{}\">{}{}{}</form>",
+                ask,
+                hidden("id", id),
+                hidden("all", 1),
+                button(&text, false)
+            ));
+        }
         if w.state == PLANNED {
             right.push(link_button(&format!("/base/work-edit/{id}"), &say!(v, "Sửa", "Change")));
         }
     }
     Ok(Answer::Page(Page {
         mark: state(v, &w).html(),
-        sub: plain(&say!(v, "Từ {from} đến {until}, do {by} lập", "From {from} until {until}, planned by {by}")),
+        sub: plain(&say!(v, "{rhythm}, từ {from} đến {until}, do {by} lập", "{rhythm}, from {from} until {until}, planned by {by}")),
         title: w.title,
         right,
         body: card(&say!(v, "{n} thiết bị", "{n} devices"), html!("<ul class=\"side\">{}</ul>", list)),
@@ -277,7 +347,7 @@ pub fn edit(v: &Visit) -> Result<Answer> {
         html!("<div><label for=\"{}\">{}</label><input type=\"datetime-local\" id=\"{}\" name=\"{}\" value=\"{}\" required></div>", name, label, name, name, at)
     };
     let fields = html!(
-        "{}{}<div class=\"inline\">{}{}</div><h3>{}</h3>{}<div class=\"row\">{}{}</div>",
+        "{}{}<div class=\"inline\">{}{}<div>{}</div></div><h3>{}</h3>{}<div class=\"row\">{}{}</div>",
         old.as_ref().map(|w| hidden("id", w.id)),
         field(
             "title",
@@ -287,6 +357,12 @@ pub fn edit(v: &Visit) -> Result<Answer> {
         ),
         time("from", say!(v, "Từ", "From"), from),
         time("until", say!(v, "Đến", "Until"), until),
+        choice(
+            "every",
+            &say!(v, "Lặp lại", "Repeats"),
+            old.as_ref().map_or("", |w| &w.every),
+            EVERY.map(|e| (e.to_string(), rhythm(v, e))).iter().map(|(e, t)| (e.clone(), t.as_str()))
+        ),
         say!(v, "Thiết bị nào", "Which devices"),
         if areas.is_empty() { html!("<p class=\"sub\">{}</p>", say!(v, "Chưa có thiết bị nào.", "No device yet.")) } else { areas },
         link_button(&old.as_ref().map_or("/base/work".into(), |w| format!("/base/work/{}", w.id)), &say!(v, "Bỏ qua", "Cancel")),
@@ -320,6 +396,22 @@ pub fn save(v: &Visit) -> Result<Done> {
             "Maintenance lasts at most 60 days. For longer, pause the devices.",
         ));
     }
+    let every = v.sent.get("every");
+    if !EVERY.contains(&every) {
+        return Err(refuse("Không có cách lặp lại này.", "There is no such repetition."));
+    }
+    if later(from, every).is_some_and(|next| next < until) {
+        return Err(refuse(
+            "Lần sau bắt đầu trước khi lần này xong. Hãy rút ngắn hoặc lặp lại thưa hơn.",
+            "The next time would begin before this one is over. Make it shorter or repeat it less often.",
+        ));
+    }
+    if every == "month" && text::local(from).day() > 28 {
+        return Err(refuse(
+            "Lặp lại mỗi tháng thì chọn ngày từ 1 đến 28, vì không phải tháng nào cũng có ngày sau đó.",
+            "For every month choose a day from 1 to 28: not every month has the days after it.",
+        ));
+    }
     let mut chosen: BTreeSet<i64> = BTreeSet::new();
     for (name, sql) in
         [("asset", "SELECT id FROM base_asset WHERE id=?1 AND removed IS NULL"), ("zone", "SELECT id FROM base_asset WHERE zone=?1 AND removed IS NULL")]
@@ -333,11 +425,14 @@ pub fn save(v: &Visit) -> Result<Done> {
         return Err(refuse("Hãy chọn ít nhất một thiết bị.", "Choose at least one device."));
     }
     let id = if v.sent.get("id").is_empty() {
-        v.db.execute("INSERT INTO base_work(title,began,until,by,made) VALUES(?1,?2,?3,?4,?5)", params![title, from, until, v.who.name, v.now])?;
+        v.db.execute(
+            "INSERT INTO base_work(title,began,until,by,made,every) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![title, from, until, v.who.name, v.now, every],
+        )?;
         v.db.last_insert_rowid()
     } else {
         let id = v.number("id")?;
-        if v.db.execute("UPDATE base_work SET title=?2,began=?3,until=?4 WHERE id=?1 AND state=0", params![id, title, from, until])? == 0 {
+        if v.db.execute("UPDATE base_work SET title=?2,began=?3,until=?4,every=?5 WHERE id=?1 AND state=0", params![id, title, from, until, every])? == 0 {
             return Err(refuse(
                 "Bảo trì này đã bắt đầu hoặc đã hủy nên không sửa được nữa.",
                 "This maintenance has begun or was called off; it cannot be changed any more.",
@@ -353,7 +448,7 @@ pub fn save(v: &Visit) -> Result<Done> {
     // One that begins now does not wait for the service.
     give(v.db, v.now)?;
     let time = |t: i64| text::local(t).format("%d/%m/%Y %H:%M").to_string();
-    let detail = format!("{title}: {} → {}, {}", time(from), time(until), chosen.len());
+    let detail = format!("{title}: {} → {}, {}{}{every}", time(from), time(until), chosen.len(), if every.is_empty() { "" } else { ", every " });
     db::audit(v.db, v.now, &v.who.name, "work.plan", &format!("work:{id}"), &detail)?;
     Ok(Done::Go(format!("/base/work/{id}")))
 }
@@ -370,8 +465,12 @@ pub fn end(v: &Visit) -> Result<Done> {
         v.db.execute("UPDATE base_work SET until=?2,state=1 WHERE id=?1", [id, v.now])?;
     } else {
         v.db.execute("UPDATE base_work SET state=?2 WHERE id=?1", [id, CALLED_OFF])?;
+        if w.state == PLANNED && v.sent.get("all").is_empty() {
+            follow(v.db, &w, v.now)?;
+        }
     }
-    db::audit(v.db, v.now, &v.who.name, "work.end", &format!("work:{id}"), &w.title)?;
+    let all = if v.sent.get("all").is_empty() { "" } else { ", all" };
+    db::audit(v.db, v.now, &v.who.name, "work.end", &format!("work:{id}"), &format!("{}{all}", w.title))?;
     Ok(Done::Go(format!("/base/work/{id}")))
 }
 
@@ -410,3 +509,6 @@ pub fn pause(v: &Visit) -> Result<Done> {
     }
     Ok(Done::Go(format!("/base/device/{id}")))
 }
+
+#[cfg(test)]
+mod tests;

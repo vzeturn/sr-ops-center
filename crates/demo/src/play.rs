@@ -292,7 +292,7 @@ impl Play {
         let wave = |from: f64, width: f64| from + width * (1.0 + ((now / 1000 + d.id * 977) as f64 / 400.0).sin()) / 2.0;
         let (kind, model, detail) = match d.kind.as_str() {
             "Access point" => ("ap", "Wi-Fi 6 access point", self.radios(d, off, wave(4.0, 26.0))),
-            "Switch" => ("switch", "48 ports, PoE", ports(d.id, off)),
+            "Switch" => ("switch", "48 ports, PoE", self.cables(d, ports(d.id, off))),
             "Printer" => ("printer", "Colour laser printer", printer(d, says)),
             "Label printer" => ("printer", "Label printer", printer(d, says)),
             "UPS" => ("ups", "3000 VA", ups(says, wave(28.0, 16.0))),
@@ -314,6 +314,14 @@ impl Play {
             newer: d.id % 9 == 0,
             detail: Some(detail),
         }
+    }
+
+    /// Each switch tells what hangs on it.
+    fn cables(&self, d: &Device, mut detail: Value) -> Value {
+        let on = self.devices.iter().filter(|x| self.behind.get(&x.id) == Some(&Some(d.id)));
+        let near = (1..).zip(on).map(|(n, x)| json!({"port": n.to_string(), "name": x.name, "far": if x.kind == "Switch" { "48" } else { "" }, "mac": "", "address": x.address, "by": "LLDP"}));
+        detail["near"] = near.take(46).collect();
+        detail
     }
 
     fn radios(&self, d: &Device, off: bool, clients: f64) -> Value {

@@ -236,8 +236,18 @@ pub fn take(db: &Connection, now: i64, who: &str, id: i64) -> Result<bool> {
         db.execute("UPDATE incidents_case SET taken=MAX(began,?2),taken_by=?3 WHERE id=?1 AND taken IS NULL AND joined IS NULL", params![id, now, who])? == 1;
     if done {
         db::audit(db, now, who, "incident.take", &format!("incident:{id}"), "")?;
+        has_owner(db, now, id)?;
     }
     Ok(done)
+}
+
+/// Nobody has to be reminded of it any more.
+pub(crate) fn has_owner(db: &Connection, now: i64, id: i64) -> Result<()> {
+    let fault: Option<String> = db.query_row("SELECT ref FROM incidents_case WHERE id=?1", [id], |r| r.get(0))?;
+    if let Some(fault) = fault {
+        db::event(db, now, "incident.taken", &fault, &base::json!({}))?;
+    }
+    Ok(())
 }
 
 /// The next level of support was told.

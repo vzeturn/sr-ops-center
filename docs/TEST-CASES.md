@@ -261,3 +261,10 @@ Written before the code. The name in square brackets is the test that holds the 
 205. Lost packets, delay, drops and the devices that went away in the same faults come from plain answers alone. [monitor: plain_answers_tell_loss_drops_and_company]
 206. The pages, scripts and styles of the map are served only to a signed-in person, the editor only to one who may work. [plan: served_at_its_addresses]
 207. Every function of the editor, the device list, the map and the TV map used in Chrome and Firefox: see [USE-TEST.md](USE-TEST.md).
+208. A switch tells by LLDP or CDP who is at the other end of each cable; an unknown phone is listed too. [connect: a_switch_tells_who_is_at_the_other_end_of_its_cables]
+209. A cable that both ends tell is one line, and each device hangs on the one that is nearer to the way out. [plan: a_cable_told_by_both_ends_is_one_and_everything_hangs_on_what_is_nearer_to_the_way_out]
+210. Maintenance that repeats is planned anew after each time; times that were missed while the server was off are left out. [base: what_comes_again_is_planned_anew_and_missed_times_are_left_out]
+211. An open cover seen in two readings is one alarm and ends by itself; low toner only marks the map. [connect: a_device_that_says_it_has_a_fault_opens_one_and_ends_it]
+212. Access points that are gone are one alarm for their controller, and smoke is told at the first reading. [connect: access_points_that_are_gone_are_one_fault_and_smoke_does_not_wait]
+213. The first person is told at once and again while nobody takes the incident, the next one only after the time set there; both stop when it is taken. [alert: the_next_step_is_told_and_reminded_until_somebody_takes_it]
+214. What was taken in time never reaches the next step, and reminders stop after 12. [alert: the_next_step_hears_nothing_of_what_was_taken_in_time_and_nobody_is_reminded_for_ever]
