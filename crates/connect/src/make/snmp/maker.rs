@@ -112,6 +112,9 @@ pub(super) async fn read(talk: &mut Talk, maker: &str, thing: &mut Thing, detail
     if let Some(notes) = detail["notes"].as_array_mut() {
         notes.extend(x.notes);
     }
+    if thing.kind == "device" && !x.hangs.is_empty() {
+        thing.kind = "controller";
+    }
     Ok(x.hangs)
 }
 

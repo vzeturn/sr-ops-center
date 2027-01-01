@@ -187,7 +187,7 @@ fn access_points_of_a_controller_stand_one_by_one() {
     save(&db, now, "snmp", &all.each_ref().map(|a| format!("127.0.0.1:{}", a.port)).join(", "));
     round(&mut db, now, true).unwrap();
     let states = "SELECT group_concat(name||' '||kind||' '||state,', ') FROM (SELECT * FROM connect_thing ORDER BY name)";
-    let calm = "AP-GARDEN ap off, AP-HALLWAY-2 ap off, AP-LOBBY ap on, FW gateway on, IAP ap on, IAP-B ap on, WLAN device on";
+    let calm = "AP-GARDEN ap off, AP-HALLWAY-2 ap off, AP-LOBBY ap on, FW gateway on, IAP ap on, IAP-B ap on, WLAN controller on";
     assert_eq!(one::<String>(&db, states), calm);
     has(&page(&db, now, "things", None), &["AP-HALLWAY-2", "Floor 2, hallway", "Offline", "AP-LOBBY"]);
     has(&page(&db, now, "thing", Some(one(&db, "SELECT id FROM connect_thing WHERE name='AP-GARDEN'"))), &["Serial number AP9"]);
@@ -201,7 +201,7 @@ fn access_points_of_a_controller_stand_one_by_one() {
     all[1].mute.store(true, Ordering::Relaxed);
     let now = now + 6 * MINUTE;
     round(&mut db, now, true).unwrap();
-    let silent = "AP-GARDEN ap unknown, AP-HALLWAY-2 ap unknown, AP-LOBBY ap unknown, FW gateway off, IAP ap on, IAP-B ap on, WLAN device off";
+    let silent = "AP-GARDEN ap unknown, AP-HALLWAY-2 ap unknown, AP-LOBBY ap unknown, FW gateway off, IAP ap on, IAP-B ap on, WLAN controller off";
     assert_eq!(one::<String>(&db, states), silent);
     all[0].mute.store(false, Ordering::Relaxed);
     all[1].mute.store(false, Ordering::Relaxed);

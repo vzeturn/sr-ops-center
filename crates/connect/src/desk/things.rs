@@ -190,6 +190,7 @@ impl Thing {
             "ap" => ("Access point", "Access point"),
             "switch" => ("Switch", "Switch"),
             "gateway" => ("Gateway", "Gateway"),
+            "controller" => ("Bộ điều khiển Wi-Fi", "Wi-Fi controller"),
             "camera" => ("Camera", "Camera"),
             "sensor" => ("Cảm biến", "Sensor"),
             "printer" => ("Máy in", "Printer"),
@@ -211,7 +212,7 @@ impl Thing {
 }
 
 pub(super) fn things(v: &Visit) -> Result<Answer> {
-    let mut all = each(v, "l.active AND t.kind IN ('gateway','switch','ap','router')", [])?;
+    let mut all = each(v, "l.active AND t.kind IN ('gateway','controller','switch','ap','router')", [])?;
     all.sort_by_key(|t| (t.state != State::Off, t.need(v).is_none()));
     let rows = all.iter().map(|t| {
         let ports = t.ports().map(|(up, of)| say!(v, "{up} trên {of} cổng có tín hiệu", "{up} of {of} ports up")).unwrap_or_default();
@@ -266,7 +267,7 @@ fn nothing(v: &Visit) -> String {
 
 /// Printers, UPS, storage and what only answers by SNMP; what needs somebody stands first.
 pub(super) fn gear(v: &Visit) -> Result<Answer> {
-    let mut all = each(v, "l.active AND t.kind NOT IN ('gateway','switch','ap','router')", [])?;
+    let mut all = each(v, "l.active AND t.kind NOT IN ('gateway','controller','switch','ap','router')", [])?;
     all.sort_by_key(|t| match (t.state, t.need(v)) {
         (State::Off | State::Refused, _) => 0,
         (_, Some(Mark(Look::Bad, _))) => 1,

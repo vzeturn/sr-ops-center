@@ -97,7 +97,7 @@ pub struct Thing {
     /// By this it is known again.
     pub key: String,
     pub name: String,
-    /// "gateway", "switch", "ap", "router", "camera", "sensor", "printer", "ups", "storage" or "device".
+    /// "gateway", "controller", "switch", "ap", "router", "camera", "sensor", "printer", "ups", "storage" or "device".
     pub kind: &'static str,
     pub model: String,
     pub address: String,
