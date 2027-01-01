@@ -1,6 +1,7 @@
 //! The makers: which account a person has to add there, what is read with it, and how. Every path stands in the public description
 //! of the maker, and every question only reads.
 
+mod hass;
 mod meraki;
 mod mikrotik;
 mod omada;
@@ -61,7 +62,7 @@ pub struct Kind {
     pub tried: Tried,
 }
 
-pub const KINDS: &[Kind] = &[unifi::KIND, omada::KIND, meraki::KIND, mikrotik::KIND, snmp::CLOSED, snmp::OPEN];
+pub const KINDS: &[Kind] = &[unifi::KIND, omada::KIND, meraki::KIND, mikrotik::KIND, hass::KIND, snmp::CLOSED, snmp::OPEN];
 
 pub fn kind(id: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.id == id)
@@ -97,7 +98,7 @@ pub struct Thing {
     /// By this it is known again.
     pub key: String,
     pub name: String,
-    /// "gateway", "controller", "switch", "ap", "router", "camera", "sensor", "printer", "ups", "storage" or "device".
+    /// "gateway", "controller", "switch", "ap", "router", "camera", "sensor", "printer", "ups", "storage", "lock" or "device".
     pub kind: &'static str,
     pub model: String,
     pub address: String,
@@ -152,6 +153,10 @@ pub async fn read(kind: &str, line: &mut Line, c: &Config, known: &Known) -> Res
         "meraki" => {
             line.sign("authorization", format!("Bearer {}", c.get("key")))?;
             meraki::read(line).await
+        }
+        "hass" => {
+            line.sign("authorization", format!("Bearer {}", c.get("token")))?;
+            hass::read(line).await
         }
         "omada" => omada::read(line, c, known).await,
         "mikrotik" => {
