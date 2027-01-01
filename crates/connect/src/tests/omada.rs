@@ -6,6 +6,8 @@ const SECRET: &str = "sample-secret-only-for-tests";
 const WORD: &str = "AT-sample";
 const FIRST: &str = "/openapi/authorize/token?grant_type=client_credentials";
 
+type Says = fn(&str) -> (u16, Value);
+
 fn good(result: Value) -> (u16, Value) {
     (200, json!({"errorCode": 0, "msg": "Success.", "result": result}))
 }
@@ -47,7 +49,7 @@ fn controller(path: &str) -> (u16, Value) {
     }
 }
 
-fn start(work: &Runtime, reply: fn(&str) -> (u16, Value)) -> (Device, Connection) {
+fn start(work: &Runtime, reply: Says) -> (Device, Connection) {
     let (it, _) = Device::start(work, 0, reply);
     let db = for_test(&[MODULE]);
     let to = format!("https://127.0.0.1:{}", it.port);
@@ -84,15 +86,48 @@ fn an_omada_controller_is_read_with_all_its_sites() {
 #[test]
 fn a_refused_omada_client_is_asked_once() {
     let work = Runtime::new().unwrap();
-    // The status is good and the refusal stands inside.
-    let (it, mut db) = start(&work, |_| (200, json!({"errorCode": -44106, "msg": SECRET})));
-    let now = 1_000 * MINUTE;
-    round(&mut db, now, true).unwrap();
-    trust(&db, now);
-    for n in 1..5 {
-        round(&mut db, now + n * 60 * MINUTE, true).unwrap();
+    let ways: [(Says, &str); 4] = [
+        // The status is good and the refusal stands inside.
+        (|_| (200, json!({"errorCode": -44106, "msg": SECRET})), "the client ID or its secret is refused"),
+        (|_| (200, json!({"errorCode": -7131, "msg": SECRET})), "the Omada ID is not known"),
+        (|_| (400, json!({"errorCode": -44106, "msg": SECRET})), "the client ID or its secret is refused"),
+        (|_| (401, json!({"errorCode": -1, "msg": SECRET})), "the client ID or its secret is refused"),
+    ];
+    for (reply, why) in ways {
+        let (it, mut db) = start(&work, reply);
+        let now = 1_000 * MINUTE;
+        round(&mut db, now, true).unwrap();
+        trust(&db, now);
+        for n in 1..5 {
+            round(&mut db, now + n * 60 * MINUTE, true).unwrap();
+        }
+        assert_eq!(it.count(), 1, "{why}");
+        let text = page(&db, now + 300 * MINUTE, "link", Some(1));
+        assert!(text.contains(why) && !text.contains(SECRET), "{text}");
     }
-    assert_eq!(it.count(), 1);
-    let text = page(&db, now + 300 * MINUTE, "link", Some(1));
-    assert!(text.contains("the client ID or its secret is refused") && !text.contains(SECRET), "{text}");
+}
+
+#[test]
+fn an_omada_id_that_cannot_be_one_brings_out_no_secret() {
+    let work = Runtime::new().unwrap();
+    let (it, mut db) = start(&work, controller);
+    let now = 1_000 * MINUTE;
+    act(
+        &db,
+        now,
+        "save",
+        &[
+            ("id", "1"),
+            ("kind", "omada"),
+            ("name", "Omada"),
+            ("address", &format!("https://127.0.0.1:{}", it.port)),
+            ("controller", "abc/1"),
+            ("client", "watch"),
+            ("secret", SECRET),
+        ],
+    )
+    .unwrap();
+    round(&mut db, now, true).unwrap();
+    assert_eq!(it.count(), 0);
+    assert!(page(&db, now, "link", Some(1)).contains("the Omada ID is not known"));
 }

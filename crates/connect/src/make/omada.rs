@@ -34,12 +34,27 @@ const PAGES: usize = 25;
 /// After this time no more details are asked for.
 const DETAILS: Duration = Duration::from_secs(20);
 const MAY_NOT: Trouble = Trouble::Denied("the account may not read this");
+const REFUSED: Trouble = Trouble::Denied("the client ID or its secret is refused");
+const NO_ID: Trouble = Trouble::Denied("the Omada ID is not known");
 
-fn bad(status: u16, _: &Value) -> Trouble {
-    match status {
-        401 => Trouble::Denied("the client ID or its secret is refused"),
-        403 => MAY_NOT,
-        429 => Trouble::Slower,
+fn bad(status: u16, v: &Value) -> Trouble {
+    match (v["errorCode"].as_i64().map(said), status) {
+        (Some(known @ (Trouble::Denied(_) | Trouble::Slower)), _) => known,
+        (_, 401) => REFUSED,
+        (_, 403) => MAY_NOT,
+        (_, 429) => Trouble::Slower,
+        (_, n) => other(format!("it answers {n}")),
+    }
+}
+
+/// What the controller says is wrong. A word that is no longer good (-44113) is no refusal: the next reading takes a new one.
+fn said(code: i64) -> Trouble {
+    match code {
+        -44106 | -44116 => REFUSED,
+        -7131 => NO_ID,
+        -44111 | -44118 => Trouble::Denied("the application in Omada is not of the mode Client"),
+        -1005 | -1007 => MAY_NOT,
+        -7132 => Trouble::Slower,
         n => other(format!("it answers {n}")),
     }
 }
@@ -48,10 +63,7 @@ fn bad(status: u16, _: &Value) -> Trouble {
 fn result(mut v: Value) -> Result<Value, Trouble> {
     match v["errorCode"].as_i64() {
         Some(0) => Ok(v["result"].take()),
-        Some(-44106 | -44116) => Err(Trouble::Denied("the client ID or its secret is refused")),
-        Some(-1005 | -1007) => Err(MAY_NOT),
-        Some(-7132) => Err(Trouble::Slower),
-        Some(n) => Err(other(format!("it answers {n}"))),
+        Some(n) => Err(said(n)),
         None => Err(other(STRANGE)),
     }
 }
@@ -134,13 +146,13 @@ fn port(p: &Value) -> Value {
 
 pub async fn read(line: &mut Line, c: &Config, known: &Known) -> Result<Seen, Trouble> {
     let began = Instant::now();
+    let controller = json!({"id": c.get("controller")});
+    let root = format!("/openapi/v1/{}/sites", id(&controller, "id").map_err(|_| NO_ID)?);
     let to = json!({"omadacId": c.get("controller"), "client_id": c.get("client"), "client_secret": c.get("secret")});
     // The only question that is no GET: it changes nothing and gives a word that is good for two hours.
     let word = result(line.sign_in("/openapi/authorize/token?grant_type=client_credentials", &to, bad).await?)?;
     let word = word["accessToken"].as_str().ok_or_else(|| other(STRANGE))?;
     line.sign("authorization", format!("AccessToken={word}"))?;
-    let controller = json!({"id": c.get("controller")});
-    let root = format!("/openapi/v1/{}/sites", id(&controller, "id")?);
     let sites = list(line, &root).await?;
     let (mut clients, mut things, mut parts) = (None, Vec::new(), Vec::new());
     for site in &sites {
