@@ -109,6 +109,10 @@ impl Thing {
                 let n_or = left.unwrap_or(0);
                 match n["what"].as_str().unwrap_or("") {
                     "wan_down" => say!(v, "{name}: mất Internet", "{name}: no Internet"),
+                    "port_error" => say!(v, "Cổng {name} có lỗi", "Port {name} has errors"),
+                    "alerting" => say!(v, "Hãng báo cần xem", "The maker says to look at it"),
+                    "said" => name.to_string(),
+                    "water" => say!(v, "Có nước", "Water found"),
                     "supply_low" => say!(v, "{name} còn {n_or} %", "{name} {n_or} % left"),
                     "box_full" => say!(v, "{name} sắp đầy", "{name} nearly full"),
                     "volume_full" => say!(v, "{name} đã dùng {n_or} %", "{name} {n_or} % used"),
@@ -143,11 +147,32 @@ impl Thing {
             None => all,
         }
     }
+    /// What a sensor measures, in words.
+    fn measured(&self, v: &Visit) -> String {
+        let of = &self.detail["sensor"];
+        let number = |key: &str, digits: usize| of[key].as_f64().map(|n| format!("{n:.digits$}"));
+        let all = [
+            number("celsius", 1).map(|n| format!("{n} °C")),
+            number("humidity", 0).map(|n| say!(v, "độ ẩm {n} %", "humidity {n} %")),
+            of["door"].as_bool().map(|open| if open { say!(v, "cửa mở", "door open") } else { say!(v, "cửa đóng", "door closed") }),
+            of["water"].as_bool().map(|wet| if wet { say!(v, "có nước", "water") } else { say!(v, "không có nước", "no water") }),
+            number("co2", 0).map(|n| format!("CO2 {n} ppm")),
+            number("pm25", 0).map(|n| format!("PM2.5 {n} µg/m³")),
+            number("tvoc", 0).map(|n| format!("TVOC {n} µg/m³")),
+            number("noise", 0).map(|n| say!(v, "tiếng ồn {n} dB", "noise {n} dB")),
+            number("battery", 0).map(|n| say!(v, "pin {n} %", "battery {n} %")),
+        ];
+        all.into_iter().flatten().collect::<Vec<_>>().join(", ")
+    }
     /// The one number that says how it is: the lowest supply, the battery, the fullest volume.
     fn level(&self, v: &Visit) -> String {
         let least = |of: &str| self.detail[of].as_array()?.iter().filter_map(|s| s["percent"].as_i64()).min();
         if let Some(n) = least("supplies") {
             return say!(v, "mực và vật tư thấp nhất {n} %", "lowest supply {n} %");
+        }
+        let measured = self.measured(v);
+        if !measured.is_empty() {
+            return measured;
         }
         if let Some(n) = self.detail["ups"]["charge"].as_i64() {
             return say!(v, "pin {n} %", "battery {n} %");
@@ -161,6 +186,8 @@ impl Thing {
             "ap" => ("Access point", "Access point"),
             "switch" => ("Switch", "Switch"),
             "gateway" => ("Gateway", "Gateway"),
+            "camera" => ("Camera", "Camera"),
+            "sensor" => ("Cảm biến", "Sensor"),
             "printer" => ("Máy in", "Printer"),
             "ups" => ("UPS", "UPS"),
             "storage" => ("Lưu trữ", "Storage"),
@@ -262,7 +289,7 @@ pub(super) fn gear(v: &Visit) -> Result<Answer> {
         say!(v, "Kết nối", "Connection"),
     ];
     Ok(Answer::Page(Page {
-        title: say!(v, "Máy in, UPS và lưu trữ", "Printers, UPS and storage"),
+        title: say!(v, "Máy in, UPS và thiết bị khác", "Printers, UPS and other devices"),
         sub: if count > 0 { plain(&say!(v, "{count} thiết bị cần xử lý", "{count} devices need attention")) } else { Html::new() },
         right: to_links(v),
         body: card(&say!(v, "Theo thiết bị trả lời", "As the devices answer"), table(&heads.each_ref().map(String::as_str), rows.collect(), &nothing(v))),
@@ -334,6 +361,7 @@ pub(super) fn thing(v: &Visit) -> Result<Answer> {
         (say!(v, "Tải", "Load"), t.load(v)),
         (say!(v, "Hãng", "Maker"), t.detail["maker"].as_str().unwrap_or("").to_string()),
         (say!(v, "Số serial", "Serial number"), t.detail["serial"].as_str().unwrap_or("").to_string()),
+        (say!(v, "Đo được", "Measured"), t.measured(v)),
         (say!(v, "Số trang đã in", "Pages printed"), number("/pages", "")),
         (say!(v, "Pin", "Battery"), number("/ups/charge", " %")),
         (say!(v, "Thời gian còn lại", "Time left"), number("/ups/minutes", &say!(v, " phút", " min"))),

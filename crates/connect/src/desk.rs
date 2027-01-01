@@ -26,7 +26,7 @@ pub const DESK: Part = Part {
     group: ("Vận hành", "Operations"),
     views: &[
         View { path: "things", menu: Some(("Mạng và Wi-Fi", "Network and Wi-Fi")), need: Role::Reader, build: things },
-        View { path: "gear", menu: Some(("Máy in, UPS, lưu trữ", "Printers, UPS, storage")), need: Role::Reader, build: gear },
+        View { path: "gear", menu: Some(("Máy in, UPS, thiết bị khác", "Printers, UPS, others")), need: Role::Reader, build: gear },
         View { path: "thing", menu: None, need: Role::Reader, build: thing },
         View { path: "links", menu: Some(("Kết nối thiết bị", "Device connections")), need: Role::Admin, build: links },
         View { path: "new", menu: None, need: Role::Admin, build: new },
@@ -101,6 +101,7 @@ fn reason(v: &Visit, why: &str) -> String {
         (reach::NO_NAME, "không tìm thấy tên này"),
         (reach::NEAR, "địa chỉ này là của chính máy chủ hoặc không phải của thiết bị"),
         (reach::NO_TLS, "không tạo được kết nối bảo mật"),
+        (reach::UNTRUSTED, "chứng chỉ của dịch vụ cloud không hợp lệ trên máy chủ này"),
         (reach::STRANGE, "trả lời không giống loại thiết bị này"),
         (crate::talk::REFUSED, "người dùng hoặc mật khẩu bị từ chối"),
         ("the Omada ID is not known", "Omada ID không đúng"),
@@ -108,6 +109,7 @@ fn reason(v: &Visit, why: &str) -> String {
         ("the client ID or its secret is refused", "Client ID hoặc Client Secret bị từ chối"),
         ("the API key is refused", "API key bị từ chối"),
         ("the API key may not read this", "API key không có quyền đọc"),
+        ("the key sees no organization whose API is on", "API key không thấy tổ chức nào đang bật API"),
         ("the account or its password is refused", "tài khoản hoặc mật khẩu bị từ chối"),
         ("the REST interface is switched off for this account or address", "giao diện REST đang tắt với tài khoản hoặc địa chỉ này"),
         ("the account may not read this", "tài khoản không có quyền đọc"),
@@ -208,14 +210,15 @@ fn facts(v: &Visit) -> Result<Vec<Fact>> {
         .map(|w| {
             let kind = kind(&w.kind).map_or("", |k| k.name);
             let off = if w.active { String::new() } else { say!(v, ", đang tắt", ", switched off") };
-            Fact { goes_out: false, what: say!(v, "Đọc từ thiết bị", "Read from devices"), text: format!("{} ({kind}{off})", w.name) }
+            let goes_out = matches!(by(&w.kind), By::Cloud(_));
+            Fact { goes_out, what: say!(v, "Đọc từ thiết bị", "Read from devices"), text: format!("{} ({kind}{off})", w.name) }
         })
         .collect();
     if !out.is_empty() {
         let text = say!(
             v,
-            "Tài khoản được mã hóa khi lưu và không hiện lại. Qua HTTPS, chỉ gửi tới chứng chỉ mà quản trị viên đã xác nhận; SNMP 3 được ký và mã hóa; SNMP 1 và 2c gửi community không mã hóa. Chỉ đọc. Chỉ lưu số máy đang kết nối, không lưu đó là máy của ai.",
-            "Accounts are stored encrypted and never shown again. By HTTPS they only go to the certificate that an administrator confirmed; SNMP 3 is signed and encrypted; SNMP 1 and 2c send the community unencrypted. It only reads. The number of clients is kept, not who they are."
+            "Tài khoản được mã hóa khi lưu và không hiện lại. Qua HTTPS, chỉ gửi tới chứng chỉ mà quản trị viên đã xác nhận, hoặc tới địa chỉ của hãng có chứng chỉ hợp lệ; SNMP 3 được ký và mã hóa; SNMP 1 và 2c gửi community không mã hóa. Chỉ đọc. Chỉ lưu số máy đang kết nối, không lưu đó là máy của ai.",
+            "Accounts are stored encrypted and never shown again. By HTTPS they only go to the certificate that an administrator confirmed, or to an address of the maker with a valid certificate; SNMP 3 is signed and encrypted; SNMP 1 and 2c send the community unencrypted. It only reads. The number of clients is kept, not who they are."
         );
         out.push(Fact { goes_out: false, what: say!(v, "Tài khoản của thiết bị", "Accounts of devices"), text });
     }
@@ -314,6 +317,17 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Html {
                 "At most 254 addresses or names with commas between; ranges are allowed, for example 192.168.1.31, 192.168.1.40-60. After a change of the addresses the account is typed in again."
             );
             html!("{}<p class=\"hint\">{}</p>", area("address", &say!(v, "Các địa chỉ", "Addresses"), w.map_or("", |w| &w.address)), hint)
+        } else if let By::Cloud(all) = k.by {
+            let now = w.map_or("", |w| &w.address);
+            html!(
+                "{}<p class=\"hint\">{}</p>",
+                choice("address", &say!(v, "Địa chỉ của hãng", "Address of the maker"), now, all.iter().map(|a| (a.to_string(), *a))),
+                say!(
+                    v,
+                    "Theo nước ghi trong Dashboard. Đổi địa chỉ thì phải nhập lại key.",
+                    "By the country that the Dashboard names. After a change of the address the key is typed in again."
+                )
+            )
         } else {
             field(
                 "address",
@@ -421,6 +435,7 @@ fn save(v: &Visit) -> Result<Done> {
         By::Https => {
             refuse("Địa chỉ phải có dạng https://tên-hoặc-IP, có thể thêm :cổng.", "The address must look like https://name-or-IP, with :port if needed.")
         }
+        By::Cloud(_) => refuse("Hãy chọn một địa chỉ trong danh sách.", "Choose one of the addresses in the list."),
         By::Snmp => refuse(
             "Hãy ghi từ 1 đến 254 địa chỉ, ví dụ 192.168.1.31, 192.168.1.40-60.",
             "Write between 1 and 254 addresses, for example 192.168.1.31, 192.168.1.40-60.",
@@ -492,6 +507,7 @@ fn save(v: &Visit) -> Result<Done> {
 fn where_to(k: &Kind, address: &str) -> Option<Vec<String>> {
     match k.by {
         By::Https => place(address).map(|(host, port)| vec![format!("{host}:{port}")]),
+        By::Cloud(all) => all.contains(&address).then(|| vec![address.to_string()]),
         By::Snmp if address.len() > 5000 => None,
         By::Snmp => snmp::targets(address).map(|all| all.into_iter().map(|t| t.key).collect()),
     }
