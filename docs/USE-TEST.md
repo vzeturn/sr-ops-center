@@ -228,10 +228,19 @@ Every function was used once in Chromium and in Firefox on 2027-01-01 with the b
 | Settings: change and back, logo in and out, refuse a file that is no picture, a module off and on | works | works |
 | Demo data off and on | not tried | works |
 | Log of actions shows who did it | works | works |
+| 1.2701.5: runs out next, its CSV, graphs of a device for day, week, month, year, on 390 px | works | works |
+| 1.2701.5: messages of devices over UDP and TCP, filters, a sender in no list is not kept | works | works |
+| 1.2701.5: ten failed sign-ins open one incident; a rule off and its number changed | works | works |
+| 1.2701.5: new devices: a public range is refused, a private one is looked through | works | works |
+| 1.2701.5: a new device registered, another left as known | works | not tried (nothing new was left) |
+| 1.2701.5: every page opened once (115 pages of 65 kinds): no error, none too wide, all English | not tried | works |
 
 ## Faults found by this test and repaired
 
 - Looking for devices refused a single address (a.b.c.5). It is accepted from 1.2701.5.
+- The filters of Device messages showed everything, because the first page of a part did not get what was asked for in its address (1.2701.5).
+- Settings that are on or off had to be typed; they are a choice now (1.2701.5).
+- The story of every fault said that a check of a service failed, also for a message of a device (1.2701.5).
 
 ## Open
 

@@ -73,7 +73,8 @@ fn older(rest: &str) -> (&str, String) {
     let timed = b.len() > 16 && MONTHS.iter().any(|m| rest.starts_with(m)) && b[3] == b' ' && b[9] == b':' && b[12] == b':' && b[15] == b' ';
     let text = if timed { rest.get(16..).unwrap_or(rest) } else { rest };
     // The tag is the first word that ends with a colon, at the start or after the name of the host.
-    let app = text.split(' ').take(2).find_map(|w| w.strip_suffix(':')).unwrap_or("");
+    // Cisco writes a running number there: no name.
+    let app = text.split(' ').take(2).find_map(|w| w.strip_suffix(':')).filter(|w| !w.bytes().all(|b| b.is_ascii_digit())).unwrap_or("");
     (app.split('[').next().unwrap_or(""), text.to_string())
 }
 
