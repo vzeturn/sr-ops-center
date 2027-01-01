@@ -4,7 +4,7 @@
 use super::{By, Field, Kind, Seen, State, Thing, Tried, snmp::note, text};
 use crate::reach::{Line, STRANGE, Trouble, other};
 use base::{Value, json};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub const KIND: Kind = Kind {
     id: "hass",
@@ -22,7 +22,9 @@ pub const KIND: Kind = Kind {
     tried: Tried::Sample,
 };
 
-/// A house with more is not read to the end.
+const TOO_LARGE: &str = "the answer is too large or did not come whole";
+
+/// Of a house with more, alarms are kept first.
 const MOST: usize = 1000;
 
 fn bad(status: u16, _: &Value) -> Trouble {
@@ -89,9 +91,14 @@ fn name(e: &Entity, key: &str) -> String {
     }
 }
 
+/// Every note but a low battery is an alarm.
+fn alarmed(notes: &[Value]) -> bool {
+    notes.iter().any(|n| n["what"] != "battery_low")
+}
+
 fn thing(key: &str, all: &[&Entity]) -> Thing {
     let (mut sensor, mut notes) = (json!({}), Vec::new());
-    let (mut silent, mut known, mut off, mut lock) = (0, 0, false, false);
+    let (mut silent, mut known, mut off, mut unsure, mut lock) = (0, 0, false, false, false);
     for e in all {
         let said = e.v["state"].as_str().unwrap_or("");
         match said {
@@ -113,6 +120,11 @@ fn thing(key: &str, all: &[&Entity]) -> Thing {
                 sensor["alarm"] = (sensor["alarm"] == true || on == Some(true)).into();
             }
         };
+        // A detector that does not say is not known to be well.
+        if on.is_none() && matches!(e.class, "binary_sensor.smoke" | "binary_sensor.gas" | "binary_sensor.carbon_monoxide" | "binary_sensor.moisture") {
+            off |= said == "unavailable";
+            unsure = true;
+        }
         match e.class {
             "sensor.temperature" => {
                 let n = if e.v["attributes"]["unit_of_measurement"] == "°F" { number.map(|n| (n - 32.0) / 1.8) } else { number };
@@ -158,24 +170,36 @@ fn thing(key: &str, all: &[&Entity]) -> Thing {
             _ => {}
         }
     }
-    notes.dedup();
+    let mut once = Vec::new();
+    for n in notes {
+        if !once.contains(&n) {
+            once.push(n);
+        }
+    }
+    // Only a device that is on has its notes named: an alarm counts more than a lost connection beside it.
+    let state = match (off || silent == all.len(), unsure || known == 0) {
+        _ if alarmed(&once) => State::On,
+        (true, _) => State::Off,
+        (_, true) => State::Unknown,
+        _ => State::On,
+    };
     Thing {
         key: key.to_string(),
         name: name(all[0], key),
         kind: if lock { "lock" } else { "sensor" },
-        state: match (off || silent == all.len(), known) {
-            (true, _) => State::Off,
-            (_, 0) => State::Unknown,
-            _ => State::On,
-        },
-        detail: Some(json!({"sensor": sensor, "notes": notes})),
+        state,
+        detail: Some(json!({"sensor": sensor, "notes": once})),
         ..Thing::default()
     }
 }
 
 /// Home Assistant names values, not devices: what has the same name before what it measures is one device.
 fn things(all: &[Value]) -> Vec<Thing> {
-    let all: Vec<Entity> = all.iter().filter_map(entity).collect();
+    // What is named like a followed person or phone tells whose it is or whether it is there.
+    let ids = all.iter().filter_map(|v| v["entity_id"].as_str()?.split_once('.'));
+    let who: HashSet<&str> = ids.filter(|(domain, _)| matches!(*domain, "device_tracker" | "person")).map(|(_, id)| id).collect();
+    let theirs = |id: &str| who.contains(id) || id.match_indices('_').any(|(at, _)| who.contains(&id[..at]));
+    let all: Vec<Entity> = all.iter().filter_map(entity).filter(|e| !theirs(e.id)).collect();
     let mut stems: HashMap<&str, usize> = HashMap::new();
     all.iter().filter(|e| e.stem != e.id).for_each(|e| *stems.entry(e.stem).or_default() += 1);
     let ids: HashMap<&str, ()> = all.iter().map(|e| (e.id, ())).collect();
@@ -185,7 +209,9 @@ fn things(all: &[Value]) -> Vec<Thing> {
         let key = if stems.contains_key(e.id) || !several { e.id } else { e.stem };
         by.entry(key).or_default().push(e);
     }
-    by.into_iter().take(MOST).map(|(key, all)| thing(key, &all)).collect()
+    // A battery or a connection alone may be a phone, or a motion sensor: it measures nothing here.
+    let beside = ["sensor.battery", "binary_sensor.battery", "binary_sensor.connectivity"];
+    by.into_iter().filter(|(_, all)| all.iter().any(|e| !beside.contains(&e.class))).map(|(key, all)| thing(key, &all)).collect()
 }
 
 pub async fn read(line: &mut Line) -> Result<Seen, Trouble> {
@@ -198,9 +224,18 @@ pub async fn read(line: &mut Line) -> Result<Seen, Trouble> {
     if about["state"].as_str().is_some_and(|s| s != "RUNNING") {
         return Err(other("it is starting"));
     }
-    let all = line.json("/api/states", bad).await?;
+    // It has just answered as Home Assistant does, so a list that cannot be taken in is no other kind of device.
+    let all = line.json("/api/states", bad).await.map_err(|e| if e == other(STRANGE) { other(TOO_LARGE) } else { e })?;
     let all = all.as_array().ok_or_else(|| other(STRANGE))?;
-    Ok(Seen { version, things: things(all), ..Seen::default() })
+    let (mut version, mut things) = (version, things(all));
+    if things.len() > MOST {
+        // Alarms first, the rest stays in the order of the key.
+        things.sort_by_key(|t| !t.detail.as_ref().and_then(|d| d["notes"].as_array()).is_some_and(|n| alarmed(n)));
+        things.truncate(MOST);
+        // A second line of the version is the note of a good reading on its connection.
+        version += "\nmore devices than can be read";
+    }
+    Ok(Seen { version, things, ..Seen::default() })
 }
 
 #[test]

@@ -119,6 +119,7 @@ fn reason(v: &Visit, why: &str) -> String {
         ("the account or key has signs that cannot be sent", "tài khoản hoặc key có ký tự không gửi được"),
         ("it is asked too often", "thiết bị báo bị hỏi quá nhiều lần"),
         ("more devices than can be read", "nhiều thiết bị hơn mức đọc được"),
+        ("the answer is too large or did not come whole", "trả lời quá lớn hoặc bị đứt giữa chừng"),
         ("it answers", "thiết bị trả lời"),
     ];
     match SAID.iter().find(|(en, _)| why.starts_with(en)) {
@@ -136,6 +137,12 @@ fn state(v: &Visit, w: &Row) -> (Mark, String) {
             "không có trả lời: SNMP đang tắt, máy chủ này không được phép hỏi, hoặc community hay mật khẩu mã hóa sai",
             "no answer: SNMP is off, this server may not ask, or the community or the privacy password is wrong"
         );
+    }
+    // What a good reading still has to say.
+    if why.is_empty()
+        && let Some((_, said)) = w.version.split_once('\n')
+    {
+        why = reason(v, said);
     }
     if !w.active {
         return (Mark(Look::Quiet, say!(v, "Đang tắt", "Switched off")), String::new());
@@ -401,7 +408,8 @@ fn one_link(v: &Visit) -> Result<Answer> {
     }
     if w.ran.is_some() {
         let count: i64 = v.db.query_row("SELECT count(*) FROM connect_thing WHERE link=?1", [w.id], |r| r.get(0))?;
-        let mut read = vec![(say!(v, "Phiên bản", "Version"), w.version.clone()), (say!(v, "Thiết bị", "Devices"), count.to_string())];
+        let mut read =
+            vec![(say!(v, "Phiên bản", "Version"), w.version.lines().next().unwrap_or("").to_string()), (say!(v, "Thiết bị", "Devices"), count.to_string())];
         read.retain(|r| !r.1.is_empty());
         read.extend(w.clients.map(|n| (say!(v, "Máy đang kết nối", "Clients"), n.to_string())));
         read.extend(w.pin.clone().map(|p| (say!(v, "Chứng chỉ đã xác nhận", "Confirmed certificate"), p)));
