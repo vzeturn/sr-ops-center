@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["proof"]
 
 [workspace.package]
-version = "1.2701.0"
+version = "1.2701.1"
 edition = "2024"
 publish = false
 
@@ -21,6 +21,7 @@ incidents = { path = "crates/incidents" }
 risk = { path = "crates/risk" }
 alert = { path = "crates/alert" }
 connect = { path = "crates/connect" }
+demo = { path = "crates/demo" }
 sheet = { path = "crates/sheet" }
 
 [profile.release]

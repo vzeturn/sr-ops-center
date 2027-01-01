@@ -12,6 +12,8 @@ mod ping;
 mod track;
 mod trend;
 
+pub use engine::Pretend;
+
 use base::{
     HOUR, MINUTE, Module,
     job::{Job, Work},

@@ -32,7 +32,13 @@ fn data(folder: &Path) -> Result<base::rusqlite::Connection> {
 fn work(stop: watch::Receiver<bool>) -> Result<()> {
     let folder = place::folder();
     drop(data(&folder)?);
-    tokio::runtime::Runtime::new()?.block_on(job::run_all(folder.join("sr-ops-center.db"), Arc::new(modules()), stop))
+    let path = folder.join("sr-ops-center.db");
+    tokio::runtime::Runtime::new()?.block_on(async {
+        let beside = tokio::spawn(demo::run(path.clone(), stop.clone()));
+        let ended = job::run_all(path, Arc::new(modules()), stop).await;
+        beside.abort();
+        ended
+    })
 }
 
 fn main() -> Result<()> {

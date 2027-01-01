@@ -8,7 +8,7 @@ use hyper::{
     Method, Request,
     body::Bytes,
     client::conn::http1::{SendRequest, handshake},
-    header::{ACCEPT, CONTENT_TYPE, HOST, HeaderName, HeaderValue, LINK, USER_AGENT},
+    header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderName, HeaderValue, LINK, USER_AGENT},
 };
 use hyper_util::rt::TokioIo;
 use rustls_platform_verifier::Verifier;
@@ -224,11 +224,16 @@ impl Line {
             let status = answer.status().as_u16();
             let links = answer.headers().get_all(LINK).iter().filter_map(|h| h.to_str().ok());
             let more = links.flat_map(|h| h.split('<')).find_map(next);
+            let size = answer.headers().get(CONTENT_LENGTH).and_then(|n| n.to_str().ok()?.parse::<usize>().ok());
             let body = Limited::new(answer.into_body(), MOST).collect();
             // A refusal counts also if its text never comes whole: the account may not be sent again.
             if matches!(status, 401 | 403) {
                 let body = timeout(REFUSAL, body).await.ok().and_then(Result::ok).map(|b| b.to_bytes().to_vec());
                 return Ok((status, body.is_some(), body.unwrap_or_default(), more));
+            }
+            // What is over the limit by its own word is not waited for.
+            if size.is_some_and(|n| n > MOST) {
+                return Err(other(STRANGE));
             }
             Ok((status, true, body.await.map_err(|_| other(STRANGE))?.to_bytes().to_vec(), more))
         };

@@ -28,6 +28,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |
 | Alerts by e-mail, Microsoft Teams, Telegram and webhook, told once and after a wait; each way for its levels and buildings | works |
 | Tickets in ServiceNow: one for each incident, made by itself or by a button, with state and assignee shown here | works; proven against a stand-in, not yet against a real ServiceNow |
+| Demo data, switched on in the settings: two buildings whose devices fail and come back all the time, in a file of their own; marked DEMO on every page and TV | works |
 | A page for auditors: who may do what, what leaves the server, what is kept | works |
 | Name and logo of the organisation on every page | works |
 | A copy of the data every night, a second one on another machine, and the way back | works |

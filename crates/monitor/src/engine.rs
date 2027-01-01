@@ -2,7 +2,7 @@
 
 use crate::{
     EVERY,
-    check::{Checker, Heard},
+    check::{self, Checker, Heard},
     fault,
     track::Track,
 };
@@ -216,6 +216,24 @@ impl Keeper {
             }
         }
         fault::record(db, now, &self.park, &silent, &answered, |id| self.devices.get(&id).filter(|d| d.track.up == Some(true)).map(|d| d.track.since))
+    }
+}
+
+/// The same work with made-up answers, for the demo. No device is asked.
+pub struct Pretend(Keeper);
+
+impl Pretend {
+    pub fn start(db: &Connection, now: i64) -> Result<Pretend> {
+        Keeper::start(db, now).map(Pretend)
+    }
+
+    /// `answer` says for the number of a device after how many milliseconds it answers, or nothing when it is silent.
+    pub fn step(&mut self, db: &mut Connection, now: i64, mut answer: impl FnMut(i64) -> Option<f64>) -> Result<()> {
+        self.0.reread(db, now)?;
+        for (id, address, _) in self.0.due(now) {
+            self.0.answer(id, &address, now, answer(id).ok_or_else(|| check::SILENT.to_string()));
+        }
+        self.0.store(db, now)
     }
 }
 

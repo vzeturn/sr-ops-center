@@ -1,6 +1,6 @@
 //! The web program: who may ask, and the addresses of the TV screens.
 
-use crate::{Lang, MINUTE, Module, Result, SECOND, db, door, net, now, screen, user::Directory, wall};
+use crate::{Lang, MINUTE, Module, Result, SECOND, db, demo, door, net, now, screen, user::Directory, wall};
 use axum::{
     Router,
     extract::{ConnectInfo, Path, Request, State},
@@ -31,7 +31,7 @@ pub struct App {
     pub(crate) modules: Vec<Module>,
     /// Secret IIS sends with every request; without it the program is not behind IIS.
     pairing: Option<String>,
-    boards: Mutex<HashMap<&'static str, Arc<wall::Board>>>,
+    boards: Mutex<HashMap<(bool, &'static str), Arc<wall::Board>>>,
     pub(crate) files: Files,
     /// Networks the administrator added, with the text they were read from.
     extra: Mutex<(String, Arc<net::Ranges>)>,
@@ -117,13 +117,13 @@ impl App {
         }
     }
 
-    fn board(&self, db: &Connection, lang: Lang, at: i64) -> Result<Arc<wall::Board>> {
+    fn board(&self, db: &Connection, demo: bool, lang: Lang, at: i64) -> Result<Arc<wall::Board>> {
         let mut kept = self.boards.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(b) = kept.get(lang.code()).filter(|b| (0..FRESH).contains(&(at - b.at))) {
+        if let Some(b) = kept.get(&(demo, lang.code())).filter(|b| (0..FRESH).contains(&(at - b.at))) {
             return Ok(b.clone());
         }
         let b = Arc::new(wall::board(db, &self.modules, lang, at)?);
-        let old = kept.insert(lang.code(), b.clone());
+        let old = kept.insert((demo, lang.code()), b.clone());
         for (page, why) in &b.faults {
             if !old.as_ref().is_some_and(|o| o.faults.iter().any(|(p, w)| p == page && w == why)) {
                 eprintln!("{page}: {why}");
@@ -278,9 +278,12 @@ async fn data(State(app): State<Shared>, Path(address): Path<String>) -> Respons
     let found = blocking(&app, move |app| {
         let (db, at) = (app.db(), now());
         let Some(screen) = screen::find(&db, &address)? else { return Ok(None) };
-        let board = app.board(&db, screen.lang, at)?;
+        let demo = demo::open(&db)?;
+        let board = app.board(demo.as_ref().unwrap_or(&db), demo.is_some(), screen.lang, at)?;
         app.mark(&db, at, screen.id);
-        Ok(Some(board.for_screen(&app.modules, &screen, at, &app.files.build)))
+        let mut body = board.for_screen(&app.modules, &screen, at, &app.files.build);
+        body["demo"] = demo.is_some().into();
+        Ok(Some(body))
     })
     .await;
     match found {

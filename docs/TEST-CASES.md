@@ -220,6 +220,11 @@ Written before the code. The name in square brackets is the test that holds the 
 184. The access points of a controller (Ruckus, Aruba Instant, FortiGate) stand one by one with their place, at most 512 for one controller. A lost one is told by name; if the controller itself is silent, only the controller is missed and nobody says how its access points are. [connect: access_points_of_a_controller_stand_one_by_one]
 185. Home Assistant shows the sensors, doors and locks of every maker: values with one name are one device, an alarm or a low battery stands on the overview, a start is no fault of the devices, and who moves or is where is not kept: nothing named like a person or a tracked phone, and no device with only a battery or a connection. An alarm is named also when the connection of the device is lost, and a smoke, gas, CO or water detector that does not say is not shown as on. Of more than 1000 devices those with an alarm are kept first, and the connection says that there are more. A list of states over the size limit is called too large. A refused token is asked once. [connect: home_assistant_shows_the_sensors_of_all_makers, values_with_one_name_are_one_device, no_person_phone_or_movement_is_stored, alarms_are_kept_first_and_a_cut_is_said, an_alarm_is_named_and_a_silent_detector_is_not_on, a_note_stands_once_on_a_device, an_answer_over_the_limit_is_called_too_large]
 
+## Demo data
+186. The demo tells its story in a file of its own: devices fail and come back, incidents begin and end, nothing is sent, the real data stays as it was, and switched off the file is gone. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
+187. A form opened on demo data changes nothing once the demo is off, and a form of real data changes nothing while it is on. Tried by hand in Chrome and Firefox.
+188. While the demo is on, every page and TV says DEMO; roles, log, settings and ways to alert show real data and say so; a device connection cannot be added.
+
 ## Installer, on Windows Server 2022 and 2025 [install/proof.ps1]
 86. What is missing is named and nothing is changed: the module, a port in use, a certificate.
 87. A folder that an ordinary user filled, or can replace, is refused for the programs and for the data; so are a link, a folder in use for something else and a whole drive. An empty one is made anew.

@@ -196,6 +196,7 @@ pub struct Visit<'a> {
     pub found: &'a Result<Option<Account>>,
     /// "https://dashboard.example" as the browser wrote it.
     pub site: &'a str,
+    pub demo: crate::demo::Demo,
     /// Modules that are switched on.
     pub modules: &'a [&'a Module],
     /// All of them, for the page that switches them.
@@ -509,21 +510,23 @@ pub fn frame(v: &Visit, here: &str, page: &Page, build: &str) -> Result<String> 
         say!(v, "Các mục", "Sections"),
         menu(v, here),
         note,
-        inner(page)
+        inner(v, page)
     );
     Ok(document(v.lang, &page.title, build, body))
 }
 
 /// The page without its frame.
-pub fn inner(page: &Page) -> Html {
-    html!(
+pub fn inner(v: &Visit, page: &Page) -> Html {
+    let page = html!(
         "<div class=\"head\"><div><h1>{}</h1><div class=\"sub\">{}</div></div>{}<div class=\"right\">{}</div></div>{}",
         page.title,
         page.sub,
         page.mark,
         page.right,
         page.body
-    )
+    );
+    // Inside, because an answer without the frame takes the place of the whole page.
+    html!("{}{}", crate::demo::banner(v), crate::demo::mark(v, page))
 }
 
 /// A page for somebody who is not signed in: no menu, no name, no count.

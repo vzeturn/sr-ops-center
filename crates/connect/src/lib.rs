@@ -9,7 +9,8 @@ mod talk;
 mod tests;
 
 use base::{MINUTE, Module, Result, SECOND, job::Job, job::Work, rusqlite::Connection, rusqlite::params, secret, serde_json};
-use make::{By, Config, Known, Seen};
+pub use make::{Bare, Seen, State, Thing};
+use make::{By, Config, Known};
 use reach::{Line, Trouble, other};
 use std::{sync::Mutex, time::Duration};
 
@@ -155,6 +156,13 @@ fn round(db: &mut Connection, now: i64, own: bool, missed: &Missed) -> Result<()
 }
 
 type Heard = std::result::Result<Seen, Trouble>;
+
+/// For the demo: writes down what a connection would have read. Nothing is asked.
+pub fn pretend(db: &mut Connection, now: i64, kind: &str, name: &str, address: &str, seen: Seen) -> Result<()> {
+    db.execute("INSERT OR IGNORE INTO connect_link(kind,name,address,config,created) VALUES(?1,?2,?3,x'',?4)", params![kind, name, address, now])?;
+    let link = db.query_row("SELECT id,rev FROM connect_link WHERE name=?1", [name], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    keep(db, now, link, &Ok(seen))
+}
 
 fn store(db: &mut Connection, now: i64, (id, rev): (i64, i64), seen: Heard, missed: &mut Vec<(i64, i64, Trouble)>, wrong: &mut Option<base::Error>) {
     if let Err(e) = keep(db, now, (id, rev), &seen) {

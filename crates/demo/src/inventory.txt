@@ -1,0 +1,84 @@
+Building Old|Floor 3, server room|Firewall Old|Firewall||!
+Building Old|Floor 3, server room|Core switch Old|Switch|Firewall Old|!
+Building Old|Floor 3, server room|Host Old 1|Server|Core switch Old|!
+Building Old|Floor 3, server room|Host Old 2|Server|Core switch Old|!
+Building Old|Floor 3, server room|VM ERP|Virtual machine|Host Old 1|!
+Building Old|Floor 3, server room|VM Database|Virtual machine|Host Old 1|!
+Building Old|Floor 3, server room|VM Files|Virtual machine|Host Old 1|
+Building Old|Floor 3, server room|VM Domain controller 1|Virtual machine|Host Old 1|
+Building Old|Floor 3, server room|VM Mail|Virtual machine|Host Old 2|
+Building Old|Floor 3, server room|VM Backup|Virtual machine|Host Old 2|
+Building Old|Floor 3, server room|VM Production planning|Virtual machine|Host Old 2|
+Building Old|Floor 3, server room|VM Intranet|Virtual machine|Host Old 2|
+Building Old|Floor 3, server room|NAS Old|Storage|Core switch Old|!
+Building Old|Floor 3, server room|UPS Old F3|UPS|Core switch Old|
+Building Old|Floor 1, comms room|Switch Old F1|Switch|Core switch Old|
+Building Old|Floor 1, comms room|UPS Old F1|UPS|Switch Old F1|
+Building Old|Floor 1, comms room|Phone system|Phone system|Switch Old F1|!
+Building New|Floor 1, server room|Core switch New|Switch|Core switch Old|!
+Building New|Floor 1, server room|Host New 1|Server|Core switch New|!
+Building New|Floor 1, server room|VM Machine data|Virtual machine|Host New 1|
+Building New|Floor 1, server room|VM Label printing|Virtual machine|Host New 1|
+Building New|Floor 1, server room|VM Domain controller 2|Virtual machine|Host New 1|
+Building New|Floor 1, server room|VM Camera recorder|Virtual machine|Host New 1|
+Building New|Floor 1, server room|UPS New F1|UPS|Core switch New|
+Building New|Floor 1, server room|NAS New|Storage|Core switch New|
+Building Old|Floor 1, office|AP Old F1 corridor|Access point|Switch Old F1|
+Building Old|Floor 1, office|AP Old F1 meeting rooms|Access point|Switch Old F1|
+Building Old|Floor 1, office|Printer Old F1 office|Printer|Switch Old F1|
+Building Old|Floor 1, shopfloor|AP Old F1 line 1|Access point|Switch Old F1|
+Building Old|Floor 1, shopfloor|AP Old F1 line 2|Access point|Switch Old F1|
+Building Old|Floor 1, shopfloor|Label printer Old F1|Printer|Switch Old F1|
+Building Old|Floor 1, shopfloor|Camera Old F1 dock|Camera|Switch Old F1|
+Building Old|Floor 2, office|Switch Old F2|Switch|Core switch Old|
+Building Old|Floor 2, office|AP Old F2 corridor|Access point|Switch Old F2|
+Building Old|Floor 2, office|AP Old F2 meeting rooms|Access point|Switch Old F2|
+Building Old|Floor 2, office|Printer Old F2 office|Printer|Switch Old F2|
+Building Old|Floor 2, shopfloor|AP Old F2 line 1|Access point|Switch Old F2|
+Building Old|Floor 2, shopfloor|AP Old F2 line 2|Access point|Switch Old F2|
+Building Old|Floor 2, shopfloor|Label printer Old F2|Printer|Switch Old F2|
+Building Old|Floor 2, shopfloor|Camera Old F2 dock|Camera|Switch Old F2|
+Building Old|Floor 3, office|Switch Old F3|Switch|Core switch Old|
+Building Old|Floor 3, office|AP Old F3 corridor|Access point|Switch Old F3|
+Building Old|Floor 3, office|AP Old F3 meeting rooms|Access point|Switch Old F3|
+Building Old|Floor 3, office|Printer Old F3 office|Printer|Switch Old F3|
+Building Old|Floor 3, shopfloor|AP Old F3 line 1|Access point|Switch Old F3|
+Building Old|Floor 3, shopfloor|AP Old F3 line 2|Access point|Switch Old F3|
+Building Old|Floor 3, shopfloor|Label printer Old F3|Printer|Switch Old F3|
+Building Old|Floor 4, office|Switch Old F4|Switch|Core switch Old|
+Building Old|Floor 4, office|AP Old F4 corridor|Access point|Switch Old F4|
+Building Old|Floor 4, office|AP Old F4 meeting rooms|Access point|Switch Old F4|
+Building Old|Floor 4, office|Printer Old F4 office|Printer|Switch Old F4|
+Building Old|Floor 4, shopfloor|AP Old F4 line 1|Access point|Switch Old F4|
+Building Old|Floor 4, shopfloor|AP Old F4 line 2|Access point|Switch Old F4|
+Building Old|Floor 4, shopfloor|Label printer Old F4|Printer|Switch Old F4|
+Building New|Floor 1, office|Switch New F1|Switch|Core switch New|
+Building New|Floor 1, office|AP New F1 corridor|Access point|Switch New F1|
+Building New|Floor 1, office|AP New F1 meeting rooms|Access point|Switch New F1|
+Building New|Floor 1, office|Printer New F1 office|Printer|Switch New F1|
+Building New|Floor 1, shopfloor|AP New F1 line 1|Access point|Switch New F1|
+Building New|Floor 1, shopfloor|AP New F1 line 2|Access point|Switch New F1|
+Building New|Floor 1, shopfloor|Label printer New F1|Printer|Switch New F1|
+Building New|Floor 1, shopfloor|Camera New F1 dock|Camera|Switch New F1|
+Building New|Floor 2, office|Switch New F2|Switch|Core switch New|
+Building New|Floor 2, office|AP New F2 corridor|Access point|Switch New F2|
+Building New|Floor 2, office|AP New F2 meeting rooms|Access point|Switch New F2|
+Building New|Floor 2, office|Printer New F2 office|Printer|Switch New F2|
+Building New|Floor 2, shopfloor|AP New F2 line 1|Access point|Switch New F2|
+Building New|Floor 2, shopfloor|AP New F2 line 2|Access point|Switch New F2|
+Building New|Floor 2, shopfloor|Label printer New F2|Printer|Switch New F2|
+Building New|Floor 2, shopfloor|Camera New F2 dock|Camera|Switch New F2|
+Building New|Floor 3, office|Switch New F3|Switch|Core switch New|
+Building New|Floor 3, office|AP New F3 corridor|Access point|Switch New F3|
+Building New|Floor 3, office|AP New F3 meeting rooms|Access point|Switch New F3|
+Building New|Floor 3, office|Printer New F3 office|Printer|Switch New F3|
+Building New|Floor 3, shopfloor|AP New F3 line 1|Access point|Switch New F3|
+Building New|Floor 3, shopfloor|AP New F3 line 2|Access point|Switch New F3|
+Building New|Floor 3, shopfloor|Label printer New F3|Printer|Switch New F3|
+Building New|Floor 4, office|Switch New F4|Switch|Core switch New|
+Building New|Floor 4, office|AP New F4 corridor|Access point|Switch New F4|
+Building New|Floor 4, office|AP New F4 meeting rooms|Access point|Switch New F4|
+Building New|Floor 4, office|Printer New F4 office|Printer|Switch New F4|
+Building New|Floor 4, shopfloor|AP New F4 line 1|Access point|Switch New F4|
+Building New|Floor 4, shopfloor|AP New F4 line 2|Access point|Switch New F4|
+Building New|Floor 4, shopfloor|Label printer New F4|Printer|Switch New F4|

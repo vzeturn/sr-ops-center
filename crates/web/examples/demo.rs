@@ -161,9 +161,7 @@ fn plain_names(c: &base::rusqlite::Connection) -> base::Result<()> {
            3.0+a.id%6+((n*7919+a.id*104729)%97)/40.0+CASE WHEN n%24 BETWEEN 4 AND 13 THEN 2.5 ELSE 0 END AS ms FROM h,base_asset a)",
         [HOUR],
     )?;
-    c.execute_batch(
-        "UPDATE base_asset SET kind=CASE substr(name,1,2) WHEN 'SR' THEN 'Server' WHEN 'AP' THEN 'Access point' ELSE 'Switch' END;",
-    )?;
+    c.execute_batch("UPDATE base_asset SET kind=CASE substr(name,1,2) WHEN 'SR' THEN 'Server' WHEN 'AP' THEN 'Access point' ELSE 'Switch' END;")?;
     more(c, now())?;
     db::set(c, "setup.done", "1")
 }
@@ -178,8 +176,7 @@ fn more(c: &base::rusqlite::Connection, t: i64) -> base::Result<()> {
          UPDATE base_asset SET every=60,misses=5 WHERE id=(SELECT MAX(id) FROM base_asset WHERE kind='Access point');",
     )?;
     c.execute("UPDATE base_asset SET paused=?1 WHERE id=(SELECT MIN(id)+4 FROM base_asset WHERE kind='Switch')", [t - 3 * DAY])?;
-    for (title, from, hours, kind) in [("Replace the switch on floor 2", 26, 3, "Switch"), ("Update the access points", 74, 2, "Access point")]
-    {
+    for (title, from, hours, kind) in [("Replace the switch on floor 2", 26, 3, "Switch"), ("Update the access points", 74, 2, "Access point")] {
         let began = t - t.rem_euclid(HOUR) + from * HOUR;
         c.execute("INSERT INTO base_work(title,began,until,by,made) VALUES(?1,?2,?3,'Ben Okafor',?4)", params![title, began, began + hours * HOUR, t - DAY])?;
         c.execute(
