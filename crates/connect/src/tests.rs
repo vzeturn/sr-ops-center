@@ -1,5 +1,6 @@
 //! Two devices that answer as the descriptions of their makers say, over real TLS on this computer.
 
+mod omada;
 mod snmp;
 
 use crate::{MODULE, Missed, reach::Trouble};
@@ -30,7 +31,7 @@ fn round(db: &mut Connection, now: i64, own: bool) -> base::Result<()> {
 
 struct Device {
     port: u16,
-    /// Every question as it came, with its headers.
+    /// Every question as it came, with its headers and what it brings.
     asked: Arc<Mutex<Vec<String>>>,
     reply: Reply,
 }
@@ -57,7 +58,12 @@ impl Device {
                 let mut had = Vec::new();
                 while s.read_buf(&mut had).await.is_ok_and(|n| n > 0) {
                     let Some(end) = had.windows(4).position(|w| w == b"\r\n\r\n") else { continue };
-                    let ask = String::from_utf8(had.drain(..end + 4).collect()).unwrap();
+                    let head = String::from_utf8_lossy(&had[..end]).into_owned();
+                    let more = head.lines().find_map(|l| l.strip_prefix("content-length: ")).map_or(0, |n| n.parse().unwrap());
+                    if had.len() < end + 4 + more {
+                        continue;
+                    }
+                    let ask = String::from_utf8(had.drain(..end + 4 + more).collect()).unwrap();
                     let path = ask.split(' ').nth(1).unwrap().to_string();
                     heard.lock().unwrap().push(ask);
                     let (status, body) = says.lock().unwrap()(&path);

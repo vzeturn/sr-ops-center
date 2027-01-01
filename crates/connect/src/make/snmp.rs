@@ -322,7 +322,7 @@ impl Row<'_> {
     }
 }
 
-fn note(what: &str, name: &str, n: Option<i64>, bad: bool) -> Value {
+pub(super) fn note(what: &str, name: &str, n: Option<i64>, bad: bool) -> Value {
     json!({"what": what, "name": name, "n": n, "bad": bad})
 }
 

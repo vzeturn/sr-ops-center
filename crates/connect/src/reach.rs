@@ -3,12 +3,12 @@
 
 use aws_lc_rs::digest::{SHA256, digest};
 use base::{Value, serde_json};
-use http_body_util::{BodyExt, Empty, Limited};
+use http_body_util::{BodyExt, Full, Limited};
 use hyper::{
-    Request,
+    Method, Request,
     body::Bytes,
     client::conn::http1::{SendRequest, handshake},
-    header::{ACCEPT, HOST, HeaderName, HeaderValue, USER_AGENT},
+    header::{ACCEPT, CONTENT_TYPE, HOST, HeaderName, HeaderValue, USER_AGENT},
 };
 use hyper_util::rt::TokioIo;
 use std::{
@@ -100,24 +100,30 @@ pub struct Line {
     host: String,
     port: u16,
     pin: Option<String>,
-    sign: (HeaderName, HeaderValue),
+    /// The header with the account in it.
+    sign: Option<(HeaderName, HeaderValue)>,
     /// Only a test talks to its own computer.
     own: bool,
-    open: Option<SendRequest<Empty<Bytes>>>,
+    open: Option<SendRequest<Full<Bytes>>>,
     /// The address that answered.
     pub ip: Option<IpAddr>,
 }
 
 impl Line {
-    /// `sign` is the header with the account in it.
-    pub fn new(host: &str, port: u16, pin: Option<String>, sign: (&'static str, String), own: bool) -> Result<Line, Trouble> {
-        // What stands in the error of the library may be the secret, so it is not repeated.
-        let mut value = HeaderValue::from_str(&sign.1).map_err(|_| other("the account or key has signs that cannot be sent"))?;
-        value.set_sensitive(true);
-        Ok(Line { host: host.into(), port, pin, sign: (HeaderName::from_static(sign.0), value), own, open: None, ip: None })
+    pub fn new(host: &str, port: u16, pin: Option<String>, own: bool) -> Line {
+        Line { host: host.into(), port, pin, sign: None, own, open: None, ip: None }
     }
 
-    async fn connect(&mut self) -> Result<SendRequest<Empty<Bytes>>, Trouble> {
+    /// From now on every question carries this header.
+    pub fn sign(&mut self, name: &'static str, value: String) -> Result<(), Trouble> {
+        // What stands in the error of the library may be the secret, so it is not repeated.
+        let mut value = HeaderValue::from_str(&value).map_err(|_| other("the account or key has signs that cannot be sent"))?;
+        value.set_sensitive(true);
+        self.sign = Some((HeaderName::from_static(name), value));
+        Ok(())
+    }
+
+    async fn connect(&mut self) -> Result<SendRequest<Full<Bytes>>, Trouble> {
         let found = timeout(CONNECT, tokio::net::lookup_host((self.host.as_str(), self.port))).await;
         let all: Vec<IpAddr> = found.map_err(|_| other(NO_NAME))?.map_err(|_| other(NO_NAME))?.map(|a| a.ip().to_canonical()).collect();
         let asked: Vec<IpAddr> = all.iter().copied().filter(|ip| self.own || !no_device(*ip)).take(4).collect();
@@ -162,20 +168,26 @@ impl Line {
         Ok(send)
     }
 
-    async fn once(&mut self, path: &str) -> Result<(u16, Vec<u8>), Trouble> {
+    async fn once(&mut self, path: &str, tell: Option<&Value>) -> Result<(u16, Vec<u8>), Trouble> {
         let mut send = match self.open.take() {
             Some(s) => s,
             None => self.connect().await?,
         };
         let place = if self.host.contains(':') { format!("[{}]", self.host) } else { self.host.clone() };
         let place = if self.port == 443 { place } else { format!("{place}:{}", self.port) };
-        let ask = Request::get(path)
+        let mut ask = Request::builder()
+            .method(if tell.is_some() { Method::POST } else { Method::GET })
+            .uri(path)
             .header(HOST, place)
             .header(USER_AGENT, "sr-ops-center")
-            .header(ACCEPT, "application/json")
-            .header(&self.sign.0, &self.sign.1)
-            .body(Empty::new())
-            .map_err(|_| other(STRANGE))?;
+            .header(ACCEPT, "application/json");
+        if let Some((name, value)) = &self.sign {
+            ask = ask.header(name, value);
+        }
+        if tell.is_some() {
+            ask = ask.header(CONTENT_TYPE, "application/json");
+        }
+        let ask = ask.body(tell.map(|v| Full::from(v.to_string())).unwrap_or_default()).map_err(|_| other(STRANGE))?;
         let whole = async {
             send.ready().await.map_err(|_| other(NO_ANSWER))?;
             let answer = send.send_request(ask).await.map_err(|_| other(NO_ANSWER))?;
@@ -191,20 +203,28 @@ impl Line {
     /// Asks once more if the device had closed the connection in between. A page that sends elsewhere is not followed.
     pub async fn get(&mut self, path: &str) -> Result<(u16, Vec<u8>), Trouble> {
         let used = self.open.is_some();
-        match self.once(path).await {
-            Err(Trouble::Other(why)) if used && why == NO_ANSWER => self.once(path).await,
+        match self.once(path, None).await {
+            Err(Trouble::Other(why)) if used && why == NO_ANSWER => self.once(path, None).await,
             heard => heard,
         }
     }
 
     /// The answer as data, if all is well. `bad` says what another status means.
     pub async fn json(&mut self, path: &str, bad: fn(u16, &Value) -> Trouble) -> Result<Value, Trouble> {
-        let (status, body) = self.get(path).await?;
-        let value = serde_json::from_slice(&body);
-        match status {
-            200 => value.map_err(|_| other(STRANGE)),
-            _ => Err(bad(status, &value.unwrap_or_default())),
-        }
+        data(self.get(path).await?, bad)
+    }
+
+    /// Only to sign in, where a maker wants the account that way. It is asked once and changes nothing.
+    pub async fn sign_in(&mut self, path: &str, account: &Value, bad: fn(u16, &Value) -> Trouble) -> Result<Value, Trouble> {
+        data(self.once(path, Some(account)).await?, bad)
+    }
+}
+
+fn data((status, body): (u16, Vec<u8>), bad: fn(u16, &Value) -> Trouble) -> Result<Value, Trouble> {
+    let value = serde_json::from_slice(&body);
+    match status {
+        200 => value.map_err(|_| other(STRANGE)),
+        _ => Err(bad(status, &value.unwrap_or_default())),
     }
 }
 

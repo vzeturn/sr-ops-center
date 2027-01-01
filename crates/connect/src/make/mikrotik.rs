@@ -23,8 +23,8 @@ pub const KIND: Kind = Kind {
     tried: Tried::Sample,
 };
 
-pub fn sign(c: &Config) -> (&'static str, String) {
-    ("authorization", format!("Basic {}", desk::base64(format!("{}:{}", c.get("user"), c.get("password")).as_bytes())))
+pub fn basic(c: &Config) -> String {
+    format!("Basic {}", desk::base64(format!("{}:{}", c.get("user"), c.get("password")).as_bytes()))
 }
 
 fn bad(status: u16, said: &Value) -> Trouble {
