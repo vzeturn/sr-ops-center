@@ -236,3 +236,11 @@ Written before the code. The name in square brackets is the test that holds the 
 93. An update that was cut off goes on when the script is started again, with the data of before. If somebody switched the product on since then or the data is newer, the script changes nothing and asks; going on by the word of a person sets the newer data aside and never deletes it.
 94. Removed: the data stays, the firewall rule goes. Installed again: the data is used.
 95. Another site: no request fails, IIS is not restarted, and only the module of Microsoft, when it is new, gives it a fresh process.
+
+## Find devices
+189. A range of a private network with at most 1024 addresses is taken, as `a.b.c.d/22` to `/32` or `a.b.c.d-e`. A public, too large or misspelled one is refused with a sentence that says what is allowed. [monitor: only_private_ranges_of_a_size_are_looked_at]
+190. A look finds an open port and writes the result; the ticked device is taken into the list once, however often it is taken; another device with a name that is there is added beside it and the first one is not changed. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once]
+191. One look at a time. After a stop nothing more is written into the look; a look that a restart cut off is closed and says so. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once]
+192. Only an administrator starts a look, and the log holds who and which range. While demo data is shown, the start is refused. Not tried by hand yet.
+193. A stopped look keeps what was found until about a second before, and the last 20 looks are kept. Not tried yet.
+194. A look at 1024 addresses of a real network ends, shows how far it is, and the devices watched meanwhile are asked as before. Not tried yet.

@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 base.workspace = true
+# The name that belongs to an address, as the system's resolver knows it.
+dns-lookup = "4"
 tokio = { workspace = true, features = ["io-util"] }
 # Not the TLS of Windows as for the alerts: that one fetches certificates from addresses the asked device chooses.
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }

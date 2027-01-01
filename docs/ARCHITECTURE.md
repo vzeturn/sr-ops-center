@@ -64,6 +64,9 @@ Rules for a device sign-in: it is typed once, stored encrypted, and never shown,
 
 The service does all of this itself. Otherwise every customer would need a second machine only for Uptime Kuma, which is what the move to IIS is meant to avoid. Whoever has a Kuma keeps it: the existing client of kuma-dash becomes a connector.
 
+## Find devices
+An administrator types a range of a private network, at most 1024 addresses. The page only writes this down (`monitor_find`); the job `monitor.find` of the service does the look, in a task of its own, so the questions to the watched devices go on as before. 64 addresses side by side: two echoes, then a connection to a few usual ports. Nothing is sent to a port and no sign-in is tried. A device that answered an echo or has an open port is listed with the name of the system's resolver and with what its ports make it look like, which is a guess. Ticked devices go into the list through the same code as a list from a file (`park::add`), which here only adds and never changes a device that is there. Looking at a network can set off an intrusion detection system; the page says so, every start is in the log, and demo data never reaches out.
+
 ## Demo data
 An administrator switches it on in the settings. The service then makes a file `demo-….db` beside the real data, with the same tables, and plays a story in it: random devices fail, get slow or run out of toner and come back. The rules for faults and incidents are the real ones, only the answers of the devices are made up. Nothing is asked over the network, and the jobs that send alerts or read makers never run for this file.
 

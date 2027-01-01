@@ -457,6 +457,41 @@ pub fn take(db: &Connection, now: i64, who: &str, list: List) -> Result<Outcome>
     Ok(out)
 }
 
+/// The host of an address, however the device is asked. Two devices with one host are one machine.
+pub fn host(address: &str) -> String {
+    use asset::Way;
+    let host = match asset::way(address) {
+        Some(Way::Ping(host) | Way::Port { host, .. } | Way::Web { host, .. }) => host,
+        None => address,
+    };
+    host.trim_end_matches('.').to_ascii_lowercase()
+}
+
+/// Takes in devices that were found, as (name, address, kind). It only adds: a machine that is in the list, by its address
+/// or by that name as its address, stays as it is, and a name that another device has gets the address behind it.
+pub fn add(db: &Connection, now: i64, who: &str, found: &[(String, String, String)]) -> Result<Outcome> {
+    let all = known(db)?;
+    let mut hosts: HashSet<String> = all.iter().map(|k| host(&k.address)).collect();
+    let mut names: HashSet<String> = all.iter().map(|k| fold(&k.name)).collect();
+    let (mut list, mut same) = (List::default(), 0);
+    for (i, (name, address, kind)) in found.iter().enumerate() {
+        if hosts.contains(&host(name)) || !hosts.insert(host(address)) {
+            same += 1;
+            continue;
+        }
+        let (mut free, mut n) = (name.trim().to_string(), 1);
+        while !names.insert(fold(&free)) {
+            let behind = if n == 1 { format!(" ({address})") } else { format!(" ({address}, {n})") };
+            free = name.trim().chars().take(120usize.saturating_sub(behind.chars().count())).collect::<String>() + &behind;
+            n += 1;
+        }
+        list.rows.push(Row { line: i + 1, name: free, address: address.clone(), kind: Some(kind.clone()), ..Row::default() });
+    }
+    let mut out = take(db, now, who, list)?;
+    out.same += same;
+    Ok(out)
+}
+
 /// The same work, undone at the end.
 pub fn look(db: &Connection, now: i64, who: &str, list: List) -> Result<Outcome> {
     db.execute_batch("SAVEPOINT look")?;

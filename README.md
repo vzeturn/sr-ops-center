@@ -23,6 +23,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Maintenance planned ahead for many devices, a pause for one, an own pace of asking for the few that need it | works |
 | A map of the network that shows where a loss begins and what it takes with it | works |
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
+| Find devices in a range of the own network and take in the ticked ones | new, tried in tests only |
 | Incidents from faults and by hand, four levels with limits, handed to a person, with steps and solutions; a list for Excel by month | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |

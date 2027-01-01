@@ -5,6 +5,8 @@ mod desk;
 mod engine;
 mod fault;
 mod figures;
+mod find;
+mod find_desk;
 mod map;
 mod old;
 mod pages;
@@ -23,7 +25,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "monitor",
     name: ("Giám sát", "Monitoring"),
-    migrations: &[TABLES, PAST, OF_FAULT, WHY, REST],
+    migrations: &[TABLES, PAST, OF_FAULT, WHY, REST, FINDS],
     wall: Some(Part {
         pages: &[
             Page { id: "infra", name: pages::INFRA, usual: true, build: pages::infra },
@@ -40,6 +42,8 @@ pub const MODULE: Module = Module {
     jobs: &[
         Job { name: "monitor.ping", every: 0, work: Work::Always(|path, stop| Box::pin(engine::run(path, stop))) },
         Job { name: "monitor.usual", every: 10 * MINUTE, work: Work::Short(figures::learn_usual) },
+        // A task of its own: a look waits long for the network and must not hold up the questions to the devices.
+        Job { name: "monitor.find", every: 0, work: Work::Always(|path, stop| Box::pin(find::run(path, stop))) },
         Job { name: "monitor.tidy", every: HOUR, work: Work::Short(figures::tidy) },
     ],
     desk: Some(desk::DESK),
@@ -65,6 +69,16 @@ const WHY: &str = "ALTER TABLE monitor_state ADD COLUMN why TEXT NOT NULL DEFAUL
 const REST: &str = "
 CREATE TABLE monitor_rest(asset INTEGER NOT NULL, began INTEGER NOT NULL, ended INTEGER, PRIMARY KEY(asset, began)) STRICT, WITHOUT ROWID;
 CREATE INDEX monitor_rest_ended ON monitor_rest(ended);
+";
+
+/// Looks through a range of addresses and what answered. `asset` is the device of the list it was known as or became.
+const FINDS: &str = "
+CREATE TABLE monitor_find(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, began_by TEXT NOT NULL, range TEXT NOT NULL, asked_at INTEGER NOT NULL, began INTEGER, ended INTEGER,
+  total INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, fault TEXT NOT NULL DEFAULT '') STRICT;
+CREATE TABLE monitor_found(
+  find INTEGER NOT NULL REFERENCES monitor_find(id) ON DELETE CASCADE, ip TEXT NOT NULL, name TEXT NOT NULL, ms REAL, ports TEXT NOT NULL,
+  kind TEXT NOT NULL, asset INTEGER, PRIMARY KEY(find, ip)) STRICT, WITHOUT ROWID;
 ";
 
 const TABLES: &str = "

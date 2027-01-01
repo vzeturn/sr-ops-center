@@ -36,7 +36,9 @@ mod system {
     impl Pinger {
         pub fn new() -> io::Result<Pinger> {
             let waiting = Arc::new(Waiting::default());
-            let mark = std::process::id() as u64 ^ 0x5352_4f50_535f_4543;
+            // Each one has its own mark: macOS hands every answer to every socket, and they all count their requests from 1.
+            static MADE: AtomicU64 = AtomicU64::new(0);
+            let mark = (std::process::id() as u64 ^ 0x5352_4f50_535f_4543).wrapping_add(MADE.fetch_add(1, Ordering::Relaxed) << 32);
             let open = |domain, protocol| -> io::Result<Socket> {
                 let s = Socket::new(domain, Type::DGRAM, Some(protocol))?;
                 let ear = s.try_clone()?;
