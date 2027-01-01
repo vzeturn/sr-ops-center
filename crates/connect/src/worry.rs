@@ -21,6 +21,7 @@ CREATE TABLE connect_worry(
 ";
 
 /// What people were told about an open fault, as `{kind: `TOLD`}`, and what is new, with the time it was first seen.
+/// What was told and went away has the time it was first missed, below zero.
 /// NULL: the fault was opened before this was kept.
 pub(crate) const KINDS: &str = "ALTER TABLE connect_worry ADD COLUMN kinds TEXT;";
 const TOLD: i64 = 0;
@@ -31,6 +32,8 @@ const GONE: &str = "gone:";
 const AT_ONCE: [&str; 8] = ["smoke", "gas", "carbon_monoxide", "water", "on_battery", "wan_down", "bypass", "overload"];
 /// Many people notice these, or something is in danger.
 const MAJOR: [&str; 7] = ["smoke", "gas", "carbon_monoxide", "water", "on_battery", "wan_down", DISKS];
+/// What was told and was gone that long, two readings one after the other, is new when it comes back. Less is flapping.
+const AWAY: i64 = 2 * EVERY - MINUTE;
 /// More than one disk of a device has failed: the next one may take the data with it.
 const DISKS: &str = "disks";
 /// What a controller misses. A sensor that says nothing for a while is no trouble.
@@ -159,6 +162,7 @@ struct Bad {
 struct Kind {
     key: String,
     what: String,
+    disk: bool,
     /// None: it only weighs, and other kinds say it.
     words: Option<(String, String)>,
 }
@@ -170,14 +174,20 @@ impl Kind {
     fn major(&self) -> bool {
         MAJOR.contains(&self.what.as_str())
     }
+    /// Is told again when it was gone and comes back: the next power loss, the next failure of a disk.
+    fn again(&self) -> bool {
+        self.major() || self.disk
+    }
 }
 
 fn kinds(notes: &[&Value]) -> Vec<Kind> {
     let text = |n: &Value, key: &str| n[key].as_str().unwrap_or("").to_string();
-    let mut all: Vec<Kind> =
-        notes.iter().map(|n| Kind { key: format!("{}:{}", text(n, "what"), text(n, "name")), what: text(n, "what"), words: Some(words(n)) }).collect();
+    let mut all: Vec<Kind> = notes
+        .iter()
+        .map(|n| Kind { key: format!("{}:{}", text(n, "what"), text(n, "name")), what: text(n, "what"), disk: n["part"] == "disk", words: Some(words(n)) })
+        .collect();
     if notes.iter().filter(|n| n["part"] == "disk").count() > 1 {
-        all.push(Kind { key: DISKS.into(), what: DISKS.into(), words: None });
+        all.push(Kind { key: DISKS.into(), what: DISKS.into(), disk: true, words: None });
     }
     all
 }
@@ -302,7 +312,8 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
     Ok(())
 }
 
-/// A device whose fault is open says something new: people are told again, once for each kind until the fault ends.
+/// A device whose fault is open says something new: people are told again, once for each kind. What is
+/// major, or a disk, is told once more when it was away for a while and comes back.
 fn more(db: &Connection, now: i64, id: i64, fault: &str, had: Option<&str>, b: &Bad) -> Result<()> {
     let mut all: BTreeMap<String, i64> = match had.and_then(|text| serde_json::from_str(text).ok()) {
         Some(all) => all,
@@ -313,8 +324,21 @@ fn more(db: &Connection, now: i64, id: i64, fault: &str, had: Option<&str>, b: &
             b.kinds.iter().filter(|k| major || !k.major()).map(|k| (k.key.clone(), TOLD)).collect()
         }
     };
-    // What went away before anybody was told starts anew.
-    all.retain(|key, seen| *seen == TOLD || b.kinds.iter().any(|k| k.key == *key));
+    all.retain(|key, seen| {
+        match b.kinds.iter().find(|k| k.key == *key) {
+            // What went away before anybody was told starts anew.
+            None if *seen > TOLD => return false,
+            None if *seen == TOLD => *seen = -now,
+            Some(k) if *seen < TOLD => {
+                if k.again() && now + *seen >= AWAY {
+                    return false;
+                }
+                *seen = TOLD;
+            }
+            _ => {}
+        }
+        true
+    });
     for k in &b.kinds {
         all.entry(k.key.clone()).or_insert(now);
     }
