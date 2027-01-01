@@ -1,5 +1,6 @@
 //! Two devices that answer as the descriptions of their makers say, over real TLS on this computer.
 
+mod hass;
 mod makers;
 mod meraki;
 mod omada;
