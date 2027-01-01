@@ -3,7 +3,7 @@
 use crate::{devices, doc, live, store, types};
 use base::{
     Result, Value, db,
-    desk::{self, Act, Answer, Done, Page, Part, View, Visit},
+    desk::{self, Act, Answer, Done, Fact, Page, Part, View, Visit},
     html, json, refuse,
     rusqlite::OptionalExtension,
     say,
@@ -36,8 +36,23 @@ pub const DESK: Part = Part {
         Act { path: "device-remove", need: Role::Operator, run: device_remove },
         Act { path: "picture-add", need: Role::Operator, run: picture_add },
     ],
+    facts: Some(facts),
     ..Part::EMPTY
 };
+
+fn facts(v: &Visit) -> Result<Vec<Fact>> {
+    let named: i64 =
+        v.db.query_row("SELECT COUNT(*) FROM base_screen WHERE withdrawn IS NULL AND (pages='' OR ','||pages||',' LIKE '%,map-names,%')", [], |r| r.get(0))?;
+    Ok(vec![Fact {
+        goes_out: false,
+        what: say!(v, "Tên thiết bị trên màn hình TV", "Names of devices on TV screens"),
+        text: say!(
+            v,
+            "Số màn hình TV hiện trang \"Sơ đồ\" có tên thiết bị: {named}. Trang \"Sơ đồ không có tên thiết bị\" có thể chọn thay thế.",
+            "TV screens that show the page \"Map\" with the names of devices: {named}. \"Map without the names of devices\" can be chosen instead."
+        ),
+    }])
+}
 
 fn shell(title: String, mode: &str, style: &str) -> Page {
     let body =

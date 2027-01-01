@@ -296,7 +296,7 @@ button:focus,a:focus,select:focus,input:focus,[tabindex]:focus{outline:3px solid
 
 @media (max-width:1499px){#edTop h1{display:none}}
 @media (max-width:1359px){#edTree{width:196px}#edSide{width:288px}#edDraft{max-width:84px;white-space:normal;line-height:1.15}}
-@media (max-width:1199px){#edTop{gap:4px;padding:6px}#edTop button,#edTop .btn{padding:0 7px}#edCrumbs i+button:not(:last-child){max-width:84px}}
+@media (max-width:1199px){#edTop{gap:4px;padding:6px}#edTop .demo{font-size:0;padding:0 .3rem}#edTop .demo::after{content:"DEMO";font-size:.8rem}#edSaved{display:none}#edTop button,#edTop .btn{padding:0 7px}#edCrumbs i+button:not(:last-child){max-width:84px}}
 @media (max-width:999px){
   .ed-page{height:auto;overflow:auto}
   #edRoot{height:auto;min-height:100vh}

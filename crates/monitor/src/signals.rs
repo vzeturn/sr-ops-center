@@ -26,10 +26,12 @@ pub struct Signals {
 }
 
 pub fn signals(v: &Ctx, asset: i64) -> Result<Signals> {
-    let from = v.now - DAY;
+    let from = v.now - v.now.rem_euclid(HOUR) - 23 * HOUR;
+    // The hours are added up now and then, so the last two are read minute by minute.
     let mut query = v.db.prepare_cached(
-        "SELECT (minute-?2)/?3,SUM(sent),SUM(lost),SUM(avg_ms*(sent-lost))/NULLIF(SUM(CASE WHEN avg_ms IS NULL THEN 0 ELSE sent-lost END),0) \
-         FROM monitor_minute WHERE asset=?1 AND minute>=?2 GROUP BY 1",
+        "SELECT (at-?2)/?3,SUM(sent),SUM(lost),SUM(ms*(sent-lost))/NULLIF(SUM(CASE WHEN ms IS NULL THEN 0 ELSE sent-lost END),0) FROM ( \
+         SELECT hour AS at,sent,lost,avg_ms AS ms FROM monitor_hour WHERE asset=?1 AND hour>=?2 AND hour<?2+22*?3 \
+         UNION ALL SELECT minute,sent,lost,avg_ms FROM monitor_minute WHERE asset=?1 AND minute>=?2+22*?3) GROUP BY 1",
     )?;
     let by: HashMap<i64, Hour> = query
         .query_map(params![asset, from, HOUR], |r| Ok((r.get(0)?, Hour { sent: r.get(1)?, lost: r.get(2)?, ms: r.get(3)? })))?
@@ -67,7 +69,7 @@ mod tests {
     fn plain_answers_tell_loss_drops_and_company() {
         let mut db = Connection::open_in_memory().unwrap();
         base::db::migrate(&mut db, &[crate::MODULE]).unwrap();
-        let now = 1_800_000_000_000;
+        let now = 1_800_000_000_000 + HOUR / 2;
         db.execute_batch("PRAGMA foreign_keys=OFF").unwrap();
         for (fault, began) in [(1, now - 2 * DAY), (2, now - HOUR)] {
             db.execute("INSERT INTO monitor_fault(id,began,ended,place,devices) VALUES(?1,?2,?2,'',2)", [fault, began]).unwrap();
@@ -79,10 +81,14 @@ mod tests {
         for (n, lost, ms) in [(1, 0, Some(4.0)), (2, 30, Some(8.0)), (3, 60, None)] {
             db.execute("INSERT INTO monitor_minute VALUES(?1,7,60,?2,?3,?3)", params![now - n * 60_000, lost, ms]).unwrap();
         }
+        for hours in [1, 5] {
+            db.execute("INSERT INTO monitor_hour VALUES(?1,7,3600,36,5.0,9.0)", [now - HOUR / 2 - hours * HOUR]).unwrap();
+        }
         let s = signals(&Ctx { db: &db, now, lang: Lang::En }, 7).unwrap();
         assert_eq!((s.day, s.week, s.with.as_slice()), (1, 2, [(8, 2)].as_slice()));
         assert_eq!((s.hours[23].sent, s.hours[23].lost), (180, 90));
         assert!((s.hours[23].ms.unwrap() - 480.0 / 90.0).abs() < 0.01);
+        assert_eq!((s.hours[18].sent, s.hours[18].lost, s.hours[18].ms, s.hours[22].sent), (3600, 36, Some(5.0), 0));
         assert_eq!(s.last, Some((now - HOUR, Some(now - HOUR + 1000))));
     }
 }

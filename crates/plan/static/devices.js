@@ -69,6 +69,7 @@
   ED.changes.tick = function (el) { var id = el.getAttribute('data-id'), i = ticked.indexOf(id); if (el.checked && i < 0) ticked.push(id); if (!el.checked && i >= 0) ticked.splice(i, 1); fill(); var b = $('dvBody').querySelector('[data-id="' + id + '"]'); if (b) b.focus({ preventScroll: true }); };
   ED.changes.tickAll = function (el) { var ids = rows().map(function (d) { return d.id; }); ticked = ticked.filter(function (i) { return ids.indexOf(i) < 0; }).concat(el.checked ? ids : []); fill(); };
   ED.acts.sort = function (el) { var k = el.getAttribute('data-key'); if (sort === k) dir = -dir; else { sort = k; dir = 1; } fill(); var b = $('dvHead').querySelector('[data-key="' + k + '"]'); if (b) b.focus(); };
+  ED.swapTicked = function (f) { ticked = ticked.map(f); };
   ED.acts.untick = function () { ticked = []; fill(); };
 
   function place_(ids) {

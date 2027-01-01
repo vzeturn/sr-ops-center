@@ -251,6 +251,12 @@
     if (!name) return 'A name is needed.';
     if (!TYPES[d.type]) return 'A type is needed.';
     if (s.devices.some(function (o) { return o.id !== id && o.name.toLowerCase() === name.toLowerCase() && !(o.type === 'rack' && d.type === 'rack'); })) return 'The name ' + name + ' is already used.';
+    var at = String(d.address || '').trim().toLowerCase(), before = id && Plan.device(s, id), twin;
+    if (at && (!before || String(before.address || '').trim().toLowerCase() !== at)) {
+      if (/[\s?#@]/.test(at)) return 'The address is an IP or a host name, tcp://host:port or http(s)://host/path, without an account, a space, "?" or "#".';
+      twin = s.devices.filter(function (o) { return o.id !== id && String(o.address || '').trim().toLowerCase() === at; })[0];
+      if (twin) return 'The address ' + d.address + ' is already used by ' + twin.name + '.';
+    }
     if (name.length > 120) return 'The name is too long. At most 120 characters.';
     var off = function (v, lo, hi) { return v !== '' && v !== null && v !== undefined && !(+v >= lo && +v <= hi && +v % 1 === 0); };
     if (off(d.every, 10, 86400)) return 'Check every: 10 to 86400 seconds.';

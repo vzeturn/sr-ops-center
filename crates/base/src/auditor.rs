@@ -64,8 +64,8 @@ pub fn page(v: &Visit) -> Result<Answer> {
                     say!(v, "Màn hình TV", "TV screens"),
                     say!(
                         v,
-                        "{screens} màn hình đang dùng. Mỗi màn hình có địa chỉ riêng, chỉ đọc, chỉ mở được trong mạng nội bộ, không hiện tên hay địa chỉ thiết bị.",
-                        "{screens} in use. Each has an address of its own that only reads, opens only from the internal network and shows no name or address of a device."
+                        "{screens} màn hình đang dùng. Mỗi màn hình có địa chỉ riêng, chỉ đọc, chỉ mở được trong mạng nội bộ, không hiện địa chỉ thiết bị hay tài khoản nào.",
+                        "{screens} in use. Each has an address of its own that only reads, opens only from the internal network and shows no address of a device and no account."
                     )
                 ),
             ])

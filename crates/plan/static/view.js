@@ -49,7 +49,8 @@
   function incident(a) {
     return '<h3>' + whole(a.what) + '</h3><p><b>' + whole(U.where(a)) + '</b></p><p>Since ' + M.clock(a.since, a.began) + ', ' + U.ago(a.since) + '.' + (a.owner ? ' Owner: ' + esc(a.owner) + '.' : '') + '</p>' +
       '<div class="acts">' + (a.incident ? '<a class="btn main" href="/incidents/case/' + a.incident + '">' + (M.acked[a.key] ? 'Open the incident' : 'Acknowledge in the incident') + '</a>' : '') + '<button type="button" class="btn" data-act="show">Show on the map</button></div>' +
-      part('Do now', a.steps.length ? '<ol class="todo">' + a.steps.map(function (x, i) { return '<li class="' + esc(x.state || '') + '">' + (i + 1) + '. ' + whole(x.text) + (x.state === 'done' ? ' <b>Done</b>' : '') + '</li>'; }).join('') + '</ol>' : '') +
+      part('Do now', a.steps.length ? '<ol class="todo">' + a.steps.filter(function (x) { return !x.state; }).map(function (x, i) { return '<li class="' + esc(x.state || '') + '">' + (i + 1) + '. ' + whole(x.text) + (x.state === 'done' ? ' <b>Done</b>' : '') + '</li>'; }).join('') + '</ol>' : '') +
+      part('How far it got', a.steps.filter(function (x) { return x.state; }).map(function (x) { return '<p>' + whole(x.text) + (x.state === 'done' ? ' <b>Done</b>' : '') + '</p>'; }).join('')) +
       part('Impact', a.impact && '<p>' + whole(a.impact) + '</p>') + part('Likely cause', a.cause && '<p>' + whole(a.cause) + '</p>') +
       part(esc(M.name(a.target)), bars(a.target)) +
       part('Cut off behind it: ' + a.affected.length, a.affected.length ? '<div class="links">' + a.affected.filter(function (i) { return M.all[i]; }).map(idButton).join('') + '</div>' : '');

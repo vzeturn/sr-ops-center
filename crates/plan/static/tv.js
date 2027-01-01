@@ -54,14 +54,17 @@
   }
   function pair(name, html) { return html ? '<div class="pair"><div class="k">' + name + '</div><div class="v">' + html + '</div></div>' : ''; }
   function card(a, i, n) {
-    var steps = a.steps.filter(function (s) { return s.state !== 'done'; }).slice(0, 4), who = M.acked[a.key];
+    var steps = a.steps.filter(function (s) { return !s.state; }).slice(0, 4), who = M.acked[a.key];
     el('card').className = 'tvp on ' + U.sev(a);
     var h = '<div class="band">' + window.icon(U.sev(a)) + '<span>' + U.sevWord(a) + '</span><small>' + (n > 1 ? 'Alarm ' + (i + 1) + ' of ' + n : '') + '</small></div><div class="body">' +
       '<div class="what">' + U.whole(a.what) + '</div>' + pair('Where', U.esc(U.where(a))) + pair('Since', U.esc(M.clock(a.since, a.began)) + ', ' + U.ago(a.since)) +
       pair('Impact', a.impact && U.whole(a.impact)) + pair('Likely cause', a.cause && U.whole(a.cause)) +
       (steps.length ? '<div class="do"><div class="k">Do now</div><ol>' + steps.map(function (s) { return '<li><span>' + U.whole(s.text) + '</span></li>'; }).join('') + '</ol></div>' : '') +
       '<div class="tvown">' + (a.owner ? '<span><span class="k">Team</span> <b>' + U.esc(a.owner) + '</b></span>' : '') + '<span>' + (who ? (who === true ? '<b>Somebody has taken it</b>' : 'Taken by <b>' + U.esc(who) + '</b>') : '<b>Nobody has taken it yet</b>') + '</span></div></div>';
-    if (el('card').last !== h) { el('card').innerHTML = h; el('card').last = h; }
+    if (el('card').last === h) return;
+    el('card').innerHTML = h; el('card').last = h;
+    // Who has it stays in sight: the last steps give way when the screen is low.
+    for (var body = el('card').querySelector('.body'), over = function (e) { return e.scrollHeight > e.clientHeight + 2; }, li; (over(body) || over(el('card'))) && (li = body.querySelectorAll('.do li')).length > 1;) li[li.length - 1].remove();
   }
   function list(all, key) {
     var at = Math.max(0, all.map(function (a) { return a.key; }).indexOf(key)), from = Math.max(0, Math.min(at - 3, all.length - 8)), h = '<h2>Open alarms: ' + all.length + '</h2><ul>';
