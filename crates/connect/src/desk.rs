@@ -109,6 +109,7 @@ fn reason(v: &Visit, why: &str) -> String {
         ("the client ID or its secret is refused", "Client ID hoặc Client Secret bị từ chối"),
         ("the API key is refused", "API key bị từ chối"),
         ("the API key may not read this", "API key không có quyền đọc"),
+        ("the key sees no organization whose API is on", "API key không thấy tổ chức nào đang bật API"),
         ("the account or its password is refused", "tài khoản hoặc mật khẩu bị từ chối"),
         ("the REST interface is switched off for this account or address", "giao diện REST đang tắt với tài khoản hoặc địa chỉ này"),
         ("the account may not read this", "tài khoản không có quyền đọc"),

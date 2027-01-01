@@ -81,7 +81,12 @@ async fn ask(d: &Due, known: &Known, own: bool) -> std::result::Result<Seen, Tro
         return reach::within(MOST, make::snmp::read(&d.kind, &d.address, &config, known, own)).await;
     }
     let (host, port) = place(&d.address).ok_or_else(|| other(reach::NO_NAME))?;
-    let cloud = make::kind(&d.kind).is_some_and(|k| matches!(k.by, By::Cloud(_)));
+    let cloud = match make::kind(&d.kind).map(|k| k.by) {
+        // Checked when it was saved, and once more before the key goes out.
+        Some(By::Cloud(all)) if !own && !all.contains(&d.address.as_str()) => return Err(other(reach::NO_NAME)),
+        Some(By::Cloud(_)) => true,
+        _ => false,
+    };
     // Only a test has a cloud with a certificate of its own.
     let mut line = if cloud && !(own && d.pin.is_some()) { Line::public(host, port, own) } else { Line::new(host, port, d.pin.clone(), own) };
     reach::within(MOST, make::read(&d.kind, &mut line, &config, known)).await

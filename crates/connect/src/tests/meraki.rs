@@ -65,6 +65,28 @@ fn a_cloud_without_a_valid_certificate_gets_no_key() {
 }
 
 #[test]
+fn a_key_that_is_refused_or_sees_nothing_is_told() {
+    let work = Runtime::new().unwrap();
+    let (it, mut db) = start(&work);
+    db.execute("UPDATE connect_link SET pin=?1", [&it.print]).unwrap();
+    let now = 1_000 * MINUTE;
+    round(&mut db, now, true).unwrap();
+    // The administrator lost the organization: its devices do not vanish as if all were well.
+    it.now_says(|_| (200, json!([])));
+    round(&mut db, now + 6 * MINUTE, true).unwrap();
+    assert_eq!(one::<i64>(&db, "SELECT count(*) FROM connect_thing"), 5);
+    assert!(page(&db, now, "link", Some(1)).contains("the key sees no organization whose API is on"));
+    // A refusal counts even if its text never comes whole.
+    it.now_says(|_| (401, json!("cut")));
+    let had = it.count();
+    for n in 2..5 {
+        round(&mut db, now + n * 6 * MINUTE, true).unwrap();
+    }
+    assert_eq!(it.count(), had + 1);
+    assert!(page(&db, now, "link", Some(1)).contains("the API key is refused"));
+}
+
+#[test]
 fn the_cloud_of_meraki_is_read_page_by_page() {
     let work = Runtime::new().unwrap();
     let (it, mut db) = start(&work);

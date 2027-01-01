@@ -192,6 +192,10 @@ pub async fn read(line: &mut Line) -> Result<Seen, Trouble> {
     let began = Instant::now();
     let mut orgs = list(line, ROOT).await?;
     orgs.retain(|o| o["api"]["enabled"] != false);
+    // Lost access is not "no devices": what was read before stays, and the connection shows it.
+    if orgs.is_empty() {
+        return Err(other("the key sees no organization whose API is on"));
+    }
     let (mut clients, mut things) = (None, Vec::new());
     let mut parts = Vec::new();
     for org in &orgs {

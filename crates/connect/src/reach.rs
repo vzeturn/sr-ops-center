@@ -32,6 +32,8 @@ use tokio_rustls::{
 /// For one address to take the connection, and for one answer.
 const CONNECT: Duration = Duration::from_secs(5);
 const ANSWER: Duration = Duration::from_secs(10);
+/// For the text of a refusal, which says no more than why.
+const REFUSAL: Duration = Duration::from_secs(2);
 /// An answer that is longer is not one of these programs.
 const MOST: usize = 4 * 1024 * 1024;
 
@@ -222,11 +224,16 @@ impl Line {
             let status = answer.status().as_u16();
             let links = answer.headers().get_all(LINK).iter().filter_map(|h| h.to_str().ok());
             let more = links.flat_map(|h| h.split('<')).find_map(next);
-            let body = Limited::new(answer.into_body(), MOST).collect().await.map_err(|_| other(STRANGE))?;
-            Ok((status, body.to_bytes().to_vec(), more))
+            let body = Limited::new(answer.into_body(), MOST).collect();
+            // A refusal counts also if its text never comes whole: the account may not be sent again.
+            if matches!(status, 401 | 403) {
+                let body = timeout(REFUSAL, body).await.ok().and_then(Result::ok).map(|b| b.to_bytes().to_vec());
+                return Ok((status, body.is_some(), body.unwrap_or_default(), more));
+            }
+            Ok((status, true, body.await.map_err(|_| other(STRANGE))?.to_bytes().to_vec(), more))
         };
-        let (status, body, more) = timeout(ANSWER, whole).await.map_err(|_| other(NO_ANSWER))??;
-        (self.open, self.next) = (Some(send), more);
+        let (status, good, body, more) = timeout(ANSWER, whole).await.map_err(|_| other(NO_ANSWER))??;
+        (self.open, self.next) = (good.then_some(send), more);
         Ok((status, body))
     }
 

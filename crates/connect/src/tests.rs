@@ -76,12 +76,20 @@ impl Device {
                     let path = ask.split(' ').nth(1).unwrap().to_string();
                     heard.lock().unwrap().push(ask);
                     let (status, body) = says.lock().unwrap()(&path);
+                    // The text "cut" promises more than it brings, and then the device hangs up.
+                    let cut = body == "cut";
                     let body = body.to_string();
                     let more = goes_on.lock().unwrap().take_if(|(at, _)| path.contains(*at));
                     let more =
                         more.map(|(_, to)| format!("link: <https://else.example/>; rel=first, <https://else.example{to}>; rel=next\r\n")).unwrap_or_default();
-                    let text = format!("HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n{more}content-length: {}\r\n\r\n{body}", body.len());
+                    let text = format!(
+                        "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n{more}content-length: {}\r\n\r\n{body}",
+                        body.len() + usize::from(cut)
+                    );
                     let _ = s.write_all(text.as_bytes()).await;
+                    if cut {
+                        break;
+                    }
                 }
             }
         });
