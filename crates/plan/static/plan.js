@@ -93,7 +93,17 @@
 
   /* ---- changes: each takes a state and returns a new one, or throws Error with words for the user ---- */
   var op = Plan.op = {};
-  function ch(s, fn) { var n = copy(s); fn(n); return n; }
+  /* more than the server keeps is refused here, before it is drawn */
+  function full(a, b, most, what) { if (b > most && b > a) throw new Error('There can be ' + most + ' ' + what + ' at most.'); }
+  function ch(s, fn) {
+    var n = copy(s); fn(n);
+    full(s.doc.buildings.length, n.doc.buildings.length, 40, 'buildings on a site');
+    n.doc.buildings.forEach(function (b) {
+      full(0, b.floors.length, 60, 'floors in a building');
+      b.floors.forEach(function (f) { full(0, f.rooms.length, 400, 'rooms on a floor'); full(0, f.things.length, 2000, 'things on a floor'); });
+    });
+    return n;
+  }
   function box(pts) { var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; }), x = Math.min.apply(0, xs), y = Math.min.apply(0, ys); return { x: x, y: y, w: Math.max.apply(0, xs) - x, d: Math.max.apply(0, ys) - y }; }
   Plan.box = box;
 
@@ -164,7 +174,7 @@
   op.duplicateBuilding = function (s, id) {
     var nid = uid('b');
     var n = ch(s, function (n) {
-      var b = copy(Plan.building(n.doc, id)); b.id = nid; b.name += ' copy'; b.short += ' 2';
+      var b = copy(Plan.building(n.doc, id)); b.id = nid; b.name = b.name.slice(0, 55) + ' copy'; b.short += ' 2';
       b.x = n.doc.buildings.reduce(function (m, x) { return Math.max(m, x.x + x.w); }, 0) + 16;
       b.floors.forEach(function (f) { f.id = uid('floor'); reid(f); }); n.doc.buildings.push(b);
     });
@@ -189,7 +199,7 @@
   op.duplicateFloor = function (s, fid) {
     var nid = uid('floor');
     var n = ch(s, function (n) {
-      var h = Plan.floor(n.doc, fid), f = copy(h.f); f.id = nid; reid(f); f.name += ' copy'; f.short += "'";
+      var h = Plan.floor(n.doc, fid), f = copy(h.f); f.id = nid; reid(f); f.name = f.name.slice(0, 55) + ' copy'; f.short += "'";
       h.b.floors.forEach(function (x) { if (x.level > h.f.level) x.level++; }); f.level = h.f.level + 1; h.b.floors.push(f); byLevel(h.b);
     });
     n.added = nid; return n;
