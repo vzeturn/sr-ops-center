@@ -20,8 +20,8 @@ const PAGE: usize = 100;
 const SETTINGS: &[Setting] = &[
     Setting {
         key: receive::ON,
-        name: ("Nhận syslog (on/off)", "Receive syslog (on/off)"),
-        help: ("Bật để nhận tin nhắn của thiết bị có trong danh sách. Thường là off.", "on to receive messages of listed devices. Usually off."),
+        name: ("Nhận syslog", "Receive syslog"),
+        help: ("Nhận tin nhắn của thiết bị có trong danh sách. Thường là tắt.", "Receives the messages of listed devices. Usually off."),
         usual: "off",
         valid: |v| matches!(v, "on" | "off"),
     },
@@ -34,8 +34,8 @@ const SETTINGS: &[Setting] = &[
     },
     Setting {
         key: seen::ON,
-        name: ("Tìm thiết bị lạ mỗi giờ (on/off)", "Look for new devices every hour (on/off)"),
-        help: ("Chỉ tìm trong các dải ghi dưới đây. Thường là off.", "Only in the ranges below. Usually off."),
+        name: ("Tìm thiết bị lạ mỗi giờ", "Look for new devices every hour"),
+        help: ("Chỉ tìm trong các dải ghi dưới đây. Thường là tắt.", "Only in the ranges below. Usually off."),
         usual: "off",
         valid: |v| matches!(v, "on" | "off"),
     },
@@ -122,7 +122,7 @@ fn messages(v: &Visit) -> Result<Answer> {
     let levels = [say!(v, "Lỗi", "Errors"), say!(v, "Cảnh báo trở lên", "Warnings and worse")];
     let times = [say!(v, "1 giờ qua", "Last hour"), say!(v, "24 giờ qua", "Last 24 hours"), say!(v, "7 ngày qua", "Last 7 days")];
     let filter = html!(
-        "<form method=\"get\" action=\"/watch\">{}{}{}{}{}</form>",
+        "<form method=\"get\" action=\"/watch\" class=\"inline\"><div>{}</div><div>{}</div><div>{}</div><div>{}</div>{}</form>",
         choice(
             "device",
             &say!(v, "Thiết bị", "Device"),

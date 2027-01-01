@@ -287,12 +287,12 @@ fn its_words_reach_the_incident_and_the_message() {
         format!("{} {}", p.title, p.body.text())
     };
     let shown = story(&db);
-    assert!(shown.contains("Mail: port closed") && shown.contains("A check of a service failed"), "{shown}");
+    assert!(shown.contains("Mail: port closed") && shown.contains("The software found a fault"), "{shown}");
     store(&db, 20 * MINUTE, 1, 0, &Heard { ok: Ok(()), ms: 5, cert_ends: None }).unwrap();
     run(&mut db, 21 * MINUTE);
-    assert!(story(&db).contains("The service works again"));
+    assert!(story(&db).contains("The fault is gone"));
     let mut ask = db.prepare("SELECT subject||' / '||body FROM alert_message ORDER BY id").unwrap();
     let sent = ask.query_map([], |r| r.get::<_, String>(0)).unwrap().collect::<Result<Vec<_>, _>>().unwrap();
     assert!(sent.len() == 2 && sent[0].starts_with("Mail: port closed") && sent[0].contains("It began at"), "{sent:?}");
-    assert!(sent[1].starts_with("The service works again: Mail"), "{sent:?}");
+    assert!(sent[1].starts_with("The fault is gone: Mail"), "{sent:?}");
 }

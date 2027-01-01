@@ -1479,14 +1479,16 @@ fn log(v: &Visit) -> Result<Answer> {
 fn settings(v: &Visit) -> Result<Answer> {
     let one = |s: &Setting| -> Result<Html> {
         let value = setting(v, s)?;
+        let (name, help) = (v.lang.pick(s.name), v.lang.pick(s.help));
+        let typed = if matches!(s.usual, "on" | "off") {
+            let (on, off) = (say!(v, "Bật", "On"), say!(v, "Tắt", "Off"));
+            html!("{}<p class=\"hint\">{}</p>", choice("value", name, &value, [("on".to_string(), on.as_str()), ("off".to_string(), off.as_str())]), help)
+        } else {
+            field("value", name, &value, help)
+        };
         Ok(form(
             "base/setting-save",
-            html!(
-                "{}<div class=\"inline\"><div>{}</div>{}</div>",
-                hidden("key", s.key),
-                field("value", v.lang.pick(s.name), &value, v.lang.pick(s.help)),
-                button(&say!(v, "Lưu", "Save"), false)
-            ),
+            html!("{}<div class=\"inline\"><div>{}</div>{}</div>", hidden("key", s.key), typed, button(&say!(v, "Lưu", "Save"), false)),
         ))
     };
     let mut body = crate::demo::switch_card(v);
