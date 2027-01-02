@@ -4,7 +4,7 @@ use crate::{
     EVERY,
     check::{self, Checker, Heard},
     fault,
-    track::Track,
+    track::{Minute, Track},
 };
 use base::{
     MINUTE, Result, SECOND,
@@ -30,6 +30,8 @@ const DOUBT: i64 = 2 * SECOND;
 const REREAD: i64 = 3 * SECOND;
 /// After such a silence of the program itself the time counts as not measured.
 const GAP: i64 = MINUTE;
+/// So many minutes wait at most for a database that takes nothing: a day of 700 devices.
+const KEPT: usize = 1_000_000;
 
 struct Device {
     track: Track,
@@ -57,26 +59,49 @@ pub struct Keeper {
     devices: HashMap<i64, Device>,
     every: i64,
     run: i64,
+    /// When something was written last, and when it was last tried.
     alive: i64,
+    turn: i64,
     recheck: bool,
     /// When to look at the faults again although no answer changes.
     look: Option<i64>,
     /// Devices whose time is not measured now, because of maintenance or a pause.
     resting: HashSet<i64>,
+    /// Minutes that are over and not written yet: a busy database takes them at a later turn.
+    kept: Vec<(i64, Minute)>,
+    /// When the devices were read, when the last turn was, and whether the clock was set back and that is not served yet.
+    read_at: i64,
+    last: i64,
+    back: bool,
 }
 
 impl Keeper {
     /// Begins with what was stored. The clock may have been set back since then: nothing that is still open begins in the future.
     pub fn start(db: &Connection, now: i64) -> Result<Keeper> {
-        db.execute_batch(&format!(
-            "SAVEPOINT cut;
-             UPDATE monitor_state SET since=MIN(since,{now}),first_up=MIN(first_up,{now}),slow_since=MIN(slow_since,{now}) WHERE MAX(COALESCE(since,0),COALESCE(first_up,0),COALESCE(slow_since,0))>{now};
+        // All of it or nothing, also when the database is busy: what was begun is then given up.
+        let tx = db.unchecked_transaction()?;
+        tx.execute_batch(&format!(
+            "UPDATE monitor_state SET since=MIN(since,{now}),first_up=MIN(first_up,{now}),slow_since=MIN(slow_since,{now}) WHERE MAX(COALESCE(since,0),COALESCE(first_up,0),COALESCE(slow_since,0))>{now};
              UPDATE monitor_fault SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
              UPDATE monitor_loss SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
-             UPDATE OR REPLACE monitor_rest SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
-             RELEASE cut;"
+             UPDATE OR REPLACE monitor_rest SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};"
         ))?;
-        let mut k = Keeper { park: Park::default(), devices: HashMap::new(), every: 0, run: 0, alive: 0, recheck: true, look: None, resting: HashSet::new() };
+        tx.commit()?;
+        let mut k = Keeper {
+            park: Park::default(),
+            devices: HashMap::new(),
+            every: 0,
+            run: 0,
+            alive: 0,
+            turn: 0,
+            recheck: true,
+            look: None,
+            resting: HashSet::new(),
+            kept: Vec::new(),
+            read_at: now,
+            last: now,
+            back: false,
+        };
         k.resting = db.prepare("SELECT asset FROM monitor_rest WHERE ended IS NULL")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         k.reread(db, now)?;
         Ok(k)
@@ -159,17 +184,57 @@ impl Keeper {
         d.next = at + if d.track.in_doubt() { DOUBT.min(d.every) } else { d.every };
     }
 
-    /// Writes everything that changed, in one piece.
+    /// One turn at the database. What is over is put aside before the first thing that can fail, so a turn that the
+    /// database refuses loses nothing.
+    fn turn(&mut self, db: &mut Connection, now: i64) -> Result<()> {
+        if now + SECOND < self.last {
+            eprintln!("monitor: the clock was set back by {} seconds", (self.last - now) / SECOND);
+            self.back = true;
+        }
+        self.last = now;
+        if self.back {
+            let mut anew = Keeper::start(db, now)?;
+            anew.kept = self.kept.drain(..).filter(|(_, m)| m.start <= now).collect();
+            *self = anew;
+        }
+        self.over(now);
+        if now - self.read_at >= REREAD || now < self.read_at {
+            self.reread(db, now)?;
+            self.read_at = now;
+        }
+        self.store(db, now)
+    }
+
+    /// Puts aside the minutes that are over.
+    fn over(&mut self, now: i64) {
+        for (id, d) in &mut self.devices {
+            if let Some(m) = d.track.minute_over(now) {
+                self.kept.push((*id, m));
+                d.dirty = true;
+            }
+        }
+        let many = self.kept.len().saturating_sub(KEPT);
+        self.kept.drain(..many);
+    }
+
+    /// Writes everything that changed, in one piece. When that fails, all of it is still to be written.
     pub fn store(&mut self, db: &mut Connection, now: i64) -> Result<()> {
+        self.over(now);
+        // A busy database is no silence of the program: the turns count, not what could be written.
+        if now - self.turn > GAP || now < self.turn {
+            self.run = 0;
+        }
+        self.turn = now;
         let tx = db.transaction_with_behavior(base::rusqlite::TransactionBehavior::Immediate)?;
-        if self.run == 0 || now - self.alive > GAP || now < self.alive {
+        let (mut run, mut look) = (self.run, self.look);
+        if run == 0 {
             // After the clock was set back, what is written down must not reach into the future.
             tx.execute("UPDATE monitor_run SET began=MIN(began,?1), ended=?1 WHERE ended>?1", [now])?;
             tx.execute("INSERT INTO monitor_run(began,ended) VALUES(?1,?1)", [now])?;
-            self.run = tx.last_insert_rowid();
+            run = tx.last_insert_rowid();
             self.recheck = true;
         } else {
-            tx.execute("UPDATE monitor_run SET ended=?2 WHERE id=?1", [self.run, now])?;
+            tx.execute("UPDATE monitor_run SET ended=?2 WHERE id=?1", [run, now])?;
         }
         let resting: HashSet<i64> = self.park.assets.iter().filter(|a| a.in_maintenance(now)).map(|a| a.id).collect();
         for id in self.resting.difference(&resting) {
@@ -178,12 +243,11 @@ impl Keeper {
         for id in resting.difference(&self.resting) {
             tx.execute("INSERT OR REPLACE INTO monitor_rest(asset,began) VALUES(?1,?2)", [*id, now])?;
         }
-        for (id, d) in &mut self.devices {
-            if let Some(m) = d.track.minute_over(now) {
-                tx.prepare_cached("INSERT INTO monitor_minute VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT DO UPDATE SET sent=sent+excluded.sent, lost=lost+excluded.lost, avg_ms=COALESCE((avg_ms+excluded.avg_ms)/2,avg_ms,excluded.avg_ms), max_ms=MAX(COALESCE(max_ms,0),COALESCE(excluded.max_ms,0))")?
-                    .execute(params![m.start, id, m.sent, m.lost, m.avg(), m.avg().map(|_| m.max)])?;
-                d.dirty = true;
-            }
+        for (id, m) in &self.kept {
+            tx.prepare_cached("INSERT INTO monitor_minute VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT DO UPDATE SET sent=sent+excluded.sent, lost=lost+excluded.lost, avg_ms=COALESCE((avg_ms+excluded.avg_ms)/2,avg_ms,excluded.avg_ms), max_ms=MAX(COALESCE(max_ms,0),COALESCE(excluded.max_ms,0))")?
+                .execute(params![m.start, id, m.sent, m.lost, m.avg(), m.avg().map(|_| m.max)])?;
+        }
+        for (id, d) in &self.devices {
             if d.dirty {
                 let t = &d.track;
                 tx.prepare_cached("INSERT INTO monitor_state(asset,address,up,since,last_at,last_ms,first_up,slow_since,why) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9) ON CONFLICT DO UPDATE SET usual_ms=CASE WHEN address=excluded.address THEN usual_ms END, address=excluded.address, up=excluded.up, since=excluded.since, last_at=excluded.last_at, last_ms=excluded.last_ms, first_up=excluded.first_up, slow_since=excluded.slow_since, why=excluded.why")?
@@ -193,9 +257,11 @@ impl Keeper {
         // A maintenance may begin or end without any answer changing.
         let maint = self.park.assets.iter().filter_map(|a| a.maint).any(|(a, b)| [a, b].iter().any(|t| (self.alive..=now).contains(t)));
         if self.recheck || maint || self.look.is_some_and(|at| at <= now) {
-            self.look = self.faults(&tx, now)?;
+            look = self.faults(&tx, now)?;
         }
         tx.commit()?;
+        self.kept.clear();
+        (self.run, self.look) = (run, look);
         self.devices.values_mut().for_each(|d| d.dirty = false);
         self.resting = resting;
         (self.recheck, self.alive) = (false, now);
@@ -237,6 +303,24 @@ impl Pretend {
     }
 }
 
+/// A database that is busy or full for a while does not end the work: its next turn writes what this one could not.
+fn patient(done: Result<()>, refused: &mut bool) -> Result<()> {
+    use base::rusqlite::{Error, ErrorCode};
+    let Err(e) = done else {
+        *refused = false;
+        return Ok(());
+    };
+    match e.downcast_ref::<Error>().and_then(Error::sqlite_error_code) {
+        Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked | ErrorCode::DiskFull) => {
+            if !std::mem::replace(refused, true) {
+                eprintln!("monitor: the database takes nothing now, the minutes are kept: {e}");
+            }
+            Ok(())
+        }
+        _ => Err(e),
+    }
+}
+
 pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
     let mut db = db::open(&path)?;
     let checker = Arc::new(Checker::new()?);
@@ -244,22 +328,12 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
     let (tell, mut told) = mpsc::unbounded_channel();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    let mut read_at = now();
-    let mut last = read_at;
-    let mut own_fault = String::new();
+    let (mut own_fault, mut refused) = (String::new(), false);
     while !*stop.borrow() {
         tokio::select! {
             _ = tick.tick() => {
                 let at = now();
-                if at + SECOND < last {
-                    eprintln!("monitor: the clock was set back by {} seconds", (last - at) / SECOND);
-                    keeper = block_in_place(|| Keeper::start(&db, at))?;
-                }
-                last = at;
-                if at - read_at >= REREAD || at < read_at {
-                    block_in_place(|| keeper.reread(&db, at))?;
-                    read_at = at;
-                }
+                block_in_place(|| patient(keeper.turn(&mut db, at), &mut refused))?;
                 for (id, address, known) in keeper.due(at) {
                     let (checker, tell) = (checker.clone(), tell.clone());
                     tokio::spawn(async move {
@@ -272,7 +346,6 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
                         let _ = tell.send((id, address, ip, now(), heard));
                     });
                 }
-                block_in_place(|| keeper.store(&mut db, at))?;
             }
             Some((id, address, ip, at, heard)) = told.recv() => {
                 match heard {
@@ -287,6 +360,10 @@ pub async fn run(path: PathBuf, stop: watch::Receiver<bool>) -> Result<()> {
                 if let Some(d) = keeper.devices.get_mut(&id).filter(|d| d.address == address) { d.ip = ip; }
             }
         }
+    }
+    // What waits is written before the work rests.
+    if !keeper.kept.is_empty() {
+        block_in_place(|| patient(keeper.store(&mut db, now()), &mut refused))?;
     }
     Ok(())
 }
@@ -341,5 +418,85 @@ async fn look_up(
             if all.is_empty() { known } else { Some((all, at)) }
         }
         _ => known,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const START: i64 = 1_000 * MINUTE;
+
+    fn file(name: &str) -> (PathBuf, Connection) {
+        let folder = std::env::temp_dir().join(format!("sr-ops-engine-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut db = db::open(&folder.join("a.db")).unwrap();
+        db::migrate(&mut db, &[crate::MODULE]).unwrap();
+        db.execute_batch(
+            "INSERT INTO base_site(id,name) VALUES(1,'A'); INSERT INTO base_zone(id,site,name) VALUES(1,1,'x');
+             INSERT INTO base_asset(id,zone,name,address,created) VALUES(1,1,'a','192.0.2.1',0);",
+        )
+        .unwrap();
+        db.busy_timeout(Duration::from_millis(20)).unwrap();
+        (folder, db)
+    }
+
+    fn minutes(db: &Connection) -> Vec<(i64, i64, i64)> {
+        db.prepare("SELECT minute,sent,lost FROM monitor_minute ORDER BY minute")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    #[test]
+    fn a_busy_database_ends_nothing_and_loses_no_minute() {
+        let (folder, mut db) = file("busy");
+        let other = db::open(&folder.join("a.db")).unwrap();
+        let (mut keeper, mut refused) = (Keeper::start(&db, START).unwrap(), false);
+        keeper.turn(&mut db, START).unwrap();
+        keeper.answer(1, "192.0.2.1", START + SECOND, Ok(2.0));
+        keeper.answer(1, "192.0.2.1", START + 2 * SECOND, Err("silent".into()));
+        // Another one holds the lock for three minutes. The turns go on and say so once.
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        for n in 1..=3 {
+            patient(keeper.turn(&mut db, START + n * MINUTE), &mut refused).unwrap();
+            assert!(refused);
+            keeper.answer(1, "192.0.2.1", START + n * MINUTE + SECOND, Ok(3.0));
+        }
+        other.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(minutes(&db), []);
+        patient(keeper.turn(&mut db, START + 4 * MINUTE), &mut refused).unwrap();
+        assert!(!refused);
+        let all = vec![(START, 2, 1), (START + MINUTE, 1, 0), (START + 2 * MINUTE, 1, 0), (START + 3 * MINUTE, 1, 0)];
+        assert_eq!(minutes(&db), all);
+        // Written once only, and the time counts as measured: the program was never silent.
+        keeper.turn(&mut db, START + 4 * MINUTE + SECOND).unwrap();
+        assert_eq!(minutes(&db), all);
+        assert_eq!(db.query_row("SELECT COUNT(*),MAX(ended-began) FROM monitor_run", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap(), (1, 4 * MINUTE + SECOND));
+        // Anything else still ends the work, so that it starts anew and says why.
+        assert!(patient(Err(base::anyhow!("broken")), &mut refused).is_err());
+        drop((db, other));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_clock_set_back_while_the_database_is_busy_is_served_later() {
+        let (folder, mut db) = file("clock");
+        let other = db::open(&folder.join("a.db")).unwrap();
+        let (mut keeper, mut refused) = (Keeper::start(&db, START).unwrap(), false);
+        keeper.turn(&mut db, START).unwrap();
+        keeper.answer(1, "192.0.2.1", START + SECOND, Ok(2.0));
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        patient(keeper.turn(&mut db, START + MINUTE), &mut refused).unwrap();
+        let back = START + 10 * SECOND;
+        patient(keeper.turn(&mut db, back), &mut refused).unwrap();
+        other.execute_batch("ROLLBACK").unwrap();
+        patient(keeper.turn(&mut db, back + SECOND), &mut refused).unwrap();
+        assert_eq!(minutes(&db), vec![(START, 1, 0)]);
+        drop((db, other));
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

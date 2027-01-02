@@ -1476,6 +1476,12 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "risk.accept" => ("đồng ý đổi mức", "accepted another level"),
         "risk.refuse" => ("không đồng ý đổi mức", "refused another level"),
         "risk.import" => ("nhập sổ rủi ro", "took in a risk register"),
+        "setup.import" => ("nhập hạ tầng từ Excel", "set up from Excel"),
+        "setup.back" => ("yêu cầu quay lại trước lần nhập", "asked to go back to before the import"),
+        "setup.back.done" => ("đã quay lại trước lần nhập", "went back to before the import"),
+        "setup.back.void" => ("bỏ yêu cầu quay lại vì quá 10 phút", "gave up a wish to go back after 10 minutes"),
+        "setup.back.failed" => ("không quay lại được", "could not go back"),
+        "data.back" => ("đưa dữ liệu về bản sao", "put a copy in the place of the data"),
         other => return other.into(),
     };
     lang.pick(both).into()

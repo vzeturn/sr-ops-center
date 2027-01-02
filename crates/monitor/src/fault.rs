@@ -17,6 +17,13 @@ const SETTLED: i64 = 2 * MINUTE;
 /// Setting with the number of the last fault.
 const NUMBER: &str = "monitor.last_fault";
 
+/// After going back to a copy no fault gets the number of one that people were told about since.
+pub(crate) fn carry(db: &base::rusqlite::Connection, _: i64) -> base::Result<()> {
+    let copy: i64 = base::db::setting_or(db, NUMBER, 0)?;
+    base::back::setting(db, NUMBER)?;
+    if base::db::setting_or(db, NUMBER, 0)? < copy { base::db::set(db, NUMBER, &copy.to_string()) } else { Ok(()) }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Group {
     pub devices: BTreeSet<i64>,

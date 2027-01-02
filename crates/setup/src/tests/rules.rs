@@ -44,7 +44,7 @@ fn example_rows_stop_a_real_installation_and_every_error_is_listed() {
     assert!(page.contains("Nothing was written") && page.contains("MẪU"), "{page}");
     assert_eq!(snapshot(&s.db), before);
     assert_eq!(one(&s.db, "SELECT COUNT(*) FROM setup_run"), 0);
-    assert!(!s.dir.join("copies").exists());
+    assert_eq!(copies(&s), 0, "neither a copy nor a trial is left");
 }
 
 #[test]
@@ -122,15 +122,15 @@ fn the_way_back_puts_every_table_back_as_it_was() {
     // Without the confirmation nothing is asked.
     act(&s.db, NOW + MINUTE, Demo::Off, "back", &[]).unwrap();
     assert_eq!(one(&s.db, "SELECT COUNT(*) FROM setup_back"), 0);
-    act(&s.db, NOW + MINUTE, Demo::Off, "back", &[("sure", "1".into())]).unwrap();
+    act(&s.db, NOW + MINUTE, Demo::Off, "back", &sure(&s.db)).unwrap();
     assert!(take(&s.db, NOW + MINUTE, Demo::Off, &real_sample(), true, None).is_err());
-    back::tick(&mut s.db, NOW + MINUTE + 2_000).unwrap();
+    back::tick(&mut s.db, &modules(), NOW + MINUTE + 2_000).unwrap();
     assert_eq!(snapshot(&s.db), before);
     assert_eq!(one(&s.db, "SELECT COUNT(*) FROM setup_back WHERE done IS NOT NULL"), 1);
     // The state that was left is kept as a copy; a second turn of the job does nothing.
     let kept = std::fs::read_dir(s.dir.join("copies")).unwrap().count();
     assert!(kept >= 2, "{kept}");
-    back::tick(&mut s.db, NOW + 2 * MINUTE).unwrap();
+    back::tick(&mut s.db, &modules(), NOW + 2 * MINUTE).unwrap();
     assert_eq!(std::fs::read_dir(s.dir.join("copies")).unwrap().count(), kept);
 }
 
@@ -139,8 +139,8 @@ fn a_wish_to_go_back_that_waited_ten_minutes_is_void() {
     let mut s = site("void");
     take(&s.db, NOW, Demo::Off, &real_sample(), true, None).unwrap();
     let after = snapshot(&s.db);
-    act(&s.db, NOW, Demo::Off, "back", &[("sure", "1".into())]).unwrap();
-    back::tick(&mut s.db, NOW + 11 * MINUTE).unwrap();
+    act(&s.db, NOW, Demo::Off, "back", &sure(&s.db)).unwrap();
+    back::tick(&mut s.db, &modules(), NOW + 11 * MINUTE).unwrap();
     assert_eq!(snapshot(&s.db), after);
     assert_eq!(one(&s.db, "SELECT COUNT(*) FROM setup_back WHERE fault='void'"), 1);
 }
@@ -152,7 +152,9 @@ fn without_a_copy_nothing_is_written_and_the_demo_has_neither() {
     let before = snapshot(&s.db);
     assert!(take(&s.db, NOW, Demo::Off, &real_sample(), true, None).is_err());
     assert_eq!(snapshot(&s.db), before);
+    std::fs::remove_file(s.dir.join("copies")).unwrap();
     let page = take(&s.db, NOW, Demo::Shown, SAMPLE, true, None).unwrap();
+    assert_eq!((copies(&s), one(&s.db, "SELECT COUNT(*) FROM setup_run")), (0, 0));
     assert!(page.contains("no copy and there is no way back"), "{page}");
     assert!(act(&s.db, NOW, Demo::Shown, "back", &[("sure", "1".into())]).is_err());
 }

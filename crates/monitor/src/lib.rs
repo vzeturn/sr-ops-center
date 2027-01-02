@@ -55,6 +55,7 @@ pub const MODULE: Module = Module {
     ],
     desk: Some(desk::DESK),
     old: &[old::KUMA],
+    carry: Some(fault::carry),
 };
 
 /// Settings of this module, with the value when nothing was entered.

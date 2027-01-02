@@ -1,28 +1,31 @@
 //! The page "Set up from Excel": the file, what would happen, the import and the way back.
 
+use crate::back;
 use crate::book::{self, Book};
 use crate::run::{self, Fault, Report};
-use crate::{back, copies};
 use base::{
-    Result, db,
+    Ctx, Result, copy, db,
     demo::Demo,
     desk::{Act, Answer, Done, Page, Part, View, Visit, bytes, card, form, hidden, link, link_button, plain, refuse, row, table},
     html,
     html::Html,
-    rusqlite::OptionalExtension,
+    rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params},
     say, text,
     user::Role,
 };
+use std::path::PathBuf;
 
 pub(crate) const DESK: Part = Part {
-    group: ("Vận hành", "Operations"),
+    group: ("Hệ thống", "System"),
     views: &[
         View { path: "", menu: Some(("Nhập hạ tầng", "Set up from Excel")), need: Role::Admin, build: front },
         View { path: "sample", menu: None, need: Role::Admin, build: sample },
         View { path: "empty", menu: None, need: Role::Admin, build: empty },
         View { path: "back", menu: None, need: Role::Admin, build: sure },
     ],
-    acts: &[Act { path: "take", need: Role::Admin, run: take }, Act { path: "back", need: Role::Admin, run: go_back }],
+    acts: &[Act { path: "back", need: Role::Admin, run: go_back }],
+    // Its trial may take long; nobody else waits for that.
+    aside: &[Act { path: "take", need: Role::Admin, run: take }],
     ..Part::EMPTY
 };
 
@@ -51,13 +54,6 @@ fn typed_page(v: &Visit, page: &str) -> String {
         "/base/access" => say!(v, "Người dùng và quyền", "Users and rights"),
         _ => say!(v, "Sơ đồ mặt bằng", "Floor plan"),
     }
-}
-
-/// The last import and the copy made before it, if the copy is still there.
-fn last(v: &Visit) -> Result<Option<(i64, String, String)>> {
-    let run: Option<(i64, String, String)> =
-        v.db.query_row("SELECT at,who,copy FROM setup_run ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
-    Ok(run.filter(|r| std::path::Path::new(&r.2).is_file()))
 }
 
 fn pick(v: &Visit) -> Html {
@@ -100,7 +96,7 @@ fn front(v: &Visit) -> Result<Answer> {
     );
     let pages: Html = ["/connect/links", "/alert/ways", "/base/access", "/plan"].iter().map(|p| html!("<li>{}</li>", link(p, &typed_page(v, p)))).collect();
     body.push(card(&say!(v, "Gõ bằng tay", "Typed by hand"), html!("<p>{}</p><ul>{}</ul>", typed, pages)));
-    if v.demo != Demo::Off {
+    if v.demo == Demo::Shown {
         body.push(html!("<p class=\"sub\">{}</p>", no_way_back(v)));
     } else {
         body.push(card(&say!(v, "Quay lại", "Way back"), way_back(v)?));
@@ -134,8 +130,8 @@ fn way_back(v: &Visit) -> Result<Html> {
         };
         out.push(html!("<p>{}</p>", what));
     }
-    match last(v)? {
-        Some((at, who, _)) => {
+    match back::last(v.db)? {
+        Some(back::Import { at, who, .. }) => {
             let at = stamp(at);
             let text = say!(v, "Lần nhập gần nhất: {at}, người nhập: {who}.", "Last import: {at}, by {who}.");
             out.push(html!("<p>{}</p>{}", text, link_button("/setup/back", &say!(v, "Quay lại trước lần nhập này", "Go back to before this import"))));
@@ -146,35 +142,59 @@ fn way_back(v: &Visit) -> Result<Html> {
 }
 
 fn sure(v: &Visit) -> Result<Answer> {
-    if v.demo != Demo::Off {
+    if v.demo == Demo::Shown {
         return Ok(Answer::Missing);
     }
-    let Some((at, _, _)) = last(v)? else { return Ok(Answer::Missing) };
-    let at = stamp(at);
+    let Some(run) = back::last(v.db)? else { return Ok(Answer::Missing) };
+    let at = stamp(run.at);
     let warning = say!(
         v,
-        "Mọi dữ liệu trở lại như trước lần nhập lúc {at}. Tất cả những gì được ghi từ đó đến nay cũng mất theo: cả những sửa bằng tay, sự cố, số đo. Trạng thái hiện tại được giữ trước thành một bản sao.",
-        "All data returns to what it was before the import of {at}. Everything written since then goes back too: changes by hand, incidents, measurements. The present state is kept as a copy first."
+        "Mọi dữ liệu trở lại như trước lần nhập lúc {at}. Tất cả những gì được ghi từ phút đó đến nay cũng mất theo: cả những sửa bằng tay, sự cố, số đo. Trạng thái hiện tại được giữ trước thành một bản sao.",
+        "All data returns to what it was before the import of {at}. Everything written since that minute goes back too: changes by hand, incidents, measurements. The present state is kept as a copy first."
+    );
+    let stays = say!(
+        v,
+        "Giữ như hiện nay: quyền của mọi người, khóa, màn hình treo tường, kênh cảnh báo và kết nối đã tắt, khóa của các kết nối. Sau đó mọi người phải đăng nhập lại.",
+        "These stay as they are now: the rights of everybody, keys, wall screens, alert channels and links that are switched off, the keys of the links. Afterwards everybody has to sign in again."
     );
     let button = html!("<button class=\"btn main\">{}</button>", say!(v, "Đồng ý, quay lại", "Yes, go back"));
     Ok(Answer::Page(Page {
         title: say!(v, "Quay lại trước lần nhập", "Go back to before the import"),
-        body: card(&say!(v, "Xác nhận", "Confirm"), html!("<p>{}</p>{}", warning, form("setup/back", html!("{}{}", hidden("sure", "1"), button)))),
+        body: card(
+            &say!(v, "Xác nhận", "Confirm"),
+            html!(
+                "<p>{}</p><p>{}</p>{}",
+                warning,
+                stays,
+                form("setup/back", html!("{}{}{}{}", hidden("sure", "1"), hidden("run", &run.id.to_string()), hidden("run_at", &run.at.to_string()), button))
+            ),
+        ),
         ..Page::default()
     }))
 }
 
 fn go_back(v: &Visit) -> Result<Done> {
-    if v.demo != Demo::Off {
+    if v.demo == Demo::Shown {
         return Err(refuse(no_way_back(v), no_way_back(v)));
     }
     if v.sent.get("sure") != "1" {
         return Ok(Done::Go("/setup/back".into()));
     }
-    let Some((_, _, copy)) = last(v)? else {
+    // Pressed twice: the first wish is being served.
+    if back::waiting(v.db, v.now)? {
+        return Ok(Done::Go("/setup".into()));
+    }
+    let Some(run) = back::last(v.db)? else {
         return Err(refuse("Không còn bản sao để quay lại.", "There is no copy to go back to any more."));
     };
-    back::ask(v.db, v.now, &v.who.name, &copy)?;
+    // A number alone is not enough: after a way back the next import gets the same one again.
+    if v.sent.get("run") != run.id.to_string() || v.sent.get("run_at") != run.at.to_string() {
+        return Err(refuse(
+            "Trang xác nhận này không thuộc lần nhập gần nhất, nên chưa làm gì. Hãy mở lại trang Nhập hạ tầng và xem lại.",
+            "This confirmation does not belong to the last import, so nothing was done. Open the page Set up from Excel again and look.",
+        ));
+    }
+    back::ask(v.db, v.now, &v.who.name, &run)?;
     Ok(Done::Go("/setup".into()))
 }
 
@@ -192,21 +212,82 @@ fn take(v: &Visit) -> Result<Done> {
     if go && back::waiting(v.db, v.now)? {
         return Err(refuse("Đang chờ quay lại lần nhập trước. Hãy đợi xong rồi nhập.", "A way back is waiting to be done. Import after it."));
     }
-    // The trial is the import itself, taken back at the end.
-    v.db.execute_batch("SAVEPOINT setup_take")?;
-    let done = run::run(v, &book, &ticked).and_then(|report| {
-        let keep = go && report.faults.is_empty();
-        if keep {
-            copies::keep(v)?;
-            let [added, changed, same] = report.total();
-            db::audit(v.db, v.now, &v.who.name, "setup.import", "setup", &format!("added {added}, changed {changed}, same {same}"))?;
-        }
-        Ok((report, keep))
-    });
-    let keep = matches!(done, Ok((_, true)));
-    v.db.execute_batch(if keep { "RELEASE setup_take" } else { "ROLLBACK TO setup_take; RELEASE setup_take" })?;
-    let (report, written) = done?;
+    let began = state(v.db)?;
+    let report = tried(v, &book, &ticked)?;
+    let written = go && report.faults.is_empty();
+    if written {
+        import(v, &book, &ticked, &report, &began)?;
+    }
     Ok(Done::Show(result(v, &book, &report, &ticked, written, sent)))
+}
+
+/// The trial is the import itself, done on a copy of the data that is thrown away.
+pub(crate) fn tried(v: &Visit, book: &Book, ticked: &dyn Fn(&str) -> bool) -> Result<Report> {
+    let trial = copy::Trial::of(v.db).map_err(|e| {
+        eprintln!("setup: no trial: {e:#}");
+        refuse(
+            "Không làm được bản xem thử, chưa ghi gì. Hãy kiểm tra chỗ trống trên đĩa và quyền ghi vào thư mục copies.",
+            "No trial could be made, nothing was written. Check the free space on the disk and the right to write into the folder copies.",
+        )
+    })?;
+    let tx = trial.unchecked_transaction()?;
+    run::run(&Visit { c: Ctx { db: &tx, now: v.now, lang: v.lang }, ..*v }, book, ticked)
+}
+
+/// The last import, and the wish to go back with what came of it.
+pub(crate) type State = (Option<(i64, i64)>, Option<(i64, Option<i64>, Option<String>)>);
+
+/// What tells that somebody imported or asked for the way back meanwhile.
+pub(crate) fn state(db: &Connection) -> Result<State> {
+    let run = db.query_row("SELECT id,at FROM setup_run ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    Ok((run, db.query_row("SELECT at,done,fault FROM setup_back WHERE id=1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?))
+}
+
+/// Writes what the trial found good. Before it a copy is made, if anything is going to change.
+pub(crate) fn import(v: &Visit, book: &Book, ticked: &dyn Fn(&str) -> bool, tried: &Report, began: &State) -> Result<()> {
+    let [added, changed, same] = tried.total();
+    let kept = if v.demo == Demo::Shown || added + changed == 0 { None } else { Some(keep(v)?) };
+    let done = (|| {
+        let tx = Transaction::new_unchecked(v.db, TransactionBehavior::Immediate)?;
+        if back::waiting(v.db, v.now)? || state(v.db)? != *began {
+            return Err(meanwhile());
+        }
+        let report = run::run(v, book, ticked)?;
+        if !report.faults.is_empty() || report.tally != tried.tally {
+            return Err(meanwhile());
+        }
+        if let Some(kept) = &kept {
+            v.db.execute("INSERT INTO setup_run(at,who,copy) VALUES(?1,?2,?3)", params![v.now, v.who.name, kept.display().to_string()])?;
+        }
+        db::audit(v.db, v.now, &v.who.name, "setup.import", "setup", &format!("added {added}, changed {changed}, same {same}"))?;
+        Ok(tx.commit()?)
+    })();
+    if done.is_err()
+        && let Some(kept) = kept
+        && let Err(e) = std::fs::remove_file(&kept)
+    {
+        eprintln!("{}: {e}", kept.display());
+    }
+    done
+}
+
+fn meanwhile() -> base::Error {
+    refuse(
+        "Dữ liệu vừa được người khác thay đổi trong lúc nhập, nên chưa ghi gì. Hãy bấm Xem lại rồi nhập.",
+        "Somebody else changed the data during this import, so nothing was written. Press See again, then import.",
+    )
+}
+
+/// Without a copy there is no import.
+fn keep(v: &Visit) -> Result<PathBuf> {
+    let made = copy::folder(v.db).ok_or_else(|| base::anyhow!("no folder")).and_then(|folder| copy::make(v.db, &folder, v.now));
+    made.map_err(|e| {
+        eprintln!("setup: no copy: {e:#}");
+        refuse(
+            "Không làm được bản sao trước khi nhập, nên chưa ghi gì. Hãy kiểm tra chỗ trống trên đĩa.",
+            "No copy could be made before the import, so nothing was written. Check the free space on the disk.",
+        )
+    })
 }
 
 fn faults(v: &Visit, all: &[Fault]) -> Html {
@@ -285,7 +366,7 @@ fn result(v: &Visit, book: &Book, report: &Report, ticked: &dyn Fn(&str) -> bool
         let heads = [say!(v, "Trang", "Sheet"), say!(v, "Cột", "Column"), say!(v, "Dòng", "Rows")];
         body.push(card(&say!(v, "Không dùng đến", "Not used"), table(&heads.each_ref().map(String::as_str), unused, "")));
     }
-    if v.demo != Demo::Off {
+    if v.demo == Demo::Shown {
         body.push(html!("<p class=\"sub\">{}</p>", no_way_back(v)));
     }
     Page {

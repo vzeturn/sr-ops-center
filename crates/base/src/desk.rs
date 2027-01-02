@@ -21,6 +21,9 @@ pub struct Part {
     pub group: (&'static str, &'static str),
     pub views: &'static [View],
     pub acts: &'static [Act],
+    /// Acts that take long. They run beside the others on a connection of their own, without a transaction: each makes its own,
+    /// as short as it can.
+    pub aside: &'static [Act],
     /// What somebody has to do, for the first page.
     pub todo: Option<Share<Vec<Todo>>>,
     /// The names of the people on duty now; none while nobody is planned at all.
@@ -45,6 +48,7 @@ impl Part {
         group: ("", ""),
         views: &[],
         acts: &[],
+        aside: &[],
         todo: None,
         on_duty: None,
         figures: None,
@@ -504,7 +508,11 @@ fn menu(v: &Visit, here: &str) -> Html {
     }
     let system = entries("base", base, true);
     if !system.is_empty() {
-        out.push(html!("<h2>{}</h2>{}", say!(v, "Hệ thống", "System"), system));
+        let group = v.lang.pick(crate::pages::DESK.group);
+        if group != last {
+            out.push(html!("<h2>{}</h2>", group));
+        }
+        out.push(system);
     }
     out
 }

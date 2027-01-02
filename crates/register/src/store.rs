@@ -13,7 +13,7 @@ use base::{
     say, serde_json,
     user::Role,
 };
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The key of a column and what is stored in it. An empty column is not there.
 pub(crate) type Values = BTreeMap<String, String>;
@@ -34,11 +34,15 @@ impl Row {
 
     /// The devices this row is about, each once.
     pub fn devices(&self, devices: &Devices) -> Vec<i64> {
-        let mut out: Vec<i64> =
-            self.kind.fields.iter().filter(|f| matches!(f.kind, Type::Device)).filter_map(|f| devices.resolve_field(self.kind, f, self.get(f.key))).collect();
-        out.dedup();
-        out
+        devices_of(self.kind, &self.values, devices)
     }
+}
+
+fn devices_of(kind: &Kind, values: &Values, devices: &Devices) -> Vec<i64> {
+    let named = kind.fields.iter().filter(|f| matches!(f.kind, Type::Device));
+    let mut out: Vec<i64> = named.filter_map(|f| devices.resolve_field(kind, f, values.get(f.key).map_or("", String::as_str))).collect();
+    out.dedup();
+    out
 }
 
 impl Devices {
@@ -101,27 +105,82 @@ pub enum Put {
 /// For the importer. `kind` is the id or the name of the sheet, `values` are given by Vietnamese head. An empty value
 /// keeps what is there. A refusal names the column. References are not checked here: see [`loose`].
 pub fn put(db: &Connection, now: i64, who: &str, kind: &str, code: &str, values: &[(&str, &str)]) -> Result<Put> {
-    let kind = kinds::kind(kind).ok_or_else(|| refuse(format!("Không có loại \"{kind}\"."), format!("There is no kind \"{kind}\".")))?;
-    let mut sent: Vec<(&Field, &str)> = Vec::new();
-    for &(head, wrote) in values {
-        let head = head.trim();
-        if head == kind.code && kind.field("device").is_none() {
-            let other = wrote.trim();
-            if !other.is_empty() && other.to_lowercase() != code.trim().to_lowercase() {
-                return Err(refuse(format!("{head}: khác với mã của dòng."), format!("{head}: differs from the code of the row.")));
+    Many::load(db)?.put(db, now, who, kind, code, values)
+}
+
+/// The rows of each device, as key and code.
+type Held = HashMap<i64, Vec<(String, String)>>;
+
+/// What a row is checked against, read once for many rows: for one transaction in which no device changes.
+pub struct Many {
+    devices: Devices,
+    /// Per kind.
+    held: HashMap<&'static str, Held>,
+    /// How many rows were written; a caller who takes some back loads anew.
+    pub wrote: usize,
+}
+
+impl Many {
+    pub fn load(db: &Connection) -> Result<Many> {
+        Ok(Many { devices: Devices::load(db)?, held: HashMap::new(), wrote: 0 })
+    }
+
+    /// The row of `kind` with another code that is about this device.
+    fn other(&mut self, db: &Connection, kind: &'static Kind, device: i64, key: &str) -> Result<Option<String>> {
+        if !self.held.contains_key(kind.id) {
+            let mut held = Held::new();
+            for row in rows(db, Some(kind))? {
+                for of in row.devices(&self.devices) {
+                    held.entry(of).or_default().push((row.code.to_lowercase(), row.code.clone()));
+                }
             }
-            continue;
+            self.held.insert(kind.id, held);
         }
-        let field =
-            kind.fields.iter().find(|f| f.vi == head).ok_or_else(|| {
+        Ok(self.held[kind.id].get(&device).and_then(|all| all.iter().find(|(k, _)| k != key)).map(|(_, code)| code.clone()))
+    }
+
+    fn written(&mut self, kind: &'static Kind, code: &str, before: Option<&Values>, after: &Values) {
+        self.wrote += 1;
+        let key = code.to_lowercase();
+        if kind.id == "device" {
+            self.devices.code(key.clone(), after.get("name").cloned().unwrap_or_default());
+            // The rows of the other kinds may name their devices by this code.
+            self.held.retain(|k, _| *k == kind.id);
+        }
+        let Some(held) = self.held.get_mut(kind.id) else { return };
+        for of in before.map(|b| devices_of(kind, b, &self.devices)).unwrap_or_default() {
+            if let Some(all) = held.get_mut(&of) {
+                all.retain(|(k, _)| *k != key);
+            }
+        }
+        for of in devices_of(kind, after, &self.devices) {
+            held.entry(of).or_default().push((key.clone(), code.to_string()));
+        }
+    }
+
+    /// As [`put`].
+    pub fn put(&mut self, db: &Connection, now: i64, who: &str, kind: &str, code: &str, values: &[(&str, &str)]) -> Result<Put> {
+        let kind = kinds::kind(kind).ok_or_else(|| refuse(format!("Không có loại \"{kind}\"."), format!("There is no kind \"{kind}\".")))?;
+        let mut sent: Vec<(&Field, &str)> = Vec::new();
+        for &(head, wrote) in values {
+            let head = head.trim();
+            if head == kind.code && kind.field("device").is_none() {
+                let other = wrote.trim();
+                if !other.is_empty() && other.to_lowercase() != code.trim().to_lowercase() {
+                    return Err(refuse(format!("{head}: khác với mã của dòng."), format!("{head}: differs from the code of the row.")));
+                }
+                continue;
+            }
+            let field = kind.fields.iter().find(|f| f.vi == head).ok_or_else(|| {
                 refuse(format!("{head}: sổ không có cột này ở {}.", kind.vi), format!("{head}: {} has no such column in the register.", kind.en))
             })?;
-        if sent.iter().any(|(f, _)| f.key == field.key) {
-            return Err(refuse(format!("{head}: cột bị ghi hai lần."), format!("{head}: the column is given twice.")));
+            if sent.iter().any(|(f, _)| f.key == field.key) {
+                return Err(refuse(format!("{head}: cột bị ghi hai lần."), format!("{head}: the column is given twice.")));
+            }
+            sent.push((field, wrote));
         }
-        sent.push((field, wrote));
+        Ok(save(db, self, now, who, kind, code, &sent, true)?.1)
     }
-    Ok(save(db, now, who, kind, code, &sent, true)?.1)
 }
 
 pub(crate) fn clean_code(code: &str) -> Result<String> {
@@ -136,10 +195,19 @@ pub(crate) fn clean_code(code: &str) -> Result<String> {
 }
 
 /// The id of the row and what happened. With `keeps`, an empty value leaves the column as it is; else it empties it.
-pub(crate) fn save(db: &Connection, now: i64, who: &str, kind: &'static Kind, code: &str, sent: &[(&Field, &str)], keeps: bool) -> Result<(i64, Put)> {
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn save(
+    db: &Connection,
+    many: &mut Many,
+    now: i64,
+    who: &str,
+    kind: &'static Kind,
+    code: &str,
+    sent: &[(&Field, &str)],
+    keeps: bool,
+) -> Result<(i64, Put)> {
     let code = clean_code(code)?;
     together(db, || {
-        let devices = Devices::load(db)?;
         let found: Option<(i64, String, String, Option<i64>)> = db
             .prepare_cached("SELECT id,code,data,removed FROM register_row WHERE kind=?1 AND key=?2")?
             .query_row(params![kind.id, code.to_lowercase()], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
@@ -152,7 +220,7 @@ pub(crate) fn save(db: &Connection, now: i64, who: &str, kind: &'static Kind, co
         let mut values = before.clone().unwrap_or_default();
         for (field, wrote) in sent {
             if !wrote.trim().is_empty() {
-                values.insert(field.key.into(), value::stored(db, &devices, kind, field, wrote)?);
+                values.insert(field.key.into(), value::stored(db, &many.devices, kind, field, wrote)?);
             } else if !keeps {
                 values.remove(field.key);
             }
@@ -160,9 +228,9 @@ pub(crate) fn save(db: &Connection, now: i64, who: &str, kind: &'static Kind, co
         // A sheet of one kind of device names its rows with the code of the device.
         if let Some(field) = kind.field("device") {
             if !values.contains_key(field.key) {
-                values.insert(field.key.into(), value::stored(db, &devices, kind, field, &code)?);
+                values.insert(field.key.into(), value::stored(db, &many.devices, kind, field, &code)?);
             }
-            if let (Some(a), Some(b)) = (devices.resolve(&values[field.key]), devices.resolve(&code))
+            if let (Some(a), Some(b)) = (many.devices.resolve(&values[field.key]), many.devices.resolve(&code))
                 && a != b
             {
                 return Err(refuse(format!("{}: không khớp với mã của dòng.", field.vi), format!("{}: does not fit the code of the row.", field.en)));
@@ -172,13 +240,15 @@ pub(crate) fn save(db: &Connection, now: i64, who: &str, kind: &'static Kind, co
             return Err(refuse(format!("{}: hãy điền cột này.", f.vi), format!("{}: fill in this column.", f.en)));
         }
         let main = kind.fields.iter().find(|f| matches!(f.kind, Type::Device));
-        let device = main.and_then(|f| devices.resolve_field(kind, f, values.get(f.key).map_or("", String::as_str)));
+        let device = main.and_then(|f| many.devices.resolve_field(kind, f, values.get(f.key).map_or("", String::as_str)));
         // One row for a device.
         if let (true, Some(device), Some(field)) = (kind.of_device() || kind.id == "device", device, main)
-            && let Some(other) = rows(db, Some(kind))?.iter().find(|r| r.code.to_lowercase() != code.to_lowercase() && r.devices(&devices).contains(&device))
+            && let Some(other) = many.other(db, kind, device, &code.to_lowercase())?
         {
-            let other = &other.code;
-            return Err(refuse(format!("{}: thiết bị này đã có dòng {other}.", field.vi), format!("{}: this device has the row {other} already.", field.en)));
+            return Err(refuse(
+                format!("{}: thiết bị này đã có dòng {other}. Hãy dùng mã {other}.", field.vi),
+                format!("{}: this device has the row {other} already. Use the code {other}.", field.en),
+            ));
         }
         if before.as_ref() == Some(&values) {
             return Ok((found.map_or(0, |f| f.0), Put::Same));
@@ -204,7 +274,8 @@ pub(crate) fn save(db: &Connection, now: i64, who: &str, kind: &'static Kind, co
                 (db.last_insert_rowid(), "register.add", Put::Added)
             }
         };
-        db::audit(db, now, who, action, &format!("register:{id}"), &detail(kind, &devices, &code, before.as_ref(), &values))?;
+        db::audit(db, now, who, action, &format!("register:{id}"), &detail(kind, &many.devices, &code, before.as_ref(), &values))?;
+        many.written(kind, &code, before.as_ref(), &values);
         Ok((id, put))
     })
 }

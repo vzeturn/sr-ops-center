@@ -50,4 +50,5 @@ pub const MODULE: Module = Module {
     ],
     desk: Some(desk::DESK),
     old: &[],
+    carry: None,
 };
