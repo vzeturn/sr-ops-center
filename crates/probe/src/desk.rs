@@ -4,7 +4,7 @@
 use base::{
     Lang, Result, db,
     desk::{
-        Act, Answer, Done, Fact, Look, Mark, Page, Part, Todo, View, Visit, button, card, choice, field, form, hidden, link, link_button, moment, plain,
+        Act, Answer, Done, Fact, Look, Mark, Page, Part, Talk, Todo, View, Visit, button, card, choice, field, form, hidden, link, link_button, moment, plain,
         refuse, row, table,
     },
     html,
@@ -33,6 +33,7 @@ pub(crate) const DESK: Part = Part {
     ],
     todo: Some(todo),
     facts: Some(facts),
+    talks: Some(talks),
     ..Part::EMPTY
 };
 
@@ -520,6 +521,24 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
         out.push(Todo { mark, what: c.name.clone(), sub, link, due: None, due_text: String::new(), who: String::new() });
     }
     Ok(out)
+}
+
+fn talks(v: &Visit) -> Result<Vec<Talk>> {
+    let all = rows(v, None)?;
+    let one = |c: &Row| {
+        let every = c.every;
+        let (to, how) = match c.kind.as_str() {
+            "port" => (c.target.clone(), format!("TCP {}", c.port)),
+            "cert" => (c.target.clone(), format!("TLS, TCP {}", c.port)),
+            "dns" => {
+                let server = if c.server.is_empty() { say!(v, "DNS của máy chủ này", "DNS of this server") } else { c.server.clone() };
+                (server, format!("DNS, UDP/TCP 53: {} {}", c.record, c.target))
+            }
+            _ => (c.target.clone(), "HTTP/HTTPS".into()),
+        };
+        Talk { comes: false, to, how, every: say!(v, "{every} giây", "{every} s"), why: c.name.clone() }
+    };
+    Ok(all.iter().filter(|c| c.on).map(one).collect())
 }
 
 fn facts(v: &Visit) -> Result<Vec<Fact>> {

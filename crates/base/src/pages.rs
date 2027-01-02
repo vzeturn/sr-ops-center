@@ -9,6 +9,7 @@ use crate::{
     park::{self, Outcome},
     refuse, say, screen,
     text::{self, fold},
+    traffic,
     user::{self, Role},
     wall, work,
 };
@@ -31,6 +32,8 @@ pub const DESK: Part = Part {
         View { path: "access", menu: Some(("Ai được vào", "Who may come in")), need: Role::Admin, build: access },
         View { path: "log", menu: Some(("Nhật ký thao tác", "Audit log")), need: Role::Reader, build: log },
         View { path: "auditor", menu: Some(("Cho kiểm toán", "For auditors")), need: Role::Reader, build: auditor::page },
+        View { path: "traffic", menu: Some(("Cho bộ phận an ninh", "For the security team")), need: Role::Admin, build: traffic::page },
+        View { path: "traffic-file", menu: None, need: Role::Admin, build: traffic::file },
         View { path: "logo", menu: None, need: Role::Reader, build: brand::logo },
         View { path: "settings", menu: Some(("Thiết lập", "Settings")), need: Role::Admin, build: settings },
         View { path: "setup", menu: None, need: Role::Admin, build: setup },
@@ -69,6 +72,16 @@ pub const DESK: Part = Part {
             ),
             usual: "",
             valid: |t| t.split(',').filter(|p| !p.trim().is_empty()).count() == net::ranges(t).len(),
+        },
+        Setting {
+            key: net::RANGES,
+            name: ("Cho phép hỏi cả dải địa chỉ", "Allow asking whole ranges of addresses"),
+            help: (
+                "Cảnh báo: hỏi cả dải giống hệt dò mạng, hệ thống an ninh có thể báo động hoặc chặn máy chủ này. Chỉ bật khi bộ phận an ninh đã đồng ý. Nên để tắt và dùng danh sách địa chỉ ở trang Tìm thiết bị.",
+                "Warning: asking a whole range looks just like an attack; security systems may raise an alarm or block this server. Switch it on only after the security team agreed. Better leave it off and use the list of addresses on Find devices.",
+            ),
+            usual: "off",
+            valid: |v| matches!(v, "on" | "off"),
         },
         Setting {
             key: copy::HOUR.0,
@@ -1479,29 +1492,32 @@ fn log(v: &Visit) -> Result<Answer> {
 fn settings(v: &Visit) -> Result<Answer> {
     let one = |s: &Setting| -> Result<Html> {
         let value = setting(v, s)?;
+        let (name, help) = (v.lang.pick(s.name), v.lang.pick(s.help));
+        let typed = if matches!(s.usual, "on" | "off") {
+            let (on, off) = (say!(v, "Bật", "On"), say!(v, "Tắt", "Off"));
+            let class = if s.key == net::RANGES { "banner" } else { "hint" };
+            html!("{}<p class=\"{}\">{}</p>", choice("value", name, &value, [("on".to_string(), on.as_str()), ("off".to_string(), off.as_str())]), class, help)
+        } else {
+            field("value", name, &value, help)
+        };
         Ok(form(
             "base/setting-save",
-            html!(
-                "{}<div class=\"inline\"><div>{}</div>{}</div>",
-                hidden("key", s.key),
-                field("value", v.lang.pick(s.name), &value, v.lang.pick(s.help)),
-                button(&say!(v, "Lưu", "Save"), false)
-            ),
+            html!("{}<div class=\"inline\"><div>{}</div>{}</div>", hidden("key", s.key), typed, button(&say!(v, "Lưu", "Save"), false)),
         ))
     };
     let mut body = crate::demo::switch_card(v);
     for (m, p) in v.parts().filter(|(_, p)| !p.settings.is_empty()) {
         body.push(card(v.lang.pick(m.name), p.settings.iter().map(one).collect::<Result<Html>>()?));
     }
-    body.push(card(&say!(v, "Mạng", "Network"), DESK.settings[..1].iter().map(one).collect::<Result<Html>>()?));
+    body.push(card(&say!(v, "Mạng", "Network"), DESK.settings[..2].iter().map(one).collect::<Result<Html>>()?));
     let (good, text) = copy::state(v)?;
     let look = if good { Look::Info } else { Look::Warn };
     body.push(card(
         &say!(v, "Sao lưu dữ liệu", "Copies of the data"),
-        html!("<p>{}</p>{}", Mark(look, text).html(), DESK.settings[1..3].iter().map(one).collect::<Result<Html>>()?),
+        html!("<p>{}</p>{}", Mark(look, text).html(), DESK.settings[2..4].iter().map(one).collect::<Result<Html>>()?),
     ));
-    body.push(card(&say!(v, "Tổ chức", "Organisation"), html!("{}{}", DESK.settings[3..4].iter().map(one).collect::<Result<Html>>()?, brand::form_of(v)?)));
-    body.push(card(&say!(v, "Thiết bị", "Devices"), DESK.settings[4..].iter().map(one).collect::<Result<Html>>()?));
+    body.push(card(&say!(v, "Tổ chức", "Organisation"), html!("{}{}", DESK.settings[4..5].iter().map(one).collect::<Result<Html>>()?, brand::form_of(v)?)));
+    body.push(card(&say!(v, "Thiết bị", "Devices"), DESK.settings[5..].iter().map(one).collect::<Result<Html>>()?));
     let rows = v
         .every
         .iter()

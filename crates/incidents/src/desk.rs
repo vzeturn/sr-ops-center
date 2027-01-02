@@ -480,11 +480,7 @@ fn story(v: &Visit, k: &Full) -> Result<Html> {
             None => match &k.said {
                 Some(said) => {
                     let first = v.lang.pick((&said.first.0, &said.first.1));
-                    plain(&say!(
-                        v,
-                        "Kiểm tra dịch vụ không được và phần mềm mở sự cố. {first}",
-                        "A check of a service failed; the software opened the incident. {first}"
-                    ))
+                    plain(&say!(v, "Phần mềm thấy lỗi và mở sự cố. {first}", "The software found a fault and opened the incident. {first}"))
                 }
                 None => plain(&say!(v, "Phần mềm thấy thiết bị không phản hồi và mở sự cố.", "The devices did not answer; the software opened the incident.")),
             },
@@ -524,7 +520,7 @@ fn story(v: &Visit, k: &Full) -> Result<Html> {
                 "Sự cố kết thúc vì kiểm tra này đã được đổi, tắt hoặc xóa.",
                 "The incident is over: the check was changed, switched off or removed."
             )),
-            None if k.said.is_some() => plain(&say!(v, "Dịch vụ đã chạy lại, sự cố kết thúc.", "The service works again; the incident is over.")),
+            None if k.said.is_some() => plain(&say!(v, "Lỗi đã hết, sự cố kết thúc.", "The fault is gone; the incident is over.")),
             None if !aside.is_empty() => plain(&say!(
                 v,
                 "Sự cố kết thúc. {aside} chưa phản hồi lại (đã tạm dừng, gỡ, đổi địa chỉ hoặc đang bảo trì).",

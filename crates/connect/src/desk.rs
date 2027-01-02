@@ -10,8 +10,8 @@ use crate::{
 use base::{
     Lang, MINUTE, Result, db,
     desk::{
-        Act, Answer, Done, Fact, Look, Mark, Page, Part, Todo, View, Visit, area, button, card, choice, field, form, hidden, link, link_button, moment, plain,
-        refuse, row, table, two,
+        Act, Answer, Done, Fact, Look, Mark, Page, Part, Talk, Todo, View, Visit, area, button, card, choice, field, form, hidden, link, link_button, moment,
+        plain, refuse, row, table, two,
     },
     html,
     html::Html,
@@ -43,6 +43,7 @@ pub const DESK: Part = Part {
     about: Some(about),
     search: Some(search),
     facts: Some(facts),
+    talks: Some(talks),
     ..Part::EMPTY
 };
 
@@ -99,6 +100,7 @@ fn reason(v: &Visit, why: &str) -> String {
         (CERTIFICATE, "chứng chỉ đang chờ một người xác nhận"),
         (reach::NO_ANSWER, "không có trả lời"),
         (reach::NO_NAME, "không tìm thấy tên này"),
+        (reach::NO_RANGE, "việc hỏi cả dải đang tắt"),
         (reach::NEAR, "địa chỉ này là của chính máy chủ hoặc không phải của thiết bị"),
         (reach::NO_TLS, "không tạo được kết nối bảo mật"),
         (reach::UNTRUSTED, "chứng chỉ của dịch vụ cloud không hợp lệ trên máy chủ này"),
@@ -213,6 +215,37 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
     if rest > 0 {
         let what = say!(v, "{rest} thiết bị khác cần xử lý", "{rest} more devices need attention");
         out.push(item(Mark(Look::Warn, say!(v, "Cần xử lý", "Needs attention")), what, String::new(), "/connect/gear".into()));
+    }
+    Ok(out)
+}
+
+fn talks(v: &Visit) -> Result<Vec<Talk>> {
+    let (minutes, ranges) = (EVERY / MINUTE, base::net::ranges_on(v.db)?);
+    let mut out = Vec::new();
+    for w in all(v)?.into_iter().filter(|w| w.active) {
+        let named = kind(&w.kind).map_or("", |k| k.name);
+        let mut add = |to: String, how: String| {
+            out.push(Talk {
+                comes: false,
+                to,
+                how,
+                every: say!(v, "{minutes} phút", "{minutes} min"),
+                why: say!(v, "Đọc trạng thái: {named}", "Reads the state: {named}"),
+            });
+        };
+        if by(&w.kind) == By::Snmp {
+            let met =
+                v.db.prepare_cached("SELECT key FROM connect_thing WHERE link=?1 AND (detailed IS NOT NULL OR state IN ('on','off'))")?
+                    .query_map([w.id], |r| r.get(0))?
+                    .collect::<std::result::Result<_, _>>()?;
+            let all = snmp::allowed(snmp::targets(&w.address).unwrap_or_default(), ranges, &met, false);
+            for (host, port) in all.iter().map(snmp::Target::place) {
+                add(host.into(), format!("SNMP, UDP {port}"));
+            }
+        } else {
+            let port = crate::place(&w.address).map_or(443, |p| p.1);
+            add(w.address, format!("HTTPS, TCP {port}"));
+        }
     }
     Ok(out)
 }
@@ -456,6 +489,12 @@ fn save(v: &Visit) -> Result<Done> {
         ),
     })?;
     let moved = old.as_ref().is_some_and(|w| where_to(k, &w.address).as_ref() != Some(&to));
+    if k.by == By::Snmp && (old.is_none() || moved) && snmp::wide(address) && !base::net::ranges_on(v.db)? {
+        return Err(refuse(
+            "Việc hỏi cả dải đang tắt. Hãy ghi từng địa chỉ, hoặc bật trong Thiết lập > Mạng.",
+            "Asking whole ranges is switched off. Write the single addresses, or switch it on in Settings > Network.",
+        ));
+    }
     let had = old.as_ref().and_then(|w| open(&w.config).ok()).unwrap_or_default();
     let mut config = Config::default();
     for f in k.fields {

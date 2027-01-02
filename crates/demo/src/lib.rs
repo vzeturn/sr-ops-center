@@ -15,7 +15,8 @@ use std::path::{Path, PathBuf};
 use tokio::{sync::watch, task::block_in_place};
 
 /// All modules, for their tables.
-const MODULES: [Module; 7] = [monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, risk::MODULE];
+const MODULES: [Module; 9] =
+    [monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, connect::MODULE, history::MODULE, ::watch::MODULE, risk::MODULE];
 /// After this time it begins again, so that it does not grow for ever.
 const LIFE: i64 = DAY;
 
@@ -35,16 +36,18 @@ impl Show {
         let mut db = db::open(&folder.join(&name))?;
         db::migrate(&mut db, &MODULES)?;
         fill::fill(&mut db, at)?;
+        ::watch::pretend(&mut db, at)?;
         let play = Play::start(&db, at)?;
         let mut show = Show { db, name, began: at, play, slow: at };
         show.step(at)?;
+        history::pretend(&mut show.db, at)?;
         Ok(show)
     }
 
     fn step(&mut self, at: i64) -> Result<()> {
         self.play.step(&mut self.db, at)?;
         // Only these: the jobs of the alerts and of the connections would reach out.
-        for job in incidents::MODULE.jobs.iter().chain([demo::JOB]) {
+        for job in incidents::MODULE.jobs.iter().chain(history::MODULE.jobs).chain([demo::JOB]) {
             self.run(&job.work, at)?;
         }
         if at - self.slow >= HOUR {
@@ -164,6 +167,7 @@ mod tests {
         assert!(count(made, &format!("SELECT COUNT(*) FROM incidents_case WHERE began>{since}")) > 2, "new incidents");
         assert!(count(made, &format!("SELECT COUNT(*) FROM incidents_case WHERE began>{since} AND ended IS NOT NULL")) > 0, "some of them over");
         assert!(count(made, "SELECT COUNT(*) FROM connect_thing WHERE detail LIKE '%\"supplies\"%'") > 5, "printers with toner");
+        assert!(count(made, "SELECT COUNT(DISTINCT at) FROM history_day") >= 30, "a month of history");
         assert_eq!(count(made, "SELECT COUNT(*) FROM probe_state WHERE up"), 3, "checks of services");
         assert_eq!(count(made, "SELECT COUNT(DISTINCT title) FROM incidents_case WHERE title<>''"), 5, "all five stories were told");
         assert_eq!(count(made, "SELECT COUNT(*) FROM alert_message"), 0);
@@ -230,6 +234,49 @@ mod tests {
         assert_eq!(show.db.query_row(toner, [], |r| r.get::<_, i64>(0)).unwrap(), 3);
         drop(show);
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_security_team_sees_every_connection() {
+        use base::{
+            Ctx, Lang,
+            desk::{Answer, Fields, Visit},
+            user::{Role, Way, Who},
+        };
+        let (db, t) = (db::for_test(&MODULES), 1_800_000_000_000);
+        let zone = base::asset::zone(&db, base::asset::site(&db, "Main").unwrap(), "Hall").unwrap();
+        for (name, address) in [("Switch", "192.168.1.5"), ("Till", "tcp://192.168.1.6:8443"), ("Shop", "https://shop.example")] {
+            base::asset::add(&db, t, zone, name, address).unwrap();
+        }
+        db.execute("INSERT INTO connect_link(kind,name,address,config,created) VALUES('snmp','Printers','192.168.1.31, 192.168.1.32:1161',x'',1)", []).unwrap();
+        db.execute("INSERT INTO probe_check(name,kind,target,port,made_by,made_at) VALUES('Mail','port','192.168.1.7',587,'a',1)", []).unwrap();
+        db::set(&db, "watch.syslog", "on").unwrap();
+        let ask = |path: &str| {
+            let (who, sent) = (Who { name: "admin".into(), role: Role::Admin, way: Way::Setup }, Fields(vec![]));
+            let modules: Vec<&Module> = MODULES.iter().collect();
+            let c = Ctx { db: &db, now: t, lang: Lang::En };
+            let v =
+                Visit { c, who: &who, me: None, id: None, sent: &sent, found: &Ok(None), site: "", demo: demo::Demo::Off, modules: &modules, every: &MODULES };
+            let view = base::web::base_part().views.iter().find(|a| a.path == path).unwrap();
+            assert!(view.need == Role::Admin, "addresses are for administrators");
+            (view.build)(&v).unwrap()
+        };
+        let Answer::File { bytes, .. } = ask("traffic-file") else { panic!("no file") };
+        let file = String::from_utf8(bytes).unwrap();
+        for line in [
+            "192.168.1.5,ICMP echo (ping),10 s",
+            "tcp://192.168.1.6:8443,TCP 8443,10 s",
+            "https://shop.example,\"HTTPS, TCP 443\",10 s",
+            "192.168.1.31,\"SNMP, UDP 161\",5 min",
+            "192.168.1.32,\"SNMP, UDP 1161\",5 min",
+            "192.168.1.7,TCP 587,60 s",
+            "\"Syslog, UDP/TCP 514\"",
+        ] {
+            assert!(file.contains(line), "{line} is missing in {file}");
+        }
+        assert!(!file.contains("9100"), "no range is asked as installed");
+        let Answer::Page(page) = ask("traffic") else { panic!("no page") };
+        assert!(page.body.text().contains("switched off") && page.body.text().contains("192.168.1.32"));
     }
 
     #[test]

@@ -55,6 +55,7 @@ pub fn other(why: impl Into<String>) -> Trouble {
 
 pub const NO_ANSWER: &str = "no answer";
 pub const NO_NAME: &str = "the name is not known";
+pub const NO_RANGE: &str = "asking whole ranges is switched off";
 pub const NEAR: &str = "this address belongs to the server itself or is none of a device";
 pub const NO_TLS: &str = "no secure connection";
 pub const STRANGE: &str = "the answer is not the one of this kind of device";

@@ -1,7 +1,10 @@
 //! A printer that answers by SNMP as RFC 3805 says, and a device of version 3 that refuses everybody.
 
 use super::{act, one, page, round, visit};
-use crate::MODULE;
+use crate::{
+    MODULE,
+    make::snmp::{allowed, targets},
+};
 use base::{MINUTE, db::for_test, rusqlite::Connection};
 use std::{
     collections::BTreeMap,
@@ -275,6 +278,48 @@ pub(super) fn save(db: &Connection, now: i64, kind: &str, to: &str) {
     let open = [("version", "2c"), ("community", "sample-word")];
     let closed = [("user", "watch"), ("safety", "SHA-256, AES-128"), ("password", "sample-one"), ("privacy", "sample-two")];
     act(db, now, "save", &[&base[..], if kind == "snmp" { &open } else { &closed }].concat()).unwrap();
+}
+
+#[test]
+fn a_range_is_taken_only_when_it_is_allowed() {
+    let (db, now) = (for_test(&[MODULE]), 1_800_000_000_000);
+    let all = |name: &'static str, to: &'static str| {
+        [("id", "0"), ("kind", "snmp"), ("name", name), ("address", to), ("version", "2c"), ("community", "sample-word")]
+    };
+    act(&db, now, "save", &all("Single", "192.168.2.31, 192.168.2.32")).unwrap();
+    for to in ["192.168.2.40-60", "192.168.2.31, 10.0.0.0/28"] {
+        let Err(why) = act(&db, now, "save", &all("Wide", to)) else { panic!("{to} was taken") };
+        assert!(why.to_string().contains("ranges") || why.to_string().contains("dải"), "{why}");
+    }
+    base::db::set(&db, base::net::RANGES, "on").unwrap();
+    act(&db, now, "save", &all("Wide", "192.168.2.40-60")).unwrap();
+}
+
+#[test]
+fn a_range_that_was_saved_is_not_asked_while_ranges_are_off() {
+    let it = Agent::start("sample-word", printer());
+    let (mut db, now) = (for_test(&[MODULE]), 1_800_000_000_000);
+    let asked = || it.asked.lock().unwrap().len();
+    let to = |db: &Connection| visit(db, now, None, &[], MODULE.desk.as_ref().unwrap().talks.unwrap()).unwrap().len();
+    base::db::set(&db, base::net::RANGES, "on").unwrap();
+    save(&db, now, "snmp", &format!("127.0.0.1-1:{}", it.port));
+    base::db::set(&db, base::net::RANGES, "off").unwrap();
+    round(&mut db, now, true).unwrap();
+    assert_eq!((asked(), to(&db)), (0, 0));
+    base::db::set(&db, base::net::RANGES, "on").unwrap();
+    round(&mut db, now + 6 * MINUTE, true).unwrap();
+    let met = asked();
+    assert!(met > 0);
+    // What was found stays watched.
+    base::db::set(&db, base::net::RANGES, "off").unwrap();
+    round(&mut db, now + 12 * MINUTE, true).unwrap();
+    assert!(asked() > met && to(&db) == 1);
+}
+
+#[test]
+fn a_range_outside_private_networks_is_never_asked() {
+    let all = |to| allowed(targets(to).unwrap(), true, &Default::default(), false).len();
+    assert_eq!((all("192.0.2.0/28"), all("10.0.0.0/28"), all("192.0.2.5")), (0, 14, 1));
 }
 
 #[test]

@@ -146,6 +146,39 @@ fn the_second_failed_disk_of_a_storage_is_major() {
 }
 
 #[test]
+fn access_points_that_are_lost_later_are_told_with_their_number() {
+    let mut db = with_way();
+    let t = 1_000_000_000;
+    let mut read = |n: i64, lost: &[i64]| {
+        let now = t + n * EVERY;
+        let things = (1..=8).map(|i| point(&format!("AP-{i}"), if lost.contains(&i) { State::Off } else { State::On })).collect();
+        crate::pretend(&mut db, now, "omada", "Controller", "https://192.0.2.1", Seen { things, ..Seen::default() }).unwrap();
+        worry::follow(&db, now, 1).unwrap();
+        // As if the fault was opened by the version before, which kept no names.
+        if n == 1 {
+            db.execute("UPDATE connect_worry SET kinds='{}'", []).unwrap();
+        }
+        messages(&mut db, now + MINUTE)
+    };
+    read(0, &[8]);
+    assert_eq!(read(1, &[8]), [("began".into(), 3, "AP-8 mất kết nối với Controller".into())]);
+    assert_eq!(read(2, &[8]).len(), 1);
+    // One that is gone for one reading is no news; five more at the second reading are, once, and major.
+    assert_eq!(read(3, &[7, 8]).len(), 1);
+    assert_eq!(read(4, &[8]).len(), 1);
+    assert_eq!(read(5, &[1, 2, 3, 4, 5, 8]).len(), 1);
+    let all = read(6, &[1, 2, 3, 4, 5, 8]);
+    assert_eq!((all.len(), &all[1]), (2, &("major".into(), 2, "6 thiết bị mất kết nối với Controller: AP-1, AP-2, AP-3, …".into())));
+    assert_eq!(read(7, &[1, 2, 3, 4, 5, 8]).len(), 2);
+    // One that came back for a while and is lost again is told again, in front.
+    read(8, &[1, 8]);
+    read(9, &[1, 8]);
+    read(10, &[1, 3, 8]);
+    let all = read(11, &[1, 3, 8]);
+    assert_eq!((all.len(), &all[2].2), (3, &"3 thiết bị mất kết nối với Controller: AP-3, AP-1, AP-8".to_string()));
+}
+
+#[test]
 fn what_is_major_is_told_again_when_it_was_gone_for_two_readings_and_comes_back() {
     let mut db = with_way();
     let t = 1_000_000_000;

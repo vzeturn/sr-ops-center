@@ -116,6 +116,10 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
             )?;
             devices(db, e)?;
             weigh(db, &e.reference)?;
+            // The part that tells it may say that it is of little weight, as long as no person chose a level.
+            if e.data["low"].as_bool() == Some(true) {
+                db.execute("UPDATE incidents_case SET low=1 WHERE ref=?1 AND level_by IS NULL", [&e.reference])?;
+            }
         }
         "fault.more" => {
             news(db, e)?;

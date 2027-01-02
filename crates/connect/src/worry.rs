@@ -31,11 +31,14 @@ const GONE: &str = "gone:";
 /// These do not wait for a second reading.
 const AT_ONCE: [&str; 8] = ["smoke", "gas", "carbon_monoxide", "water", "on_battery", "wan_down", "bypass", "overload"];
 /// Many people notice these, or something is in danger.
-const MAJOR: [&str; 7] = ["smoke", "gas", "carbon_monoxide", "water", "on_battery", "wan_down", DISKS];
+const MAJOR: [&str; 8] = ["smoke", "gas", "carbon_monoxide", "water", "on_battery", "wan_down", DISKS, MANY];
 /// What was told and was gone that long, two readings one after the other, is new when it comes back. Less is flapping.
 const AWAY: i64 = 2 * EVERY - MINUTE;
 /// More than one disk of a device has failed: the next one may take the data with it.
 const DISKS: &str = "disks";
+/// So many devices of one controller are gone: a whole floor or building notices it.
+const MANY: &str = "many";
+const SO_MANY: usize = 5;
 /// What a controller misses. A sensor that says nothing for a while is no trouble.
 const MISSED: [&str; 9] = ["gateway", "controller", "switch", "ap", "router", "camera", "printer", "ups", "storage"];
 
@@ -154,7 +157,7 @@ struct Bad {
     count: usize,
     urgent: bool,
     major: bool,
-    /// What a device says is wrong with it. Empty for the devices that are gone.
+    /// What a device says is wrong with it, or the devices of a controller that are gone.
     kinds: Vec<Kind>,
 }
 
@@ -174,9 +177,9 @@ impl Kind {
     fn major(&self) -> bool {
         MAJOR.contains(&self.what.as_str())
     }
-    /// Is told again when it was gone and comes back: the next power loss, the next failure of a disk.
+    /// Is told again when it was gone and comes back: the next power loss, the next failure of a disk, a device that is lost again.
     fn again(&self) -> bool {
-        self.major() || self.disk
+        self.major() || self.disk || self.what == "gone"
     }
 }
 
@@ -196,6 +199,17 @@ fn kinds(notes: &[&Value]) -> Vec<Kind> {
 fn tell(place: &str, all: &[Kind], new: impl Fn(&Kind) -> bool) -> ([String; 2], [&'static str; 2]) {
     let mut all: Vec<(&Kind, &(String, String))> = all.iter().filter_map(|k| Some((k, k.words.as_ref()?))).collect();
     all.sort_by_key(|(k, _)| (!new(k), !k.major()));
+    if all.first().is_some_and(|(k, _)| k.what == "gone") {
+        let (n, mut names) = (all.len(), all.iter().take(3).map(|(_, w)| w.0.as_str()).collect::<Vec<_>>().join(", "));
+        if n > 3 {
+            names.push_str(", …");
+        }
+        let what = match n {
+            1 => [format!("{names} mất kết nối với {place}"), format!("{names} is offline at {place}")],
+            _ => [format!("{n} thiết bị mất kết nối với {place}: {names}"), format!("{n} devices are offline at {place}: {names}")],
+        };
+        return (what, advice("gone"));
+    }
     let said = |of: fn(&(String, String)) -> &str| format!("{place}: {}", all.iter().map(|(_, w)| of(w)).collect::<Vec<_>>().join(", "));
     ([said(|w| &w.0), said(|w| &w.1)], advice(all.first().map_or("", |(k, _)| &k.what)))
 }
@@ -261,7 +275,7 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
             }
             // A device of the list is asked by the pings, and they tell it.
             State::Off if assets.is_empty() && MISSED.contains(&sort.as_str()) && (!snmp || detail["hangs"] == true) => {
-                gone.push(thing);
+                gone.push(Kind { key: format!("{GONE}{key}"), what: "gone".into(), disk: false, words: Some((thing.clone(), thing)) });
                 unsure.insert(key);
             }
             // What it said last stays true until it says something else.
@@ -271,15 +285,12 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
         }
     }
     if !gone.is_empty() {
-        let (n, mut names) = (gone.len(), gone.iter().take(3).cloned().collect::<Vec<_>>().join(", "));
-        if n > 3 {
-            names.push_str(", …");
+        let (count, major) = (gone.len(), gone.len() >= SO_MANY);
+        if major {
+            gone.push(Kind { key: MANY.into(), what: MANY.into(), disk: false, words: None });
         }
-        let what = match n {
-            1 => [format!("{names} mất kết nối với {name}"), format!("{names} is offline at {name}")],
-            _ => [format!("{n} thiết bị mất kết nối với {name}: {names}"), format!("{n} devices are offline at {name}: {names}")],
-        };
-        bad.push(Bad { key: GONE.into(), place: name, what, first: advice("gone"), assets: vec![], count: n, urgent: false, major: false, kinds: vec![] });
+        let (what, first) = tell(&name, &gone, |_| true);
+        bad.push(Bad { key: GONE.into(), place: name, what, first, assets: vec![], count, urgent: false, major, kinds: gone });
     }
     let now_bad: HashSet<&str> = bad.iter().map(|b| b.key.as_str()).collect();
     for (id, key, fault) in known(db, link)? {
@@ -315,7 +326,7 @@ pub(crate) fn follow(db: &Connection, now: i64, link: i64) -> Result<()> {
 /// A device whose fault is open says something new: people are told again, once for each kind. What is
 /// major, or a disk, is told once more when it was away for a while and comes back.
 fn more(db: &Connection, now: i64, id: i64, fault: &str, had: Option<&str>, b: &Bad) -> Result<()> {
-    let mut all: BTreeMap<String, i64> = match had.and_then(|text| serde_json::from_str(text).ok()) {
+    let mut all: BTreeMap<String, i64> = match had.and_then(|text| serde_json::from_str::<BTreeMap<_, _>>(text).ok()).filter(|all| !all.is_empty()) {
         Some(all) => all,
         // What was told is not known, only whether it was major. If not, what is major now is new.
         None => {

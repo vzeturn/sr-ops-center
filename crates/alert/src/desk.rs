@@ -9,8 +9,8 @@ use crate::{
 use base::{
     DAY, Lang, Result, db,
     desk::{
-        Act, Answer, Done, Fact, Look, Mark, Page, Part, Setting, Todo, View, Visit, button, card, choice, field, form, hidden, link, link_button, moment,
-        plain, refuse, row, table, two,
+        Act, Answer, Done, Fact, Look, Mark, Page, Part, Setting, Talk, Todo, View, Visit, button, card, choice, field, form, hidden, link, link_button,
+        moment, plain, refuse, row, table, two,
     },
     html,
     html::Html,
@@ -39,6 +39,7 @@ pub const DESK: Part = Part {
     ],
     todo: Some(todo),
     facts: Some(facts),
+    talks: Some(talks),
     settings: &[
         Setting {
             key: WAIT.0,
@@ -227,6 +228,17 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
 
 fn kind_name(v: &Visit, id: &str) -> String {
     kind(id).map_or(id, |k| v.lang.pick(k.name)).to_string()
+}
+
+fn talks(v: &Visit) -> Result<Vec<Talk>> {
+    let one = |w: Row| Talk {
+        comes: false,
+        to: w.shown,
+        how: if w.kind == "mail" { "SMTP".into() } else { "HTTPS, TCP 443".into() },
+        every: say!(v, "Khi có cảnh báo", "When there is an alert"),
+        why: format!("{}: {}", kind_name(v, &w.kind), w.name),
+    };
+    Ok(all(v)?.into_iter().filter(|w| w.active).map(one).collect())
 }
 
 /// Who gets messages. Readers see the names, administrators also where it goes.

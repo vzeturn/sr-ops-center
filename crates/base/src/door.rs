@@ -369,12 +369,19 @@ async fn home(State(app): State<Shared>, Extension(caller): Extension<Caller>, h
 }
 
 /// `/module` alone, for a module that has such a page.
-async fn module_page(State(app): State<Shared>, Extension(caller): Extension<Caller>, headers: HeaderMap, Path(module): Path<String>) -> Response {
+async fn module_page(
+    State(app): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    Path(module): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
     let page = |m: &Module| m.id == module && m.desk.as_ref().is_some_and(|p| p.views.iter().any(|w| w.path.is_empty()));
     if !app.modules.iter().any(page) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let ask = Ask::new(caller, &headers, module, String::new());
+    let mut ask = Ask::new(caller, &headers, module, String::new());
+    ask.sent = Fields::parse(query.unwrap_or_default().as_bytes());
     done(blocking(&app, move |app| show(app, &ask)).await)
 }
 

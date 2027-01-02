@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["proof"]
 
 [workspace.package]
-version = "1.2701.6"
+version = "1.2701.7"
 edition = "2024"
 publish = false
 
@@ -23,6 +23,8 @@ probe = { path = "crates/probe" }
 alert = { path = "crates/alert" }
 plan = { path = "crates/plan" }
 connect = { path = "crates/connect" }
+history = { path = "crates/history" }
+watch = { path = "crates/watch" }
 demo = { path = "crates/demo" }
 sheet = { path = "crates/sheet" }
 

@@ -1,0 +1,13 @@
+[package]
+name = "watch"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+
+[dev-dependencies]
+incidents.workspace = true
+connect.workspace = true

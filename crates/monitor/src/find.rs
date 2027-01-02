@@ -5,7 +5,7 @@ use crate::ping::Pinger;
 use base::{
     MINUTE, Result, db,
     desk::refuse,
-    now, park,
+    net, now, park,
     rusqlite::{Connection, OptionalExtension, TransactionBehavior, params},
 };
 use std::{
@@ -22,7 +22,7 @@ use tokio::{
 };
 
 /// What a look tries to connect to.
-const PORTS: [u16; 19] = [22, 23, 53, 80, 443, 445, 515, 554, 631, 1433, 3306, 3389, 5060, 5432, 8006, 8080, 8291, 8443, 9100];
+pub const PORTS: [u16; 19] = [22, 23, 53, 80, 443, 445, 515, 554, 631, 1433, 3306, 3389, 5060, 5432, 8006, 8080, 8291, 8443, 9100];
 /// So many addresses are looked at side by side.
 const AT_ONCE: usize = 64;
 /// A connection in a local network is there at once or not at all.
@@ -36,12 +36,12 @@ const KEPT: i64 = 20;
 /// A /22.
 const MOST: u32 = 1024;
 
-/// The addresses of "a.b.c.0/24" or "a.b.c.10-50", if the range is one that may be looked at.
-pub fn range(text: &str) -> Result<Vec<Ipv4Addr>> {
+/// The addresses of "a.b.c.5", "a.b.c.10-50" or "a.b.c.0/24", if the range is one that may be looked at.
+pub(crate) fn range(text: &str) -> Result<Vec<Ipv4Addr>> {
     let refused = || {
         refuse(
-            "Chỉ xem được một dải trong mạng nội bộ (10.x, 172.16–31.x, 192.168.x), tối đa 1024 địa chỉ, ghi theo dạng a.b.c.0/24 (từ /22 đến /32) hoặc a.b.c.10-50.",
-            "Only a range of a private network (10.x, 172.16–31.x, 192.168.x) with at most 1024 addresses can be looked at, written as a.b.c.0/24 (/22 to /32) or a.b.c.10-50.",
+            "Chỉ xem được một dải trong mạng nội bộ (10.x, 172.16–31.x, 192.168.x), tối đa 1024 địa chỉ, ghi theo dạng a.b.c.5, a.b.c.10-50 hoặc a.b.c.0/24 (từ /22 đến /32).",
+            "Only a range of a private network (10.x, 172.16–31.x, 192.168.x) with at most 1024 addresses can be looked at, written as a.b.c.5, a.b.c.10-50 or a.b.c.0/24 (/22 to /32).",
         )
     };
     let text = text.trim();
@@ -53,6 +53,8 @@ pub fn range(text: &str) -> Result<Vec<Ipv4Addr>> {
         let net = u32::from(address(ip)?) & !(size - 1);
         // The first and the last address of a network are no device.
         if size > 2 { (net + 1, net + size - 2) } else { (net, net + size - 1) }
+    } else if let Ok(one) = address(text) {
+        (u32::from(one), u32::from(one))
     } else {
         let (ip, end) = text.split_once('-').ok_or_else(refused)?;
         let first = address(ip)?;
@@ -67,15 +69,30 @@ pub fn range(text: &str) -> Result<Vec<Ipv4Addr>> {
 
 /// Writes down that a look is wanted; the service takes it up. Runs inside a transaction of the caller.
 pub fn ask(db: &Connection, now: i64, who: &str, text: &str) -> Result<i64> {
-    let total = range(text)?.len();
+    if !net::ranges_on(db)? {
+        return Err(refuse(
+            "Việc hỏi cả dải đang tắt. Hãy gửi danh sách địa chỉ, hoặc để quản trị viên bật trong Thiết lập > Mạng.",
+            "Asking whole ranges is switched off. Use a list of addresses, or switch it on in Settings > Network.",
+        ));
+    }
+    let text = text.trim();
+    put(db, now, who, text, "", range(text)?.len())
+}
+
+/// The same for a list of addresses, which may always be asked.
+pub fn ask_list(db: &Connection, now: i64, who: &str, text: &str) -> Result<i64> {
+    let all = crate::ask::list(text)?;
+    put(db, now, who, &all[0].ip.to_string(), &crate::ask::text(&all), all.len())
+}
+
+fn put(db: &Connection, now: i64, who: &str, range: &str, targets: &str, total: usize) -> Result<i64> {
     if db.query_row("SELECT EXISTS(SELECT 1 FROM monitor_find WHERE ended IS NULL)", [], |r| r.get(0))? {
         return Err(refuse("Đang có một lần tìm chưa xong. Hãy chờ hoặc bấm dừng lần đó.", "A look is not over yet. Wait for it or stop it."));
     }
-    let text = text.trim();
-    db.execute("INSERT INTO monitor_find(began_by,range,asked_at,total) VALUES(?1,?2,?3,?4)", params![who, text, now, total as i64])?;
+    db.execute("INSERT INTO monitor_find(began_by,range,asked_at,total,targets) VALUES(?1,?2,?3,?4,?5)", params![who, range, now, total as i64, targets])?;
     let id = db.last_insert_rowid();
     db.execute("DELETE FROM monitor_find WHERE id NOT IN (SELECT id FROM monitor_find ORDER BY id DESC LIMIT ?1)", [KEPT])?;
-    db::audit(db, now, who, "monitor.find", &id.to_string(), text)?;
+    db::audit(db, now, who, "monitor.find", &id.to_string(), if targets.is_empty() { range } else { targets })?;
     Ok(id)
 }
 
@@ -109,7 +126,7 @@ pub fn take_in(db: &Connection, now: i64, who: &str, id: i64, ips: &[&str]) -> R
 }
 
 /// What a device looks like, from the ports that are open: a guess, and the page says so.
-pub fn guess(ports: &[u16]) -> &'static str {
+pub(crate) fn guess(ports: &[u16]) -> &'static str {
     let has = |any: &[u16]| any.iter().any(|p| ports.contains(p));
     if has(&[9100, 515, 631]) {
         "printer"
@@ -133,7 +150,7 @@ pub fn guess(ports: &[u16]) -> &'static str {
 }
 
 /// The kind of the list of devices for a guess; where the list has no word for it, it stays a device.
-fn kind_in_list(guess: &str) -> &'static str {
+pub(crate) fn kind_in_list(guess: &str) -> &'static str {
     match guess {
         "printer" => "Printer",
         "router" => "Router",
@@ -144,11 +161,19 @@ fn kind_in_list(guess: &str) -> &'static str {
     }
 }
 
-struct Found {
-    ip: Ipv4Addr,
-    name: String,
-    ms: f64,
-    ports: Vec<u16>,
+pub(crate) struct Found {
+    pub ip: Ipv4Addr,
+    pub name: String,
+    pub ms: f64,
+    pub ports: Vec<u16>,
+}
+
+/// A look that somebody wants.
+pub(crate) struct Wanted {
+    id: i64,
+    range: String,
+    /// The list, if it is one.
+    pub targets: String,
 }
 
 /// One address: two echoes, then the ports. Nothing if neither brought an answer.
@@ -181,7 +206,7 @@ async fn one(ip: Ipv4Addr, ports: Arc<[u16]>, pinger: Option<Arc<Pinger>>, socke
 
 /// The name the system's resolver has for an address, or nothing. A resolver that does not answer keeps its thread, so only a
 /// few are asked at once and nobody waits longer than a second for the answer.
-async fn name_of(ip: Ipv4Addr) -> String {
+pub(crate) async fn name_of(ip: Ipv4Addr) -> String {
     static TURNS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| Arc::new(Semaphore::new(16)));
     let Ok(turn) = TURNS.clone().acquire_owned().await else { return String::new() };
     let asked = tokio::task::spawn_blocking(move || {
@@ -195,7 +220,7 @@ async fn name_of(ip: Ipv4Addr) -> String {
 }
 
 /// Writes how far a look is and what it found since the last time. `false`: it was ended or removed meanwhile.
-fn write(db: &mut Connection, id: i64, done: usize, fresh: &mut Vec<Found>, over: Option<&str>) -> Result<bool> {
+pub(crate) fn write(db: &mut Connection, id: i64, done: usize, fresh: &mut Vec<Found>, over: Option<&str>) -> Result<bool> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let open = tx.execute(
         "UPDATE monitor_find SET done=?2, ended=?3, fault=?4 WHERE id=?1 AND ended IS NULL",
@@ -238,7 +263,8 @@ async fn look(db: &mut Connection, id: i64, hosts: Vec<Ipv4Addr>, ports: &[u16],
                 fresh.extend(answer.ok().flatten());
             }
             _ = tick.tick() => {
-                if !block_in_place(|| write(db, id, done, &mut fresh, None))? {
+                let over = (!block_in_place(|| net::ranges_on(db))?).then_some("off");
+                if !block_in_place(|| write(db, id, done, &mut fresh, over))? || over.is_some() {
                     return Ok(());
                 }
             }
@@ -259,13 +285,13 @@ fn close_cut(db: &Connection, now: i64) -> Result<()> {
 }
 
 /// The look that waits to be done, marked as begun.
-fn claim(db: &Connection, now: i64) -> Result<Option<(i64, String)>> {
+pub(crate) fn claim(db: &Connection, now: i64) -> Result<Option<Wanted>> {
     db.execute("UPDATE monitor_find SET ended=?1, fault='late' WHERE ended IS NULL AND began IS NULL AND asked_at<?2", [now, now - LATE])?;
     Ok(db
         .query_row(
-            "UPDATE monitor_find SET began=?1 WHERE id=(SELECT MIN(id) FROM monitor_find WHERE ended IS NULL AND began IS NULL) RETURNING id,range",
+            "UPDATE monitor_find SET began=?1 WHERE id=(SELECT MIN(id) FROM monitor_find WHERE ended IS NULL AND began IS NULL) RETURNING id,range,targets",
             [now],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok(Wanted { id: r.get(0)?, range: r.get(1)?, targets: r.get(2)? }),
         )
         .optional()?)
 }
@@ -274,8 +300,16 @@ pub async fn run(path: PathBuf, mut stop: watch::Receiver<bool>) -> Result<()> {
     let mut db = db::open(&path)?;
     block_in_place(|| close_cut(&db, now()))?;
     while !*stop.borrow() {
-        if let Some((id, text)) = block_in_place(|| claim(&db, now()))? {
+        if let Some(Wanted { id, range: text, targets }) = block_in_place(|| claim(&db, now()))? {
+            if let Ok(all) = crate::ask::list(&targets) {
+                crate::ask::each(&mut db, id, &all, crate::ask::PAUSE, &mut stop).await?;
+                continue;
+            }
             match range(&text) {
+                // It may have been switched off since somebody asked, or never on before an update.
+                Ok(_) if !block_in_place(|| net::ranges_on(&db))? => {
+                    block_in_place(|| write(&mut db, id, 0, &mut Vec::new(), Some("off")))?;
+                }
                 Ok(hosts) => look(&mut db, id, hosts, &PORTS, &mut stop).await?,
                 Err(_) => {
                     block_in_place(|| write(&mut db, id, 0, &mut Vec::new(), Some("range")))?;
@@ -298,18 +332,10 @@ mod tests {
         assert_eq!(size(" 172.16.0.1/22 "), Some(1022));
         assert_eq!(size("192.168.0.10-50"), Some(41));
         assert_eq!(size("192.168.0.1/32"), Some(1));
-        for bad in [
-            "10.0.0.0/21",
-            "192.0.2.0/24",
-            "203.0.113.1-9",
-            "172.32.0.0/24",
-            "192.168.0.50-10",
-            "192.168.0.1-300",
-            "192.168.0.1",
-            "10.0.0.0/+24",
-            "",
-            "host/24",
-        ] {
+        assert_eq!(size("192.168.0.5"), Some(1));
+        for bad in
+            ["10.0.0.0/21", "192.0.2.0/24", "203.0.113.1-9", "172.32.0.0/24", "192.168.0.50-10", "192.168.0.1-300", "192.0.2.5", "10.0.0.0/+24", "", "host/24"]
+        {
             assert!(range(bad).is_err(), "{bad}");
         }
     }
@@ -331,12 +357,14 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
 
+        assert!(ask(&db, now(), "admin", "127.0.0.1-3").is_err(), "a range is asked only after an administrator switched it on");
+        db::set(&db, net::RANGES, "on").unwrap();
         let id = ask(&db, now(), "admin", "127.0.0.1-3").unwrap();
         assert!(ask(&db, now(), "admin", "127.0.0.1-3").is_err(), "one look at a time");
-        let (claimed, text) = claim(&db, now()).unwrap().unwrap();
-        assert_eq!(claimed, id);
+        let wanted = claim(&db, now()).unwrap().unwrap();
+        assert_eq!(wanted.id, id);
         let (_halt, mut stop) = watch::channel(false);
-        look(&mut db, id, range(&text).unwrap(), &[port], &mut stop).await.unwrap();
+        look(&mut db, id, range(&wanted.range).unwrap(), &[port], &mut stop).await.unwrap();
 
         let (done, over): (i64, bool) =
             db.query_row("SELECT done,ended IS NOT NULL FROM monitor_find WHERE id=?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
@@ -366,6 +394,42 @@ mod tests {
         close_cut(&db, now()).unwrap();
         let fault: String = db.query_row("SELECT fault FROM monitor_find WHERE id=?1", [cut], |r| r.get(0)).unwrap();
         assert_eq!(fault, "cut");
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_range_is_asked_after_it_was_switched_off() {
+        let path = std::env::temp_dir().join(format!("sr-ops-find-off-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut db = db::open(&path).unwrap();
+        db::migrate(&mut db, &[crate::MODULE]).unwrap();
+        let how = |db: &Connection, id: i64| -> (i64, Option<String>) {
+            db.query_row("SELECT done,fault FROM monitor_find WHERE id=?1 AND ended IS NOT NULL", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((-1, None))
+        };
+        // One that runs ends within a second.
+        db::set(&db, net::RANGES, "on").unwrap();
+        let id = ask(&db, now(), "admin", "127.0.0.0/22").unwrap();
+        claim(&db, now()).unwrap();
+        db::set(&db, net::RANGES, "off").unwrap();
+        let (halt, mut stop) = watch::channel(false);
+        look(&mut db, id, range("127.0.0.0/22").unwrap(), &[1], &mut stop).await.unwrap();
+        let (done, fault) = how(&db, id);
+        assert!(done < 1022 && fault.as_deref() == Some("off"), "{done} {fault:?}");
+        // One that waits is not begun.
+        db::set(&db, net::RANGES, "on").unwrap();
+        let id = ask(&db, now(), "admin", "127.0.0.1-3").unwrap();
+        db::set(&db, net::RANGES, "off").unwrap();
+        let service = tokio::spawn(run(path.clone(), stop));
+        for _ in 0..50 {
+            if how(&db, id).0 >= 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(how(&db, id), (0, Some("off".into())));
+        halt.send(true).unwrap();
+        service.await.unwrap().unwrap();
         drop(db);
         let _ = std::fs::remove_file(&path);
     }

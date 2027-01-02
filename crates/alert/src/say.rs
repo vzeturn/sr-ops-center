@@ -21,9 +21,9 @@ impl Said {
             ("ended", Some(ended)) => {
                 let (until, took) = (clock(ended), lang.span(ended - f.began));
                 if vi {
-                    (format!("Dịch vụ đã chạy lại: {place}"), format!("Không được từ {began} đến {until}, tổng cộng {took}."))
+                    (format!("Lỗi đã hết: {place}"), format!("Không được từ {began} đến {until}, tổng cộng {took}."))
                 } else {
-                    (format!("The service works again: {place}"), format!("It failed from {began} until {until}, {took} in total."))
+                    (format!("The fault is gone: {place}"), format!("It failed from {began} until {until}, {took} in total."))
                 }
             }
             ("aside", _) if vi => (format!("Ngừng theo dõi: {place}"), format!("Kiểm tra này đã được đổi, tắt hoặc xóa. Không được từ {began}.")),

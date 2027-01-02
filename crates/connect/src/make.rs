@@ -142,6 +142,8 @@ pub struct Known {
     pub refused: HashSet<String>,
     /// It answered before, so its silence is news.
     pub met: HashSet<String>,
+    /// Whole ranges may be asked, not only what was typed one by one or answered before.
+    pub ranges: bool,
 }
 
 pub async fn read(kind: &str, line: &mut Line, c: &Config, known: &Known) -> Result<Seen, Trouble> {

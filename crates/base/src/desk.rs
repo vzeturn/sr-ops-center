@@ -34,11 +34,35 @@ pub struct Part {
     pub settings: &'static [Setting],
     /// What an auditor should know: what this module sends out, and what it keeps.
     pub facts: Option<Share<Vec<Fact>>>,
+    /// Every connection this module makes or takes, for the people who watch the network.
+    pub talks: Option<Share<Vec<Talk>>>,
 }
 
 impl Part {
-    pub const EMPTY: Part =
-        Part { group: ("", ""), views: &[], acts: &[], todo: None, figures: None, marks: None, about: None, search: None, settings: &[], facts: None };
+    pub const EMPTY: Part = Part {
+        group: ("", ""),
+        views: &[],
+        acts: &[],
+        todo: None,
+        figures: None,
+        marks: None,
+        about: None,
+        search: None,
+        settings: &[],
+        facts: None,
+        talks: None,
+    };
+}
+
+/// One connection in the network, as a security team wants to read it.
+pub struct Talk {
+    /// Others come to this server; otherwise this server goes to them.
+    pub comes: bool,
+    /// The other side: an address, or who it is.
+    pub to: String,
+    pub how: String,
+    pub every: String,
+    pub why: String,
 }
 
 /// A page. Its address is `/module/path` or `/module/path/7`.

@@ -275,3 +275,22 @@ Written before the code. The name in square brackets is the test that holds the 
 219. Something new about an open fault is told once by each way, also when its event is older than the last message or the clock was set back. [alert: something_new_about_an_open_fault_is_told_once_whatever_the_clock_says]
 220. A UPS that loses power a second time while its fault is open is told again at once, when power was back for two readings; what is not major stays told. [connect: what_is_major_is_told_again_when_it_was_gone_for_two_readings_and_comes_back]
 221. A failed disk that was gone for two readings and comes back is told again, once, at its second reading. [connect: a_failed_disk_that_was_gone_and_comes_back_is_told_again]
+222. A new toner begins a new line: the date comes from the days after it. [history: a_new_toner_begins_a_new_line]
+223. With fewer than 5 days, no clear direction or more than 180 days to go no date is given, and the page says why. [history: too_little_or_no_direction_gives_no_date]
+224. Readings are kept by the hour for 14 days and by the day for 3 years; older rows go. [history: hours_become_days_and_the_old_ones_go]
+225. The same reading counts once; old readings and devices that do not answer are not written down. [history: the_same_reading_counts_once_and_old_or_silent_devices_none]
+
+## Messages of devices and new devices
+226. Messages of RFC 5424 and RFC 3164 are read; control characters are taken out; broken bytes and too long messages do no harm, over TCP cut by lines or by length. [watch: both_formats_are_read_and_broken_bytes_are_harmless]
+227. A sender that is not in the device list keeps nothing and is counted by address; 50 messages a second from one sender and 500 in all are the most, the rest is counted. [watch: a_stranger_keeps_nothing_and_a_flood_is_held_and_counted]
+228. Ten failed sign-ins from one address open one incident and no second one; it ends after 15 quiet minutes. The oldest messages go first, by age and by number. [watch: ten_failed_sign_ins_are_one_fault_that_ends]
+230. The receiver, switched on, takes messages over real UDP and TCP on this machine. [watch: heard_over_udp_and_tcp]
+231. With demo data, messages and two new devices are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
+232. A real switch, router or firewall points its syslog at the server and its messages show under Device messages. Not tried yet.
+
+## Lists of addresses, and the security team
+234. An access point is lost, then five more: the fault says how many are lost with the new ones first, and one new alert goes out. [connect: access_points_that_are_lost_later_are_told_with_their_number]
+235. A list of addresses holds one address on each line, with its ports and its name; a range, a public address, a wrong port or more than ten ports is refused with the number of the line. [monitor: a_list_holds_single_addresses_with_their_ports_and_names]
+236. A list asks only the ports written beside the address, one address after the other. A device that is in the list gets only what was empty. [monitor: a_list_asks_its_own_ports_only_and_fills_what_was_empty]
+237. Whole ranges are refused until an administrator switches them on, on Find devices and for SNMP connections. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once; connect: a_range_is_taken_only_when_it_is_allowed]
+238. For the security team lists each connection with its protocol, port and pace, on the page and as a file, for administrators only. [demo: the_security_team_sees_every_connection]

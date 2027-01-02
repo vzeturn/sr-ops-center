@@ -12,7 +12,7 @@ With an account the program also does two things by itself. A switch that speaks
 ## Step 1, the same for all kinds
 | Way | Where |
 |---|---|
-| Look for them | **Find devices**: type the range of your own network, tick what you want to take in |
+| A list of addresses | **Find devices**: one address on each line, then its ports, then its name. The page shows first what is sent where; only these addresses and ports are asked, one after the other. Tick what you want to take in |
 | A whole list | **Edit the map** > **Device list** > **Take in a list (CSV)**. First line: `name,type,address,maker,model` |
 | One by one | **Edit the map** > **Device list** > **Register a device** |
 
@@ -23,7 +23,7 @@ Then pull it from **Not on the map** to its place on the floor, or into a rack, 
 |---|---|---|---|
 | Switch, router, firewall | SNMP 3 user that only reads, level authPriv. Without version 3: a community that only reads, not "public", open only for this server | **SNMP 3** or **SNMP 2c / 1**. MikroTik with RouterOS 7: **MikroTik** | Each port and its speed, processor, memory, model, firmware |
 | Wi-Fi with a controller | A viewer on the controller and its API key. One account covers all access points | **UniFi Network**, **TP-Link Omada**, **Cisco Meraki**. Aruba Instant and Ruckus: **SNMP** | State of each access point, clients, model, firmware |
-| Network printer | SNMP that only reads, in the web page of the printer | **SNMP 3** or **SNMP 2c / 1**; one connection takes many addresses, such as `192.0.2.40-60` | Toner, drum, paper, pages, errors |
+| Network printer | SNMP that only reads, in the web page of the printer | **SNMP 3** or **SNMP 2c / 1**; one connection takes many addresses, such as `192.0.2.40, 192.0.2.41` | Toner, drum, paper, pages, errors |
 | UPS | SNMP that only reads, in the network card of the UPS | **SNMP 3** or **SNMP 2c / 1** | Battery, load, minutes left, running on battery |
 | NAS | SNMP that only reads, in the control panel of the NAS | **SNMP 3** or **SNMP 2c / 1** | Space of each volume, processor, memory |
 | Server | SNMP service that only reads | **SNMP 3** or **SNMP 2c / 1** | Processor, memory, space of each disk |
@@ -32,3 +32,18 @@ Each kind shows on its page what to click in the device. After saving press **Te
 
 ## What was tried on what
 All of these were tried against stand-ins and recorded answers. **None has been tried on a real device or a real account yet.** The page of each kind says the same. If one of yours is read wrongly, the map still shows whether it answers.
+
+## Messages of the devices (syslog)
+1. The device must be in the device list with the address it sends from. Messages of others are only counted.
+2. In **Settings** switch **Receive syslog** to `on` (port 514, UDP and TCP). On Windows allow that port for the service in Windows Firewall.
+3. In the device, send the log to the address of this server (here `192.0.2.10`):
+
+| Device | What to type |
+|---|---|
+| Cisco IOS | `logging host 192.0.2.10` and `logging trap informational` |
+| MikroTik | `/system logging action add name=ops target=remote remote=192.0.2.10` then `/system logging add topics=info action=ops` |
+| Fortinet | `config log syslogd setting`, `set status enable`, `set server "192.0.2.10"`, `end` |
+| UniFi | In the controller, the system log settings for a SIEM or syslog server |
+| Linux | In rsyslog: `*.* @192.0.2.10:514` |
+
+These lines have not been tried on a real device. What arrives is under **Device messages**.
