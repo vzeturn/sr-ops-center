@@ -285,7 +285,7 @@ Written before the code. The name in square brackets is the test that holds the 
 227. A sender that is not in the device list keeps nothing and is counted by address; 50 messages a second from one sender and 500 in all are the most, the rest is counted. [watch: a_stranger_keeps_nothing_and_a_flood_is_held_and_counted]
 228. Ten failed sign-ins from one address open one incident and no second one; it ends after 15 quiet minutes. The oldest messages go first, by age and by number. [watch: ten_failed_sign_ins_are_one_fault_that_ends]
 230. The receiver, switched on, takes messages over real UDP and TCP on this machine. [watch: heard_over_udp_and_tcp]
-231. With demo data, messages and two new devices are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
+231. With demo data, messages are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
 232. A real switch, router or firewall points its syslog at the server and its messages show under Device messages. Not tried yet.
 
 ## Lists of addresses, and the security team
@@ -310,7 +310,7 @@ Written before the code. The name in square brackets is the test that holds the 
 248. The number of days written on a row counts before the general one. [register: the_number_of_days_of_a_row_counts_before_the_general_one]
 249. Contract, licence, certificate and UPS battery dates are deadlines with the person who is responsible; a removed device has none. [register: every_kind_of_date_is_a_deadline_with_who_is_responsible]
 250. A reminder set aside by a person, or a removed row, ends the fault. [register: a_reminder_set_aside_or_a_removed_row_ends_the_fault]
-251. A backup is a deadline until a restore test has worked within the set number of days. [register: a_backup_is_due_until_a_restore_test_has_worked]
+251. A backup without a restore test that worked within the set number of days is due; an untested one counts from the day it was written down. [register: a_backup_is_due_until_a_restore_test_has_worked]
 252. A restore test is written once, kept in its own history, and told to the control that it names. [register: a_restore_test_is_written_once_and_tells_the_control]
 253. A reader sees the register and cannot change it. [register: only_an_operator_may_change]
 254. The form adds, changes and removes a row and does not write over a change made meanwhile. [register: the_form_adds_changes_and_removes_and_does_not_write_over_another_change]
@@ -339,3 +339,5 @@ Written before the code. The name in square brackets is the test that holds the 
 274. A series keeps its answer; an unanswered one asks for its next time; a refused one never comes again. [base: a_series_keeps_its_answer_and_an_unanswered_one_asks_for_its_next_time, a_refused_plan_never_holds_and_never_comes_again]
 275. A plan never approved is called off; an unreadable setting counts as on. [base: a_plan_that_was_never_approved_is_called_off_not_over, an_unreadable_setting_counts_as_on]
 276. The calendar marks what overlaps on a device or on one behind it. [base: what_is_behind_a_device_clashes_with_it]
+277. Every page of every part opens in both languages, with demo data and without any. [demo: every_page_opens]
+278. While ranges are off, a saved connection with a range asks nobody new and a waiting look is refused; outside private networks no range is ever asked. [connect: a_range_that_was_saved_is_not_asked_while_ranges_are_off, a_range_outside_private_networks_is_never_asked; monitor: no_range_is_asked_after_it_was_switched_off]
