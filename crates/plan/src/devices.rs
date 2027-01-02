@@ -2,9 +2,9 @@
 
 use crate::{doc::Spec, types};
 use base::{
-    Result, asset, db,
+    Result, Value, asset, db,
     desk::Fields,
-    park, refuse,
+    json, park, refuse,
     rusqlite::{Connection, OptionalExtension, params},
     text::fold,
 };
@@ -410,8 +410,47 @@ fn rhythm_save(db: &Connection, id: i64, sent: &Fields) -> Result<(Named, Named)
     Ok((named(was, serious), named(every, critical)))
 }
 
+/// The value of a field as the page writes it.
+fn word(value: &Value) -> String {
+    match value {
+        Value::Null | Value::Bool(false) => String::new(),
+        Value::Bool(true) => "1".into(),
+        Value::String(text) => text.clone(),
+        other if other.as_i64() == Some(0) => String::new(),
+        other => other.to_string(),
+    }
+}
+
+/// Every field that is changed comes with what the page had read, as `was-name`. When somebody else changed it since,
+/// nothing is written over it.
+fn unchanged(db: &Connection, sent: &Fields, id: &str) -> Result<()> {
+    if !sent.0.iter().any(|(n, _)| n.starts_with("was-")) {
+        return Ok(());
+    }
+    let Some(there) = one(db, id)? else { return Err(gone()) };
+    for (name, was) in &sent.0 {
+        let Some(name) = name.strip_prefix("was-") else { continue };
+        let now = word(&there[name]);
+        if now != *was && now != sent.get(name) {
+            return Err(refuse(
+                format!("Người khác vừa sửa ô \"{name}\" của thiết bị này. Hãy tải lại trang rồi sửa."),
+                format!("Somebody else changed \"{name}\" of this device. Load the page again, then change it."),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// One device as the page reads it.
+pub fn one(db: &Connection, id: &str) -> Result<Option<Value>> {
+    Ok(all(db)?.into_iter().find(|d| d.id == id).map(|d| json!(d)))
+}
+
 /// Without `id` a new device: measured when it has an address, gear when it has none. Run inside one transaction.
 pub fn save(db: &Connection, now: i64, who: &str, sent: &Fields) -> Result<String> {
+    if !sent.get("id").is_empty() {
+        unchanged(db, sent, sent.get("id"))?;
+    }
     match sent.get("id") {
         "" if sent.get("address").is_empty() => gear_save(db, now, who, sent, None),
         "" => measured_save(db, now, who, sent, None),

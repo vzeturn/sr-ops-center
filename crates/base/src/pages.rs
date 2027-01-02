@@ -1393,6 +1393,8 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "device.change" => ("sửa thiết bị", "changed the device"),
         "device.out" => ("gỡ thiết bị", "took the device out"),
         "plan.publish" => ("công bố sơ đồ", "published the map"),
+        "plan.draft" => ("bắt đầu sửa nháp sơ đồ", "began a draft of the map"),
+        "plan.draft.drop" => ("bỏ nháp sơ đồ", "dropped the draft of the map"),
         "plan.picture" => ("thêm ảnh sơ đồ", "added a floor picture"),
         "device.back" => ("dùng lại thiết bị", "used the device again"),
         "device.rest" => ("báo bảo trì", "announced maintenance"),

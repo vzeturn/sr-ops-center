@@ -4,10 +4,10 @@
 (function () {
   var P = window.Plan, BOOT = window.BOOT, base = BOOT.draft ? BOOT.draft.base : BOOT.version, kept = BOOT.draft;
   var FIELDS = ['name', 'type', 'maker', 'model', 'serial', 'height', 'units', 'virt', 'address', 'every', 'critical', 'parent', 'port', 'host', 'owner', 'note'];
-  var have = {}, mine = {}, clash = null, stale = false, drawn = 0, alias = {}, asked = false, unsaved = false, held = {}, heldTold = '', rev = kept ? kept.rev : 0, tab = Math.random().toString(36).slice(2, 12), timer = null, running = null, again = false, down = false;
+  var have = {}, mine = {}, read = {},  clash = null, stale = false, drawn = 0, alias = {}, asked = false, unsaved = false, held = {}, heldTold = '', rev = kept ? kept.rev : 0, tab = Math.random().toString(36).slice(2, 12), timer = null, running = null, again = false, down = false;
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function word(v) { return v === null || v === undefined || v === false || v === 0 ? '' : v === true ? '1' : String(v); }
-  function mirror() { have = {}; window.SEED.devices.forEach(function (d) { have[d.id] = copy(d); }); }
+  function mirror() { have = {}; window.SEED.devices.forEach(function (d) { have[d.id] = copy(d); read[d.id] = copy(d); }); }
   function list() { return Object.keys(have).map(function (i) { return copy(have[i]); }); }
   mirror();
 
@@ -47,12 +47,12 @@
   function write(d, fields) {
     var was = have[d.id], gear = was && /^g/.test(d.id) && word(d.address);
     if (gear) fields = FIELDS.filter(function (k) { return word(d[k]); });
-    var f = { id: was && !gear ? d.id : '' }; fields.forEach(function (k) { f[k] = word(d[k]); });
+    var f = { id: was && !gear ? d.id : '' }; fields.forEach(function (k) { f[k] = word(d[k]); if (f.id && read[d.id]) f['was-' + k] = word(read[d.id][k]); });
     var sent = copy(d);
     return post('device-save', f).then(function (a) {
       var id = a.id, old = d.id, now = was && !gear ? was : {};
       FIELDS.forEach(function (k) { if (fields.indexOf(k) >= 0) now[k] = sent[k]; else if (now[k] === undefined) now[k] = null; });
-      now.id = id; have[id] = now; if (!was) mine[id] = 1;
+      now.id = id; have[id] = now; if (a.device) read[id] = a.device; if (!was) mine[id] = 1;
       if (id !== old) { rename(old, id); stale = true; if (Date.now() - drawn > 2000) redraw(); }
       if (gear) { delete have[old]; return post('device-remove', { id: old }); }
     });

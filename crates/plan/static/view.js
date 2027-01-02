@@ -8,7 +8,7 @@
     '<div class="view on" id="v-map"><div id="mapcol"><ol class="crumbs" id="crumbs"></ol><div id="map"></div><div id="kids"></div><div id="legend"></div></div><aside id="side" aria-label="Open alarms"></aside></div>' +
     '<div class="view" id="v-racks"></div><div class="view" id="v-vms"></div><div class="view" id="v-devices"></div>' +
     '<aside id="panel" aria-label="Details"><div class="band" id="pband"></div><div id="pbody"></div></aside>';
-  var st = function (id) { var s = M.state(id); return '<span class="state">' + icon(s) + WORD[s] + '</span>'; };
+  var st = function (id) { var s = M.state(id); var d = M.byId[id] || M.vmById[id]; return '<span class="state">' + icon(s) + (s === 'none' && d && d.address ? 'Waiting for its first answer' : WORD[s]) + '</span>'; };
   var alarms = function () { return M.active().sort(function (a, b) { return RANK[U.sev(b)] - RANK[U.sev(a)] || a.since - b.since; }); };
   var alarmOn = function (id) { return M.active().filter(function (a) { return a.target === id || a.affected.indexOf(id) >= 0; })[0]; };
   /* widths go through the script: the page allows no style in its text */
