@@ -124,13 +124,13 @@ fn the_way_back_puts_every_table_back_as_it_was() {
     assert_eq!(one(&s.db, "SELECT COUNT(*) FROM setup_back"), 0);
     act(&s.db, NOW + MINUTE, Demo::Off, "back", &[("sure", "1".into())]).unwrap();
     assert!(take(&s.db, NOW + MINUTE, Demo::Off, &real_sample(), true, None).is_err());
-    back::tick(&mut s.db, &crate::tests::modules(), NOW + MINUTE + 2_000).unwrap();
+    back::tick(&mut s.db, &modules(), NOW + MINUTE + 2_000).unwrap();
     assert_eq!(snapshot(&s.db), before);
     assert_eq!(one(&s.db, "SELECT COUNT(*) FROM setup_back WHERE done IS NOT NULL"), 1);
     // The state that was left is kept as a copy; a second turn of the job does nothing.
     let kept = std::fs::read_dir(s.dir.join("copies")).unwrap().count();
     assert!(kept >= 2, "{kept}");
-    back::tick(&mut s.db, &crate::tests::modules(), NOW + 2 * MINUTE).unwrap();
+    back::tick(&mut s.db, &modules(), NOW + 2 * MINUTE).unwrap();
     assert_eq!(std::fs::read_dir(s.dir.join("copies")).unwrap().count(), kept);
 }
 
@@ -140,7 +140,7 @@ fn a_wish_to_go_back_that_waited_ten_minutes_is_void() {
     take(&s.db, NOW, Demo::Off, &real_sample(), true, None).unwrap();
     let after = snapshot(&s.db);
     act(&s.db, NOW, Demo::Off, "back", &[("sure", "1".into())]).unwrap();
-    back::tick(&mut s.db, &crate::tests::modules(), NOW + 11 * MINUTE).unwrap();
+    back::tick(&mut s.db, &modules(), NOW + 11 * MINUTE).unwrap();
     assert_eq!(snapshot(&s.db), after);
     assert_eq!(one(&s.db, "SELECT COUNT(*) FROM setup_back WHERE fault='void'"), 1);
 }

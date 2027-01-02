@@ -167,7 +167,10 @@ fn swap(db: &mut Connection, modules: &[Module], from: &Path, who: &str, now: i6
         let done = (|| {
             let same = readable && whole(&kept).and_then(|k| steps(&k))?.iter().map(|(m, s)| (m.as_str(), *s)).eq(known(modules));
             if must && !same {
-                return Err(refuse("Phần mềm đã được cập nhật nửa chừng. Hãy khởi động lại dịch vụ.", "The program was updated half way. Restart the service."));
+                return Err(refuse(
+                    "Phần mềm đã được cập nhật nửa chừng. Hãy khởi động lại dịch vụ.",
+                    "The program was updated half way. Restart the service.",
+                ));
             }
             let ready = ready(&copies, modules, from, same.then_some(kept.as_path()), who, now, &|tx| last(tx, &kept))?;
             let swap = Backup::new(&ready, db)?;

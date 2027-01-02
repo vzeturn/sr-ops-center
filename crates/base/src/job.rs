@@ -25,7 +25,10 @@ pub enum Work {
     Always(fn(PathBuf, watch::Receiver<bool>) -> Running),
     /// Takes the whole data: when `due` says yes, every other job ends first, and all begin anew afterwards, so that nothing
     /// they hold in memory is older than the data.
-    Alone { due: fn(&Connection, i64) -> Result<bool>, work: fn(&mut Connection, &[Module], i64) -> Result<()> },
+    Alone {
+        due: fn(&Connection, i64) -> Result<bool>,
+        work: fn(&mut Connection, &[Module], i64) -> Result<()>,
+    },
 }
 
 /// How often the service says that it is alive.

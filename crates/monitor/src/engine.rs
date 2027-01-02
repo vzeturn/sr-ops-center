@@ -86,7 +86,21 @@ impl Keeper {
              UPDATE OR REPLACE monitor_rest SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
              RELEASE cut;"
         ))?;
-        let mut k = Keeper { park: Park::default(), devices: HashMap::new(), every: 0, run: 0, alive: 0, turn: 0, recheck: true, look: None, resting: HashSet::new(), kept: Vec::new(), read_at: now, last: now, back: false };
+        let mut k = Keeper {
+            park: Park::default(),
+            devices: HashMap::new(),
+            every: 0,
+            run: 0,
+            alive: 0,
+            turn: 0,
+            recheck: true,
+            look: None,
+            resting: HashSet::new(),
+            kept: Vec::new(),
+            read_at: now,
+            last: now,
+            back: false,
+        };
         k.resting = db.prepare("SELECT asset FROM monitor_rest WHERE ended IS NULL")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
         k.reread(db, now)?;
         Ok(k)
@@ -428,7 +442,12 @@ mod tests {
     }
 
     fn minutes(db: &Connection) -> Vec<(i64, i64, i64)> {
-        db.prepare("SELECT minute,sent,lost FROM monitor_minute ORDER BY minute").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap().map(Result::unwrap).collect()
+        db.prepare("SELECT minute,sent,lost FROM monitor_minute ORDER BY minute")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
     }
 
     #[test]

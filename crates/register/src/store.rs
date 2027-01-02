@@ -168,10 +168,9 @@ impl Many {
                 }
                 continue;
             }
-            let field =
-                kind.fields.iter().find(|f| f.vi == head).ok_or_else(|| {
-                    refuse(format!("{head}: sổ không có cột này ở {}.", kind.vi), format!("{head}: {} has no such column in the register.", kind.en))
-                })?;
+            let field = kind.fields.iter().find(|f| f.vi == head).ok_or_else(|| {
+                refuse(format!("{head}: sổ không có cột này ở {}.", kind.vi), format!("{head}: {} has no such column in the register.", kind.en))
+            })?;
             if sent.iter().any(|(f, _)| f.key == field.key) {
                 return Err(refuse(format!("{head}: cột bị ghi hai lần."), format!("{head}: the column is given twice.")));
             }

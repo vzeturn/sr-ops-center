@@ -20,10 +20,7 @@ pub(crate) fn carry(db: &Connection, now: i64) -> Result<()> {
          UPDATE main.alert_way SET (config,shown,active,since,unread,tries,next)=
            (SELECT config,shown,active,since,unread,tries,next FROM present.alert_way p WHERE p.id=alert_way.id) WHERE id IN ({SAME});"
     ))?;
-    db.execute(
-        "UPDATE main.alert_message SET given_up=?1,why='the data went back to a copy' WHERE sent IS NULL AND given_up IS NULL",
-        [now],
-    )?;
+    db.execute("UPDATE main.alert_message SET given_up=?1,why='the data went back to a copy' WHERE sent IS NULL AND given_up IS NULL", [now])?;
 
     // A ticket made since belongs to a fault or an incident that the copy may not know; its number will be that of another one.
     db.execute_batch(&format!(
