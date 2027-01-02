@@ -387,7 +387,7 @@ Written before the code. The name in square brackets is the test that holds the 
 318. A backlog read late makes one fault; the computer named in the event is the device, two of one name are nobody. [watch: a_backlog_read_late_makes_one_fault, the_computer_named_in_the_event_is_the_device]
 319. A look reads at most 500 events and keeps its place; a channel that may not be read is named with the line that allows it and the others go on. [watch: a_turn_keeps_its_place_and_reads_no_more_than_allowed]
 320. Stopped half way, neither the messages nor the place are kept; a channel name that is none is refused. [watch: stopped_half_way_neither_messages_nor_the_place_are_kept, channel_names_are_checked]
-321. On Windows, an event written by eventcreate is read once. [watch: an_event_written_by_eventcreate_is_read_once] Not run yet.
+321. On Windows, an event written by eventcreate is read once. [watch: an_event_written_by_eventcreate_is_read_once] Run on Windows Server 2022.
 322. With the real Security log of a domain controller or a collector the events show and the rules fire. Not tried yet.
 
 ## Rights and patches

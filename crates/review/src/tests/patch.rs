@@ -50,7 +50,7 @@ fn machines_are_matched_by_name_then_address_and_never_made() {
 #[test]
 fn no_data_is_not_known_and_critical_devices_over_their_limit_come_first() {
     let db = database();
-    for (name, critical) in [
+    for (i, (name, critical)) in [
         ("a-other-over", false),
         ("b-crit-over", true),
         ("c-none", true),
@@ -59,8 +59,11 @@ fn no_data_is_not_known_and_critical_devices_over_their_limit_come_first() {
         ("f-more-over", false),
         ("g-no-day", false),
         ("h-within", false),
-    ] {
-        device(&db, name, "", critical);
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        device(&db, name, &format!("192.0.2.{}", 30 + i), critical);
     }
     take(
         &db,

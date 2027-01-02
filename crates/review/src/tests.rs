@@ -134,7 +134,7 @@ fn the_list_is_read_in_both_languages_with_every_separator_and_refused_lines_are
 
 #[test]
 fn a_look_writes_nothing_and_the_same_list_twice_adds_nothing() {
-    let db = database();
+    let mut db = database();
     take(&db, T, &[("Domain Admins", "an"), ("Domain Admins", "binh")]);
     let next = list(&[("Domain Admins", "an"), ("Domain Admins", "chi")]);
     let look = rights::look(&db, &next, T).unwrap();
@@ -147,6 +147,7 @@ fn a_look_writes_nothing_and_the_same_list_twice_adds_nothing() {
     }
     assert_eq!(count(&db, "SELECT count(*) FROM review_list"), 2);
     assert_eq!(count(&db, "SELECT count(*) FROM base_audit WHERE action='review.list'"), 2);
+    tick(&mut db, T + 1);
     assert_eq!(faults(&db, "new", false), 1);
     assert!(act(&db, "take", &[("text", HEAD)]).is_err(), "nothing to take");
 }
@@ -299,7 +300,7 @@ fn account_names_are_for_an_operator_only() {
         assert!(operator.contains("secretname") && operator.contains("othername"), "{operator}");
     }
     assert!(DESK.views.iter().any(|v| v.path == "csv" && v.need == Role::Operator));
-    let logged = everything(&db, "SELECT action||' '||target||' '||detail FROM base_audit") + &everything(&db, "SELECT ref||data FROM base_event");
+    let logged = everything(&db, "SELECT action||' '||ref||' '||detail FROM base_audit") + &everything(&db, "SELECT ref||data FROM base_event");
     assert!(logged.contains("Domain Admins") && logged.contains(&format!("review.close {run}")), "{logged}");
     assert!(!logged.contains("secretname") && !logged.contains("othername"), "{logged}");
 }
