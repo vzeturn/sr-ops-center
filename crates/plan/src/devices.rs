@@ -5,7 +5,7 @@ use base::{
     Result, Value, asset, db,
     desk::Fields,
     json, park, refuse,
-    rusqlite::{Connection, OptionalExtension, params},
+    rusqlite::{Connection, OptionalExtension, Params, params},
     text::fold,
 };
 use serde::Serialize;
@@ -122,12 +122,28 @@ fn kind_of(word: &str) -> &'static str {
 
 /// All devices that are not removed.
 pub fn all(db: &Connection) -> Result<Vec<Device>> {
+    let mut out = measured(db, "", [])?;
+    out.extend(gear(db, "", [])?);
+    Ok(out)
+}
+
+/// One of them, without reading the others.
+pub fn device(db: &Connection, id: &str) -> Result<Option<Device>> {
+    let found = match split(id) {
+        Ok((true, n)) => gear(db, " AND id=?1", [n])?,
+        Ok((false, n)) => measured(db, " AND a.id=?1", [n])?,
+        Err(_) => return Ok(None),
+    };
+    Ok(found.into_iter().next().filter(|d| d.id == id))
+}
+
+fn measured(db: &Connection, only: &str, of: impl Params) -> Result<Vec<Device>> {
     let mut out = Vec::new();
-    let mut query = db.prepare(&format!(
+    let mut query = db.prepare_cached(&format!(
         "SELECT a.id,a.name,a.kind,a.address,a.every,a.behind,a.critical,a.owner,a.note,{MORE}
-         FROM base_asset a LEFT JOIN plan_more m ON m.asset=a.id WHERE a.removed IS NULL ORDER BY a.name,a.id"
+         FROM base_asset a LEFT JOIN plan_more m ON m.asset=a.id WHERE a.removed IS NULL{only} ORDER BY a.name,a.id"
     ))?;
-    let mut rows = query.query([])?;
+    let mut rows = query.query(of)?;
     while let Some(r) = rows.next()? {
         let mut m = more(r, 9)?;
         if m.kind.is_empty() {
@@ -147,8 +163,13 @@ pub fn all(db: &Connection) -> Result<Vec<Device>> {
             ..Device::with(format!("a{}", r.get::<_, i64>(0)?), r.get(1)?, m)
         });
     }
-    let mut query = db.prepare(&format!("SELECT id,name,owner,note,{MORE} FROM plan_gear WHERE removed IS NULL ORDER BY name,id"))?;
-    let mut rows = query.query([])?;
+    Ok(out)
+}
+
+fn gear(db: &Connection, only: &str, of: impl Params) -> Result<Vec<Device>> {
+    let mut out = Vec::new();
+    let mut query = db.prepare_cached(&format!("SELECT id,name,owner,note,{MORE} FROM plan_gear WHERE removed IS NULL{only} ORDER BY name,id"))?;
+    let mut rows = query.query(of)?;
     while let Some(r) = rows.next()? {
         out.push(Device { owner: r.get(2)?, note: r.get(3)?, ..Device::with(format!("g{}", r.get::<_, i64>(0)?), r.get(1)?, more(r, 4)?) });
     }
@@ -219,7 +240,7 @@ fn change_more(db: &Connection, sent: &Fields, id: &str, m: &mut More) -> Result
     }
     if has(sent, "host") {
         text(sent, "host", 24, &mut m.host)?;
-        if !m.host.is_empty() && (m.host == id || !all(db)?.iter().any(|d| d.id == m.host)) {
+        if !m.host.is_empty() && (m.host == id || device(db, &m.host)?.is_none()) {
             return Err(refuse("Máy chủ này không có.", "There is no such host."));
         }
     }
@@ -255,9 +276,8 @@ fn gear_save(db: &Connection, now: i64, who: &str, sent: &Fields, id: Option<i64
     if name.is_empty() {
         return Err(refuse("Thiếu tên.", "The name is missing."));
     }
-    let others: Vec<(i64, String)> =
-        db.prepare("SELECT id,name FROM plan_gear WHERE removed IS NULL")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
-    if others.iter().any(|(n, other)| Some(*n) != id && fold(other) == fold(&name)) {
+    let same = id.is_some() && fold(&name) == fold(&before[0].1);
+    if !same && named(db, id, &name)? {
         return Err(refuse(format!("Đã có thiết bị tên {name}."), format!("There is a device named {name} already.")));
     }
     let values = params![id, name, m.kind, m.maker, m.model, m.serial, m.height, m.units, m.host, m.virt, m.port, owner, note, now];
@@ -274,6 +294,18 @@ fn gear_save(db: &Connection, now: i64, who: &str, sent: &Fields, id: Option<i64
         db::audit(db, now, who, if id.is_some() { "device.change" } else { "device.add" }, &format!("gear:{number}"), &detail)?;
     }
     Ok(format!("g{number}"))
+}
+
+fn named(db: &Connection, but: Option<i64>, name: &str) -> Result<bool> {
+    let name = fold(name);
+    let mut query = db.prepare_cached("SELECT id,name FROM plan_gear WHERE removed IS NULL")?;
+    let mut rows = query.query([])?;
+    while let Some(r) = rows.next()? {
+        if Some(r.get(0)?) != but && fold(r.get_ref(1)?.as_str()?) == name {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 struct Measured {
@@ -443,7 +475,7 @@ fn unchanged(db: &Connection, sent: &Fields, id: &str) -> Result<()> {
 
 /// One device as the page reads it.
 pub fn one(db: &Connection, id: &str) -> Result<Option<Value>> {
-    Ok(all(db)?.into_iter().find(|d| d.id == id).map(|d| json!(d)))
+    Ok(device(db, id)?.map(|d| json!(d)))
 }
 
 /// Without `id` a new device: measured when it has an address, gear when it has none. Run inside one transaction.

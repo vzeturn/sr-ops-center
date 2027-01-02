@@ -6,6 +6,7 @@ mod book;
 mod copies;
 mod desk;
 mod devices;
+mod known;
 mod places;
 mod plans;
 mod run;
@@ -21,9 +22,10 @@ pub const MODULE: Module = Module {
     name: ("Nhập hạ tầng", "Set up from Excel"),
     migrations: &[TABLES],
     wall: None,
-    jobs: &[job::Job { name: "setup.back", every: 2 * SECOND, work: job::Work::Short(back::tick) }],
+    jobs: &[job::Job { name: "setup.back", every: 2 * SECOND, work: job::Work::Alone { due: back::due, work: back::tick } }],
     desk: Some(desk::DESK),
     old: &[],
+    carry: None,
 };
 
 /// `setup_code` says what a code of the workbook became here. `setup_run` is one import with the copy made

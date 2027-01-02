@@ -34,6 +34,7 @@ pub const MODULE: Module = Module {
     jobs: &[job::Job { name: "risk.proof", every: 60 * SECOND, work: job::Work::Short(proof::tick) }],
     desk: Some(desk::DESK),
     old: &[old::GRC],
+    carry: None,
 };
 
 /// The product of likelihood and impact from which a risk is medium, high or critical.

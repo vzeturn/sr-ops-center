@@ -29,6 +29,7 @@ pub const MODULE: Module = Module {
     jobs: &[Job { name: "probe.run", every: 0, work: Work::Always(|path, stop| Box::pin(run(path, stop))) }],
     desk: Some(desk::DESK),
     old: &[],
+    carry: None,
 };
 
 const TABLES: &str = r#"

@@ -1,7 +1,7 @@
 //! The way back: the page only writes down the wish; a short job of the service puts the copy in place.
 
 use base::{
-    MINUTE, Result, copy, db,
+    MINUTE, Module, Result, db,
     rusqlite::{Connection, OptionalExtension, params},
 };
 use std::path::Path;
@@ -19,7 +19,12 @@ pub(crate) fn ask(db: &Connection, now: i64, who: &str, copy: &str) -> Result<()
     db::audit(db, now, who, "setup.back", "setup", copy)
 }
 
-pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<()> {
+/// Somebody asked for the way back: only then do the other jobs have to stand still.
+pub(crate) fn due(db: &Connection, _now: i64) -> Result<bool> {
+    Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM setup_back WHERE done IS NULL AND fault IS NULL)", [], |r| r.get(0))?)
+}
+
+pub(crate) fn tick(db: &mut Connection, modules: &[Module], now: i64) -> Result<()> {
     let wish: Option<(String, i64, String)> =
         db.query_row("SELECT copy,at,who FROM setup_back WHERE done IS NULL AND fault IS NULL", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
     let Some((copy, at, who)) = wish else { return Ok(()) };
@@ -27,15 +32,14 @@ pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<()> {
         db.execute("UPDATE setup_back SET fault='void' WHERE id=1", [])?;
         return db::audit(db, now, "service", "setup.back.void", "setup", &copy);
     }
-    match copy::back_same(db, Path::new(&copy), now) {
-        Ok(kept) => {
-            // The data is now that of the copy, which may hold an older wish: this one takes its place.
-            db.execute("INSERT OR REPLACE INTO setup_back(id,copy,at,who,done,fault) VALUES(1,?1,?2,?3,?4,NULL)", params![copy, at, who, now])?;
-            db::audit(db, now, &who, "setup.back.done", "setup", &kept.display().to_string())
-        }
-        Err(e) => {
-            db.execute("UPDATE setup_back SET fault=?1 WHERE id=1", [e.to_string()])?;
-            db::audit(db, now, "service", "setup.back.failed", "setup", &e.to_string())
-        }
+    // Written into the copy before it is put in place, so that the page knows of it whatever happens after.
+    let last = |db: &Connection, kept: &Path| -> Result<()> {
+        db.execute("INSERT OR REPLACE INTO setup_back(id,copy,at,who,done,fault) VALUES(1,?1,?2,?3,?4,NULL)", params![copy, at, who, now])?;
+        db::audit(db, now, &who, "setup.back.done", "setup", &kept.display().to_string())
+    };
+    if let Err(e) = base::back::back(db, modules, Path::new(&copy), &who, now, &last) {
+        db.execute("UPDATE setup_back SET fault=?1 WHERE id=1", [e.to_string()])?;
+        db::audit(db, now, "service", "setup.back.failed", "setup", &e.to_string())?;
     }
+    Ok(())
 }

@@ -3,8 +3,12 @@
 
 use crate::{Module, Result, SECOND, db, now};
 use rusqlite::{Connection, OptionalExtension, params};
-use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
-use tokio::sync::watch;
+use std::{collections::HashMap, future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
+use tokio::{
+    sync::{mpsc, watch},
+    task::JoinHandle,
+    time::{Instant, timeout},
+};
 
 pub struct Job {
     /// Starts with the name of its module.
@@ -19,40 +23,103 @@ pub enum Work {
     Short(fn(&mut Connection, i64) -> Result<()>),
     /// Runs until the watch says stop.
     Always(fn(PathBuf, watch::Receiver<bool>) -> Running),
+    /// Takes the whole data: when `due` says yes, every other job ends first, and all begin anew afterwards, so that nothing
+    /// they hold in memory is older than the data.
+    Alone { due: fn(&Connection, i64) -> Result<bool>, work: fn(&mut Connection, &[Module], i64) -> Result<()> },
 }
 
 /// How often the service says that it is alive.
 pub const BEAT: i64 = 5 * SECOND;
 const LONGEST_PAUSE: i64 = 60 * SECOND;
+/// A job has so long to end before the one that works alone is put off.
+const QUIET: Duration = Duration::from_secs(60);
+
+type Tasks = HashMap<&'static str, JoinHandle<()>>;
 
 /// Runs the jobs of all modules until `stop` changes to true.
-pub async fn run_all(path: PathBuf, modules: Arc<Vec<Module>>, stop: watch::Receiver<bool>) -> Result<()> {
-    let mut all = Vec::new();
-    let own = [&crate::copy::JOB, &crate::work::JOB].map(|job| ("base", job));
-    for (id, job) in modules.iter().flat_map(|m| m.jobs.iter().map(|j| (m.id, j))).chain(own) {
-        all.push(tokio::spawn(keep(path.clone(), id, job, stop.clone())));
-    }
+pub async fn run_all(path: PathBuf, modules: Arc<Vec<Module>>, mut stop: watch::Receiver<bool>) -> Result<()> {
     let db = db::open(&path)?;
-    let mut stop = stop;
+    crate::copy::sweep(&db, crate::copy::READY);
+    let mut rest = 0;
+    let mut late = Tasks::new();
     while !*stop.borrow() {
-        // A locked or full disk must not end the service: the next beat tries again.
-        if let Err(e) = db.execute("INSERT INTO base_job(name,ran) VALUES('service',?1) ON CONFLICT(name) DO UPDATE SET ran=excluded.ran", [now()]) {
-            eprintln!("beat: {e}");
+        let (halt, halted) = watch::channel(false);
+        let (ask, mut asked) = mpsc::channel(1);
+        let own = [&crate::copy::JOB, &crate::work::JOB].map(|job| ("base", job));
+        let mut all = Tasks::new();
+        for (id, job) in modules.iter().flat_map(|m| m.jobs.iter().map(|j| (m.id, j))).chain(own) {
+            let (before, work) = (late.remove(job.name), keep(path.clone(), id, job, halted.clone(), ask.clone(), rest));
+            all.insert(
+                job.name,
+                tokio::spawn(async move {
+                    // The one that did not end in time must not run twice.
+                    if let Some(before) = before {
+                        let _ = before.await;
+                    }
+                    work.await;
+                }),
+            );
         }
-        pause(&mut stop, BEAT).await;
-    }
-    for task in all {
-        let _ = tokio::time::timeout(Duration::from_secs(10), task).await;
+        let alone = loop {
+            beat(&db);
+            tokio::select! {
+                job = asked.recv() => break job,
+                () = pause(&mut stop, BEAT) => if *stop.borrow() { break None },
+            }
+        };
+        let _ = halt.send(true);
+        let Some(job) = alone else {
+            end(&mut all, Duration::from_secs(10), &db).await;
+            break;
+        };
+        end(&mut all, QUIET, &db).await;
+        let ended = match all.keys().next() {
+            Some(name) => Err(anyhow::anyhow!("{name} does not end")),
+            None => {
+                let (path, modules) = (path.clone(), modules.clone());
+                let Work::Alone { work, .. } = job.work else { continue };
+                tokio::task::spawn_blocking(move || work(&mut db::open(&path)?, &modules, now())).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
+            }
+        };
+        rest = if ended.is_ok() { 0 } else { LONGEST_PAUSE };
+        if let Err(e) = &ended {
+            eprintln!("{}: {e:#}", job.name);
+        }
+        note(&path, job.name, ended.err().map(|e| format!("{e:#}")), 1);
+        late = all;
     }
     Ok(())
 }
 
-async fn pause(stop: &mut watch::Receiver<bool>, ms: i64) {
-    let _ = tokio::time::timeout(Duration::from_millis(ms.max(1) as u64), stop.wait_for(|s| *s)).await;
+/// A locked or full disk must not end the service: the next beat tries again.
+fn beat(db: &Connection) {
+    if let Err(e) = db.execute("INSERT INTO base_job(name,ran) VALUES('service',?1) ON CONFLICT(name) DO UPDATE SET ran=excluded.ran", [now()]) {
+        eprintln!("beat: {e}");
+    }
 }
 
-async fn keep(path: PathBuf, id: &'static str, job: &'static Job, mut stop: watch::Receiver<bool>) {
+/// Waits for all of them together so long; those that did not end stay in the list.
+async fn end(all: &mut Tasks, most: Duration, db: &Connection) {
+    let until = Instant::now() + most;
+    while let (Some((name, task)), true) = (all.iter_mut().next().map(|(n, t)| (*n, t)), Instant::now() < until) {
+        if timeout((until - Instant::now()).min(Duration::from_millis(BEAT as u64)), task).await.is_ok() {
+            all.remove(name);
+        } else {
+            beat(db);
+        }
+    }
+    all.retain(|_, task| !task.is_finished());
+}
+
+async fn pause(stop: &mut watch::Receiver<bool>, ms: i64) {
+    let _ = timeout(Duration::from_millis(ms.max(1) as u64), stop.wait_for(|s| *s)).await;
+}
+
+async fn keep(path: PathBuf, id: &'static str, job: &'static Job, mut stop: watch::Receiver<bool>, alone: mpsc::Sender<&'static Job>, rest: i64) {
     let mut tries = 0u32;
+    if matches!(job.work, Work::Alone { .. }) && rest > 0 {
+        pause(&mut stop, rest).await;
+    }
     while !*stop.borrow() {
         if !switched_on(&path, id) {
             pause(&mut stop, 2 * SECOND).await;
@@ -63,16 +130,30 @@ async fn keep(path: PathBuf, id: &'static str, job: &'static Job, mut stop: watc
                 let path = path.clone();
                 tokio::task::spawn_blocking(move || work(&mut db::open(&path)?, now())).await.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
             }
+            Work::Alone { due, .. } => {
+                let path = path.clone();
+                let due = tokio::task::spawn_blocking(move || due(&db::open(&path)?, now())).await;
+                due.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}"))).map(|yes| {
+                    if yes {
+                        // Full: another one is asked for already.
+                        let _ = alone.try_send(job);
+                    }
+                })
+            }
             Work::Always(start) => {
                 // Its own stop, so that switching the module off ends it as well.
                 let (halt, halted) = watch::channel(false);
                 let mut task = tokio::spawn(start(path.clone(), halted));
-                loop {
+                let done = loop {
                     tokio::select! {
-                        done = &mut task => break done.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}"))),
-                        () = pause(&mut stop, 2 * SECOND) => if *stop.borrow() || !switched_on(&path, id) { let _ = halt.send(true); }
+                        done = &mut task => break done,
+                        () = pause(&mut stop, 2 * SECOND) => if *stop.borrow() || !switched_on(&path, id) {
+                            let _ = halt.send(true);
+                            break task.await;
+                        }
                     }
-                }
+                };
+                done.unwrap_or_else(|e| Err(anyhow::anyhow!("{e}")))
             }
         };
         let wait = match &ended {

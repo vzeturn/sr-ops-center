@@ -1,6 +1,7 @@
 //! One import, and the trial of it: the same code. The caller takes everything back after a trial or a fault.
 
 use crate::book::{self, Book, Def, Line, Tab};
+use crate::known::Known;
 use crate::{devices, places, plans, watching};
 use base::{
     Result,
@@ -8,9 +9,14 @@ use base::{
     old::{self, Seen},
     rusqlite::{OptionalExtension, params},
     say,
+    text::within,
 };
+use register::Many;
 pub(crate) use register::Put;
 use std::collections::HashSet;
+
+/// The longest code the register takes.
+const CODE: usize = 100;
 
 /// Where something in the file is wrong, and what to do about it.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,13 +72,20 @@ pub(crate) struct Run<'v, 'a> {
     /// Codes whose row has a fault: what names them is not reported a second time.
     bad: HashSet<(&'static str, String)>,
     codes_seen: HashSet<(&'static str, String)>,
+    /// The devices as they are at this moment of the import.
+    pub known: Known,
+    /// What the register checks its rows against. Read again after a device changed.
+    pub many: Option<Many>,
 }
 
 /// Imports the ticked sheets. Faults are collected, every one of them; an error is what stops the whole run.
 pub(crate) fn run(v: &Visit, book: &Book, ticked: &dyn Fn(&str) -> bool) -> Result<Report> {
     // The plan is taken before a device changes: without a published one it is made from the list of devices.
     let (version, doc) = plan::current(v.db)?;
-    let mut run = Run { v, report: Report::default(), was: doc.clone(), doc, version, bad: HashSet::new(), codes_seen: HashSet::new() };
+    let known = Known::load(v.db)?;
+    let was = doc.clone();
+    let (bad, codes_seen) = (HashSet::new(), HashSet::new());
+    let mut run = Run { v, report: Report::default(), was, doc, version, bad, codes_seen, known, many: None };
     let work = ticked(book::WORK) || ticked(book::WORK_ON);
     for def in book::SHEETS {
         if def.name == book::WORK && work {
@@ -228,14 +241,24 @@ impl<'v, 'a> Run<'v, 'a> {
         Ok(())
     }
 
+    fn wrote(&self) -> (usize, usize) {
+        (self.known.wrote, self.many.as_ref().map_or(0, |m| m.wrote))
+    }
+
     pub fn each<'t>(&mut self, tab: &'t Tab, apply: fn(&mut Run<'v, 'a>, &Row<'t>) -> Result<Option<Put>>) -> Result<()> {
         for line in &tab.lines {
             let Some(row) = self.gate(tab, line, &[])? else { continue };
             // A row with a fault leaves nothing half done: its own writes are taken back at once.
             self.v.db.execute_batch("SAVEPOINT setup_row")?;
+            let wrote = self.wrote();
             let done = apply(self, &row);
             let keep = matches!(done, Ok(Some(_)));
             self.v.db.execute_batch(if keep { "RELEASE setup_row" } else { "ROLLBACK TO setup_row; RELEASE setup_row" })?;
+            if !keep && self.wrote() != wrote {
+                // What was read of this row is not there any more.
+                self.known = Known::load(self.v.db)?;
+                self.many = None;
+            }
             match done {
                 Ok(Some(put)) => self.settle(&row, put)?,
                 // Skipped with a warning, or with a fault that is written down already.
@@ -249,14 +272,13 @@ impl<'v, 'a> Run<'v, 'a> {
     /// What a code of this sheet became here, in this run or an earlier one.
     pub fn value(&self, sheet: &str, code: &str) -> Result<Option<String>> {
         let code = code.split_whitespace().collect::<Vec<_>>().join(" ").to_uppercase();
-        Ok(self.v.db.query_row("SELECT value FROM setup_code WHERE sheet=?1 AND code=?2", [sheet, &code], |r| r.get(0)).optional()?)
+        let mut ask = self.v.db.prepare_cached("SELECT value FROM setup_code WHERE sheet=?1 AND code=?2")?;
+        Ok(ask.query_row([sheet, &code], |r| r.get(0)).optional()?)
     }
 
     pub fn remember(&self, sheet: &str, code: &str, value: &str) -> Result<()> {
-        self.v.db.execute(
-            "INSERT INTO setup_code(sheet,code,value) VALUES(?1,?2,?3) ON CONFLICT(sheet,code) DO UPDATE SET value=excluded.value",
-            params![sheet, code.to_uppercase(), value],
-        )?;
+        let note = "INSERT INTO setup_code(sheet,code,value) VALUES(?1,?2,?3) ON CONFLICT(sheet,code) DO UPDATE SET value=excluded.value";
+        self.v.db.prepare_cached(note)?.execute(params![sheet, code.to_uppercase(), value])?;
         Ok(())
     }
 
@@ -280,7 +302,11 @@ impl<'v, 'a> Run<'v, 'a> {
     pub fn register(&mut self, row: &Row) -> Result<Put> {
         let Some(kind) = register::kind(row.sheet()) else { return Ok(Put::Same) };
         let values: Vec<(&str, &str)> = kind.fields.iter().map(|f| (f.vi, row.get(f.vi))).filter(|(_, v)| !v.is_empty()).collect();
-        register::put(self.v.db, self.v.now, &self.v.who.name, kind.id, &row.code, &values)
+        let many = match &mut self.many {
+            Some(many) => many,
+            none => none.insert(Many::load(self.v.db)?),
+        };
+        many.put(self.v.db, self.v.now, &self.v.who.name, kind.id, &within(&row.code, CODE), &values)
     }
 
     /// The names of the people behind codes; a text that is no code stands as it is.
@@ -330,4 +356,13 @@ pub(crate) fn both(a: Put, b: Put) -> Put {
 pub(crate) fn same_name(a: &str, b: &str) -> bool {
     let plain = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
     plain(a) == plain(b)
+}
+
+/// What a row did. `differs`: something of it is not what it was; so is what was there and is taken over by a code.
+pub(crate) fn outcome(new: bool, differs: bool, registered: Put) -> Put {
+    match (new, differs || registered != Put::Same) {
+        (true, _) => Put::Added,
+        (_, true) => Put::Changed,
+        _ => Put::Same,
+    }
 }

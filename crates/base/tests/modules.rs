@@ -22,6 +22,7 @@ const TINY: Module = Module {
     jobs: &[Job { name: "tiny.count", every: 20, work: Work::Short(count) }],
     desk: None,
     old: &[],
+    carry: None,
 };
 
 fn tiny(c: &Ctx) -> Result<Vec<Scene>> {
@@ -48,6 +49,7 @@ const BROKEN: Module = Module {
     jobs: &[Job { name: "broken.job", every: 20, work: Work::Short(|_, _| panic!("job")) }],
     desk: None,
     old: &[],
+    carry: None,
 };
 
 fn screen() -> Screen {
@@ -74,7 +76,7 @@ fn today_names_the_first_reason_of_every_module_before_any_second_one() {
     fn notes(of: usize) -> Result<Today> {
         Ok(Today { tone: Tone::Warn, notes: NOTES[of].iter().map(|s| s.to_string()).collect(), ..Today::default() })
     }
-    let one = |id, today| Module { id, name: ("", ""), migrations: &[], wall: Some(part(&[], Some(today))), jobs: &[], desk: None, old: &[] };
+    let one = |id, today| Module { id, name: ("", ""), migrations: &[], wall: Some(part(&[], Some(today))), jobs: &[], desk: None, old: &[], carry: None };
     let modules = [one("a", |_| notes(0)), one("b", |_| notes(1))];
     let db = db::for_test(&modules);
     let b = wall::board(&db, &modules, Lang::Vi, now()).unwrap();

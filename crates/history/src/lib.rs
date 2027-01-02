@@ -26,6 +26,7 @@ pub const MODULE: Module = Module {
     jobs: &[Job { name: "history.keep", every: 5 * MINUTE, work: Work::Short(keep) }],
     desk: Some(desk::DESK),
     old: &[],
+    carry: None,
 };
 
 /// A device is known by its connection and key: its row in `connect` may be used again by another one.

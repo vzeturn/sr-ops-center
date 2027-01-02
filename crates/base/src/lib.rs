@@ -3,6 +3,7 @@
 mod arrange;
 pub mod asset;
 mod auditor;
+pub mod back;
 mod brand;
 pub mod copy;
 pub mod db;
@@ -50,6 +51,9 @@ pub struct Module {
     pub desk: Option<desk::Part>,
     /// What it takes over from products this one replaces.
     pub old: &'static [old::Old],
+    /// What stays as it is now when somebody goes back to a copy: what was removed or switched off, and the keys. The tables of the
+    /// copy are in `main`, those of now in `present`. Called in one transaction, with the time.
+    pub carry: Option<fn(&Connection, i64) -> Result<()>>,
 }
 
 /// What a page or a job is called with: one moment and one state of the data for everything it asks.

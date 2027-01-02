@@ -184,7 +184,7 @@ pub(crate) fn save(v: &Visit) -> Result<Done> {
     };
     let names: Vec<String> = kind.fields.iter().map(|f| format!("f_{}", f.key)).collect();
     let sent: Vec<(&Field, &str)> = kind.fields.iter().zip(&names).map(|(f, n)| (f, v.sent.get(n))).collect();
-    let (id, _) = store::save(v.db, v.now, &v.who.name, kind, &code, &sent, false)?;
+    let (id, _) = store::save(v.db, &mut store::Many::load(v.db)?, v.now, &v.who.name, kind, &code, &sent, false)?;
     Ok(Done::Go(row_path(id)))
 }
 
