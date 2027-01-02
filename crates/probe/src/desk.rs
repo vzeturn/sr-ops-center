@@ -402,6 +402,12 @@ fn typed(v: &Visit, id: i64) -> Result<Typed> {
         return Err(refuse("Hãy chọn loại kiểm tra.", "Choose a kind of check."));
     }
     let wrong = || refuse("Phần 'Kiểm tra gì' không đúng dạng.", "The target is not well formed.");
+    let never = || {
+        refuse(
+            "Địa chỉ này không được phép kiểm tra: chính máy chủ này, địa chỉ tự cấp hoặc địa chỉ nhóm. Hãy ghi địa chỉ hoặc tên trong mạng.",
+            "This address must not be checked: this server itself, a link-local or a group address. Enter its address or name in the network.",
+        )
+    };
     let usual = if kind == "cert" { 443 } else { 0 };
     let port = number(&get("port"), usual, 1, 65_535).ok_or_else(|| refuse("Cổng là số từ 1 đến 65535.", "A port is a number from 1 to 65535."))?;
     match kind.as_str() {
@@ -412,6 +418,14 @@ fn typed(v: &Visit, id: i64) -> Result<Typed> {
             if authority.is_empty() || authority.contains(['@', ' ', '\\']) || target.len() > 500 {
                 return Err(wrong());
             }
+            // The port stands behind the last colon, but not one inside the brackets of IPv6.
+            let host = match authority.rsplit_once(':') {
+                Some((host, _)) if !host.starts_with('[') || host.ends_with(']') => host,
+                _ => authority,
+            };
+            if !reach::may_ask(host) {
+                return Err(never());
+            }
         }
         "dns" if dns::query(0, &target, 1).is_none() => return Err(wrong()),
         "dns" => {}
@@ -419,6 +433,9 @@ fn typed(v: &Visit, id: i64) -> Result<Typed> {
             target = target.trim_start_matches('[').trim_end_matches(']').to_owned();
             if !host(&target) {
                 return Err(wrong());
+            }
+            if !reach::may_ask(&target) {
+                return Err(never());
             }
             if port == 0 {
                 return Err(refuse("Hãy ghi cổng.", "Enter the port."));

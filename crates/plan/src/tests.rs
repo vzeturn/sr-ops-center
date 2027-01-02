@@ -181,6 +181,38 @@ async fn served_at_its_addresses() {
 }
 
 #[test]
+fn a_device_changed_by_somebody_else_is_not_written_over() {
+    let db = database();
+    let new = act(&db, NOW, "device-save", &[("name", "Switch"), ("address", "10.0.0.1"), ("owner", "An")]).unwrap();
+    let id = new["id"].as_str().unwrap().to_string();
+    assert_eq!(new["device"]["owner"], "An");
+    let save = |was: &str, owner: &str| act(&db, NOW, "device-save", &[("id", &id), ("owner", owner), ("was-owner", was)]);
+    assert_eq!(save("An", "Binh").unwrap()["device"]["owner"], "Binh");
+    // The same page sends again after a lost answer.
+    assert!(save("An", "Binh").is_ok());
+    assert!(format!("{:?}", save("An", "Chi").unwrap_err()).contains("Somebody else"));
+    // Another field is nobody's loss.
+    act(&db, NOW, "device-save", &[("id", &id), ("note", "x"), ("was-note", "")]).unwrap();
+    act(&db, NOW, "device-save", &[("id", &id), ("critical", "1"), ("was-critical", "")]).unwrap();
+    let data = get(&db, NOW, "data");
+    assert_eq!((&data["devices"][0]["owner"], &data["devices"][0]["note"]), (&json!("Binh"), &json!("x")));
+}
+
+#[test]
+fn a_draft_is_in_the_log_when_begun_and_dropped() {
+    let db = database();
+    let doc = plan(json!({})).to_string();
+    let logged = || -> i64 { db.query_row("SELECT COUNT(*) FROM base_audit WHERE action LIKE 'plan.draft%'", [], |r| r.get(0)).unwrap() };
+    for rev in ["0", "1", "2"] {
+        act(&db, NOW, "draft-save", &[("base", "0"), ("doc", &doc), ("tab", "one"), ("rev", rev)]).unwrap();
+    }
+    assert_eq!(logged(), 1);
+    act(&db, NOW, "draft-drop", &[]).unwrap();
+    act(&db, NOW, "draft-drop", &[]).unwrap();
+    assert_eq!(logged(), 2);
+}
+
+#[test]
 fn a_draft_is_not_lost_to_another_tab() {
     let db = database();
     let doc = plan(json!({})).to_string();
