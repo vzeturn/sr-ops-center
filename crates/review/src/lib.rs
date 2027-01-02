@@ -45,7 +45,7 @@ CREATE TABLE review_task(
 CREATE TABLE review_alarm(fault TEXT PRIMARY KEY, kind TEXT NOT NULL, about TEXT NOT NULL) STRICT;
 CREATE TABLE review_machine(
   asset INTEGER PRIMARY KEY, machine TEXT NOT NULL, patched TEXT, missing INTEGER, cves TEXT NOT NULL,
-  looked TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
+  looked TEXT NOT NULL, silent TEXT, at INTEGER NOT NULL) STRICT;
 CREATE TABLE review_stranger(
   machine TEXT PRIMARY KEY, missing INTEGER, looked TEXT NOT NULL, at INTEGER NOT NULL) STRICT;
 ";

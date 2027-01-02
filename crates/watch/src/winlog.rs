@@ -12,8 +12,9 @@ use windows_sys::Win32::{
 };
 
 const PAGE: usize = 50;
-/// Milliseconds to wait for a page.
+/// Milliseconds to wait for a page; longer for the first look, which goes through the whole log to the last hour.
 const WAIT: u32 = 2000;
+const FIRST_WAIT: u32 = 20_000;
 
 struct Handle(EVT_HANDLE);
 
@@ -103,6 +104,7 @@ fn ask(channel: &str, query: &str, bookmark: Option<&str>, most: usize) -> Resul
         return Err(fail());
     }
     let mark = Handle(mark);
+    let wait = if bookmark.is_some() { WAIT } else { FIRST_WAIT };
     let mut events = Vec::new();
     let mut marked = false;
     while events.len() < most {
@@ -110,7 +112,7 @@ fn ask(channel: &str, query: &str, bookmark: Option<&str>, most: usize) -> Resul
         let ask = (most - events.len() + skip).min(PAGE);
         let mut got = 0u32;
         // SAFETY: the page has room for `ask` handles.
-        if unsafe { EvtNext(found.0, ask as u32, page.as_mut_ptr(), WAIT, 0, &mut got) } == 0 {
+        if unsafe { EvtNext(found.0, ask as u32, page.as_mut_ptr(), wait, 0, &mut got) } == 0 {
             // SAFETY: reads the last error of this thread.
             if unsafe { GetLastError() } == ERROR_NO_MORE_ITEMS || !events.is_empty() {
                 break;

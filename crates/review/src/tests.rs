@@ -303,3 +303,30 @@ fn account_names_are_for_an_operator_only() {
     assert!(logged.contains("Domain Admins") && logged.contains(&format!("review.close {run}")), "{logged}");
     assert!(!logged.contains("secretname") && !logged.contains("othername"), "{logged}");
 }
+
+#[test]
+fn a_line_without_account_or_with_a_stray_quote_ends_nobody() {
+    let db = database();
+    take(&db, T, &[("Domain Admins", "u1"), ("Domain Admins", "u2"), ("Domain Admins", "u3")]);
+    reviewed(&db, T + 1, &["u3"], "");
+    let tasks = |db: &Connection| count(db, "SELECT count(*) FROM review_task WHERE done IS NULL");
+    for text in
+        ["Domain Admins,,,true,2027-01-10\n", "Domain Admins,u1,,true,2027-01-10\n\"Domain Admins,u2,,true,2027-01-10\nDomain Admins,u3,,true,2027-01-10\n"]
+    {
+        let look = rights::look(&db, &format!("{HEAD}{text}"), T + 2).unwrap();
+        assert_eq!((look.refused.len(), look.gone.len()), (1, 0), "{text}");
+        let _ = rights::take(&db, T + 2, "lan", &format!("{HEAD}{text}"));
+        assert_eq!((rights::current(&db).unwrap().len(), tasks(&db)), (3, 1), "{text}");
+    }
+}
+
+#[test]
+fn the_proof_names_the_quarter_in_which_the_review_was_opened() {
+    let db = database();
+    take(&db, T, &[("Domain Admins", "u1")]);
+    let run = rights::open(&db, T, "lan").unwrap();
+    answer(&db, T, run, &[]);
+    rights::close(&db, T + 100 * DAY, "lan", Role::Operator, run, "A.5.18").unwrap();
+    let words = everything(&db, "SELECT data FROM base_event WHERE kind='control.proof'");
+    assert!(words.contains(&rights::quarter(T)) && !words.contains(&rights::quarter(T + 100 * DAY)), "{words}");
+}

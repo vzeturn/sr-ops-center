@@ -31,12 +31,13 @@ fn listed(v: &Visit, lines: &[Line]) -> Html {
             let patched = data.and_then(|r| r.patched.clone()).unwrap_or_else(|| "?".into());
             let looked = data.map_or_else(|| "?".into(), |r| r.looked.clone());
             let cves = data.map_or("", |r| &r.cves);
+            let silent = data.and_then(|r| r.silent.as_ref()).map_or_else(String::new, |d| say!(v, "Không trả lời ngày {d}", "No answer on {d}"));
             row(&[
                 two(link(&format!("/base/device?id={}", l.asset), &l.name), &weight),
                 state(v, l),
                 two(plain(&missing), cves),
                 plain(&patched),
-                plain(&looked),
+                two(plain(&looked), &silent),
             ])
         })
         .collect();

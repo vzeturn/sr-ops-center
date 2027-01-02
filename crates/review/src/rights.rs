@@ -50,6 +50,10 @@ const COLUMNS: [&[&str]; 5] = [
 pub fn parse(text: &str, now: i64) -> Result<Read> {
     let mut read = Read { members: Vec::new(), refused: Vec::new(), unsure: BTreeSet::new() };
     for (line, [grp, account, name, enabled, seen]) in sheet::read(text, COLUMNS, 2)? {
+        // A stray quote takes the lines after it into one cell: nobody knows whose lines they were.
+        let swallowed = [&grp, &account, &name, &enabled, &seen].iter().any(|s| s.contains(['\n', '\r']));
+        // Only a line with nothing but the group says that the group is empty.
+        let bare = [&name, &enabled, &seen].iter().all(|s| s.is_empty());
         let enabled = match text::fold(&enabled).as_str() {
             "" => Some(None),
             "true" | "yes" | "1" | "co" => Some(Some(true)),
@@ -59,7 +63,7 @@ pub fn parse(text: &str, now: i64) -> Result<Read> {
         let day = sheet::day(&seen, now);
         let why = if grp.is_empty() {
             Some(["Không có tên nhóm", "No group name"])
-        } else if account.is_empty() && !name.is_empty() {
+        } else if account.is_empty() && !bare {
             Some(["Không có tên tài khoản", "No account name"])
         } else if enabled.is_none() {
             Some(["Cột bật/tắt không đọc được", "The column enabled cannot be read"])
@@ -73,7 +77,7 @@ pub fn parse(text: &str, now: i64) -> Result<Read> {
         match (why, enabled, day) {
             (None, Some(enabled), Some(seen)) => read.members.push(Member { grp, account, name, enabled, seen }),
             (why, ..) => {
-                read.unsure.insert(Some(grp.to_lowercase()).filter(|g| !g.is_empty()));
+                read.unsure.insert(Some(grp.to_lowercase()).filter(|g| !g.is_empty() && !swallowed));
                 read.refused.push(Refused { line, why: why.unwrap_or(["Không đọc được", "Cannot be read"]) });
             }
         }
@@ -157,9 +161,15 @@ pub fn look(db: &Connection, text: &str, now: i64) -> Result<Look> {
     })
 }
 
+/// So many groups are named in one text; the others are counted.
+const MOST_NAMED: usize = 10;
+
 /// The group names of some members, once each.
 pub fn groups<'a>(of: impl IntoIterator<Item = &'a Member>) -> String {
-    of.into_iter().map(|m| m.grp.as_str()).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>().join(", ")
+    let all: Vec<&str> = of.into_iter().map(|m| m.grp.as_str()).collect::<BTreeSet<_>>().into_iter().collect();
+    let more = all.len().saturating_sub(MOST_NAMED);
+    let named = all[..all.len() - more].join(", ");
+    if more > 0 { format!("{named} (+{more})") } else { named }
 }
 
 /// Takes the list in; the caller holds one transaction. Returns what the look showed.
@@ -322,7 +332,8 @@ pub fn close(db: &Connection, now: i64, who: &str, role: Role, run: i64, control
     due::end_new(db, now)?;
     due::settle(db, now)?;
     if !control.is_empty() {
-        let words = format!("Rà soát quyền {}: {total} dòng, giữ {kept}, gỡ {removed}", quarter(now));
+        let quarter: String = db.query_row("SELECT quarter FROM review_run WHERE id=?1", [run], |r| r.get(0))?;
+        let words = format!("Rà soát quyền {quarter}: {total} dòng, giữ {kept}, gỡ {removed}");
         db::event(db, now, "control.proof", control, &json!({"control": control, "day": text::day(now), "who": who, "result": "worked", "words": words}))?;
     }
     Ok(())

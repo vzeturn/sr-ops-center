@@ -393,7 +393,7 @@ Written before the code. The name in square brackets is the test that holds the 
 ## Rights and patches
 323. Lists with Vietnamese or English headings, any separator and a BOM are read; refused lines keep their number. [review: the_list_is_read_in_both_languages_with_every_separator_and_refused_lines_are_numbered]
 324. A look writes nothing; the same list twice adds nothing; stopped half way, nothing stays. [review: a_look_writes_nothing_and_the_same_list_twice_adds_nothing, a_list_that_stops_half_way_leaves_nothing]
-325. A group not named, or with a refused line, keeps who it had. [review: a_group_not_named_or_with_a_refused_line_keeps_who_it_had]
+325. A group not named, or with a refused line, keeps who it had; so does a line without an account, or with a stray quote. [review: a_group_not_named_or_with_a_refused_line_keeps_who_it_had, a_line_without_account_or_with_a_stray_quote_ends_nobody]
 326. A new member of a group with high rights is shown on top and is one fault. [review: a_new_member_is_shown_on_top_and_is_one_fault]
 327. A review closes only with every line answered, by an operator or more, and is proof of its control; the CSV is safe against formulas. [review: a_review_closes_only_when_every_line_has_an_answer_and_is_a_proof]
 328. A line to remove stays a task until a later list lacks it. [review: a_line_to_remove_stays_a_task_until_a_later_list_lacks_it]
@@ -401,5 +401,5 @@ Written before the code. The name in square brackets is the test that holds the 
 330. Account names show to an operator or more only and are in no log. [review: account_names_are_for_an_operator_only]
 331. Machines are matched by name, then address; an unknown one is listed, never made. [review: machines_are_matched_by_name_then_address_and_never_made]
 332. No data is "not known", never good; critical devices first, then by days over the limit. [review: no_data_is_not_known_and_critical_devices_over_their_limit_come_first]
-333. One fault per device over its limit, ended by newer data; older data is not taken. [review: one_fault_per_device_over_its_limit_ended_by_newer_data]
+333. One fault per device over its limit, ended by newer data; older data is not taken. [review: one_fault_per_device_over_its_limit_ended_by_newer_data] A machine that does not answer keeps its last numbers and its fault. [review: a_machine_that_does_not_answer_keeps_what_is_known]
 334. The two PowerShell lines run against a real Active Directory and real machines and their files are read. Not tried yet.

@@ -35,8 +35,8 @@ const SETTINGS: &[Setting] = &[
         key: eventlog::ON,
         name: ("Đọc nhật ký sự kiện Windows", "Read the Windows Event Log"),
         help: (
-            "Chỉ đọc, trên máy chạy phần mềm này, gồm cả sự kiện các máy khác chuyển tiếp về. Thường là tắt.",
-            "Reading only, on the machine that runs this software, with the events other machines forward to it. Usually off.",
+            "Chỉ đọc, trên máy chạy phần mềm này, gồm cả sự kiện các máy khác chuyển tiếp về. Mỗi lần bật lại đọc từ một giờ trước; lâu hơn thì không đọc. Thường là tắt.",
+            "Reading only, on the machine that runs this software, with the events other machines forward to it. Switched on again, it starts one hour back; what is older is not read. Usually off.",
         ),
         usual: "off",
         valid: |v| matches!(v, "on" | "off"),

@@ -29,6 +29,21 @@ pub struct Row {
     pub cves: String,
     /// Day of the look.
     pub looked: String,
+    /// Day of a later look that the machine did not answer.
+    pub silent: Option<String>,
+}
+
+/// What is known after one more line. A look without an answer does not take the place of numbers that are known: "did
+/// not answer" is not "nothing missing".
+fn joined(old: &Row, new: Row) -> Row {
+    let (mut next, other) = match (old.missing, new.missing) {
+        (Some(_), None) => (old.clone(), Some(new.looked)),
+        (None, Some(_)) => (new, Some(old.looked.clone())),
+        _ if new.looked >= old.looked => (new, old.silent.clone()),
+        _ => (old.clone(), new.silent),
+    };
+    next.silent = next.silent.max(other).filter(|day| *day > next.looked);
+    next
 }
 
 const COLUMNS: [&[&str]; 5] = [
@@ -67,7 +82,7 @@ pub fn parse(text: &str, now: i64) -> Result<(Vec<Row>, Vec<Refused>)> {
             ["Mã CVE không đúng dạng", "A CVE id has the wrong form"]
         } else {
             let (patched, missing, looked) = (patched.filter(|p| !p.is_empty()), missing.flatten(), looked.unwrap_or_default());
-            rows.push(Row { machine, patched, missing, cves: ids.join(" "), looked });
+            rows.push(Row { machine, patched, missing, cves: ids.join(" "), looked, silent: None });
             continue;
         };
         refused.push(Refused { line, why });
@@ -101,8 +116,8 @@ fn names(db: &Connection) -> Result<BTreeMap<i64, String>> {
 
 fn stored(db: &Connection, asset: i64) -> Result<Option<Row>> {
     Ok(db
-        .prepare_cached("SELECT machine,patched,missing,cves,looked FROM review_machine WHERE asset=?1")?
-        .query_row([asset], |r| Ok(Row { machine: r.get(0)?, patched: r.get(1)?, missing: r.get(2)?, cves: r.get(3)?, looked: r.get(4)? }))
+        .prepare_cached("SELECT machine,patched,missing,cves,looked,silent FROM review_machine WHERE asset=?1")?
+        .query_row([asset], |r| Ok(Row { machine: r.get(0)?, patched: r.get(1)?, missing: r.get(2)?, cves: r.get(3)?, looked: r.get(4)?, silent: r.get(5)? }))
         .optional()?)
 }
 
@@ -129,16 +144,22 @@ pub fn look(db: &Connection, text: &str, now: i64) -> Result<Look> {
             None => strangers.entry(row.machine.to_lowercase()).or_insert_with(|| row.clone()),
         };
         // Of two lines for one machine the newer look counts, and of one day the later line.
-        if row.looked >= slot.looked {
-            *slot = row;
-        }
+        *slot = joined(slot, row);
     }
     let mut look = Look { changed: Vec::new(), same: 0, older: 0, strangers: strangers.into_values().collect(), refused };
     for (id, row) in found {
-        match stored(db, id)? {
-            Some(old) if old.looked > row.looked => look.older += 1,
-            Some(old) if old == row => look.same += 1,
-            _ => look.changed.push((id, row)),
+        let Some(old) = stored(db, id)? else {
+            look.changed.push((id, row));
+            continue;
+        };
+        let older = row.looked < old.looked;
+        let next = joined(&old, row);
+        if next != old {
+            look.changed.push((id, next));
+        } else if older {
+            look.older += 1;
+        } else {
+            look.same += 1;
         }
     }
     Ok(look)
@@ -151,8 +172,8 @@ pub fn take(db: &Connection, now: i64, who: &str, text: &str) -> Result<Look> {
         return Err(refuse("Không có dòng nào đọc được.", "No line can be read."));
     }
     for (asset, r) in &look.changed {
-        db.prepare_cached("INSERT OR REPLACE INTO review_machine(asset,machine,patched,missing,cves,looked,at) VALUES(?1,?2,?3,?4,?5,?6,?7)")?
-            .execute(params![asset, r.machine, r.patched, r.missing, r.cves, r.looked, now])?;
+        db.prepare_cached("INSERT OR REPLACE INTO review_machine(asset,machine,patched,missing,cves,looked,silent,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)")?
+            .execute(params![asset, r.machine, r.patched, r.missing, r.cves, r.looked, r.silent, now])?;
         // A name that was a stranger once is a device now.
         db.execute("DELETE FROM review_stranger WHERE machine=?1", [r.machine.to_lowercase()])?;
     }

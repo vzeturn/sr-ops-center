@@ -85,7 +85,8 @@ fn patches_over(db: &Connection, now: i64) -> Result<()> {
     let over = |s: &State| matches!(s, State::Over(_) | State::OverUnknown);
     for (fault, about) in &open {
         match lines.iter().find(|l| l.asset.to_string() == *about) {
-            Some(l) if over(&l.state) => {}
+            // Only what is known to be good ends it; "not known" proves nothing.
+            Some(l) if over(&l.state) || l.state == State::Unknown => {}
             Some(_) => end(db, now, fault, true)?,
             // The device was removed.
             None => end(db, now, fault, false)?,

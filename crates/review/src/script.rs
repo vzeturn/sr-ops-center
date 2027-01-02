@@ -19,7 +19,7 @@ $rows = foreach ($a in $ask) {
   foreach ($x in $m) {
     $u = Get-ADObject -Identity $x.distinguishedName -Server $x.distinguishedName.Substring($x.distinguishedName.IndexOf(',DC=') + 4).Replace(',DC=', '.') -Properties sAMAccountName, displayName, userAccountControl, lastLogonTimestamp
     [pscustomobject]@{
-      group = $g.Name; account = $u.sAMAccountName; name = $u.displayName
+      group = $g.Name; account = if ($u.sAMAccountName) { $u.sAMAccountName } else { "$($x.SID)" }; name = $u.displayName
       enabled = if ($null -eq $u.userAccountControl) { '' } else { -not ($u.userAccountControl -band 2) }
       'last sign-in' = if ($u.lastLogonTimestamp) { [DateTime]::FromFileTime($u.lastLogonTimestamp).ToString('yyyy-MM-dd') } else { '' }
     }

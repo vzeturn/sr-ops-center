@@ -126,3 +126,32 @@ fn a_line_that_cannot_be_read_is_refused_with_its_number() {
     assert_eq!(rows[0].cves, "CVE-2026-0001 CVE-2026-0002");
     assert!(patches::take(&database(), T, "lan", &format!("{TITLES},,,,\n")).is_err());
 }
+
+#[test]
+fn a_machine_that_does_not_answer_keeps_what_is_known() {
+    let mut db = database();
+    device(&db, "server", "192.0.2.20", true);
+    let known = |db: &Connection| everything(db, "SELECT coalesce(missing,'-')||' '||looked||' '||coalesce(silent,'-') FROM review_machine");
+    let silent = |ago: i64| format!("server,,,,{}\n", day(-ago));
+    take(&db, &[line("server", 60, 3, 2)]);
+    tick(&mut db, T);
+    assert_eq!(faults(&db, "patch", true), 1);
+    take(&db, &[silent(1)]);
+    tick(&mut db, T + 1);
+    assert_eq!(faults(&db, "patch", true), 1, "nobody patched it");
+    assert!(known(&db).contains(&format!("3 {} {}", day(-2), day(-1))), "{}", known(&db));
+    assert!(open(&db, Lang::En, Role::Reader, "patches", None).contains(&format!("No answer on {}", day(-1))));
+    assert_eq!(take(&db, &[silent(1)]).same, 1);
+    // In one list, the line without an answer does not hide the other one.
+    take(&db, &[line("server", 60, 2, 1), silent(0)]);
+    assert!(known(&db).contains(&format!("2 {} {}", day(-1), day(0))), "{}", known(&db));
+    // "Nothing missing" from a look that is too old proves nothing.
+    db::set(&db, patches::CRITICAL, "0").unwrap();
+    take(&db, &[line("server", 1, 0, 1)]);
+    tick(&mut db, T + 2);
+    assert_eq!(faults(&db, "patch", true), 1);
+    take(&db, &[line("server", 0, 0, 0)]);
+    tick(&mut db, T + 3);
+    assert_eq!(faults(&db, "patch", true), 0);
+    assert_eq!(known(&db), format!("0 {} -", day(0)));
+}
