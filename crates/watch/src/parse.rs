@@ -126,7 +126,7 @@ impl Framer {
     /// A last line without an end, when the sender closes. Half of a counted message is none.
     pub fn rest(&mut self) -> Option<Vec<u8>> {
         let line = !self.counted() && !self.held.iter().all(u8::is_ascii_digit);
-        Some(std::mem::take(&mut self.held)).filter(|_| line)
+        line.then_some(std::mem::take(&mut self.held))
     }
 
     /// The length that the held bytes begin with, and where the message begins.
