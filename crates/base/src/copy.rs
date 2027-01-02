@@ -198,7 +198,6 @@ fn before(folder: &Path, now: i64) -> PathBuf {
     folder.join("copies").join(format!("before-going-back-{}", text::local(now).format("%Y%m%d-%H%M%S")))
 }
 
-/// A copy that is whole and that this version can read.
 /// `back` for a caller that does not have the list of modules: only a copy made by this same version.
 pub fn back_same(db: &mut Connection, from: &Path, now: i64) -> Result<PathBuf> {
     let source = whole(from)?;
@@ -215,6 +214,7 @@ fn steps(db: &Connection) -> Result<Vec<(String, i64)>> {
     Ok(db.prepare("SELECT module,step FROM base_step ORDER BY module")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
 }
 
+/// A copy that is whole and that this version can read.
 fn source(modules: &[crate::Module], from: &Path) -> Result<Connection> {
     let source = whole(from)?;
     let steps = steps(&source)?;
