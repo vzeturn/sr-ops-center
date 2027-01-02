@@ -1,4 +1,4 @@
-use crate::{parse, receive, seen, store};
+use crate::{parse, receive, store};
 use base::{MINUTE, asset, db, rusqlite::Connection};
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -103,26 +103,6 @@ fn ten_failed_sign_ins_are_one_fault_that_ends() {
     assert_eq!(one(&db, "SELECT count(*) FROM watch_msg"), 0);
 }
 
-#[test]
-fn a_known_device_is_never_new_and_new_ones_share_one_low_fault() {
-    let mut db = db::for_test(&modules());
-    device(&db, "SW-1", "192.0.2.1");
-    device(&db, "NAS", "tcp://nas.example:443");
-    let found = |last: u8, name: &str| monitor::Present { ip: Ipv4Addr::new(192, 0, 2, last), name: name.into(), ports: vec![22], kind: "server" };
-    let round = || [found(1, ""), found(5, "nas.example"), found(9, ""), found(10, "")];
-    seen::keep(&mut db, NOW, &round(), &[]).unwrap();
-    seen::keep(&mut db, NOW + MINUTE, &round(), &[]).unwrap();
-    assert_eq!(one(&db, "SELECT count(*) FROM watch_new"), 2);
-    assert_eq!(one(&db, "SELECT count(*) FROM base_event WHERE kind='fault.began'"), 1);
-    incidents(&mut db, NOW + MINUTE);
-    assert_eq!(one(&db, "SELECT low FROM incidents_case"), 1);
-    // One is registered, one is left: the fault ends.
-    device(&db, "New", "192.0.2.9");
-    db.execute("UPDATE watch_new SET state=1 WHERE ip='192.0.2.10'", []).unwrap();
-    store::tick(&mut db, NOW + 2 * MINUTE).unwrap();
-    assert_eq!(one(&db, "SELECT count(*) FROM base_event WHERE kind='fault.ended'"), 1);
-}
-
 /// The receiver as the service runs it, over real sockets of this machine.
 #[tokio::test(flavor = "multi_thread")]
 async fn heard_over_udp_and_tcp() {
@@ -161,15 +141,4 @@ async fn heard_over_udp_and_tcp() {
     drop(db);
     let _ = std::fs::remove_dir_all(&folder);
     assert_eq!(heard, 3);
-}
-
-#[test]
-fn the_hourly_look_needs_both_switches() {
-    let db = db::for_test(&modules());
-    db::set(&db, seen::RANGES, "10.0.0.1-3").unwrap();
-    assert!(seen::due(&db, NOW).unwrap().is_none(), "off as installed");
-    db::set(&db, seen::ON, "on").unwrap();
-    assert!(seen::due(&db, NOW).unwrap().is_none(), "ranges as a whole are not allowed yet");
-    db::set(&db, base::net::RANGES, "on").unwrap();
-    assert_eq!(seen::due(&db, NOW).unwrap().unwrap().len(), 3);
 }

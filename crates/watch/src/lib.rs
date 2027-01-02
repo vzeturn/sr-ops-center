@@ -1,11 +1,10 @@
-//! What network devices say (syslog), the few messages that are worth an incident, and devices that nobody entered.
+//! What network devices say (syslog), and the few messages that are worth an incident.
 
 mod demo;
 mod desk;
 mod parse;
 mod receive;
 mod rules;
-mod seen;
 mod store;
 
 #[cfg(test)]
@@ -27,8 +26,6 @@ CREATE TABLE watch_open(id INTEGER PRIMARY KEY AUTOINCREMENT, rule TEXT NOT NULL
 CREATE TABLE watch_rule(id TEXT PRIMARY KEY, active INTEGER NOT NULL, threshold INTEGER NOT NULL) STRICT;
 CREATE TABLE watch_sender(ip TEXT PRIMARY KEY, n INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL) STRICT;
 CREATE TABLE watch_count(key TEXT PRIMARY KEY, n INTEGER NOT NULL) STRICT;
-CREATE TABLE watch_new(ip TEXT PRIMARY KEY, name TEXT NOT NULL, ports TEXT NOT NULL, kind TEXT NOT NULL, first INTEGER NOT NULL,
-  last INTEGER NOT NULL, state INTEGER NOT NULL DEFAULT 0, by TEXT, fault TEXT) STRICT;
 ";
 
 pub const MODULE: Module = Module {
@@ -39,7 +36,6 @@ pub const MODULE: Module = Module {
     jobs: &[
         Job { name: "watch.syslog", every: 5 * SECOND, work: Work::Always(|path, stop| Box::pin(receive::run(path, stop))) },
         Job { name: "watch.tidy", every: 10 * SECOND, work: Work::Short(store::tick) },
-        Job { name: "watch.unknown", every: 60 * SECOND, work: Work::Always(|path, stop| Box::pin(seen::run(path, stop))) },
     ],
     desk: Some(desk::DESK),
     old: &[],

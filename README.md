@@ -27,7 +27,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Plan editor: buildings, floors, rooms and their layout, racks with the units of each device, a list of all devices (also by CSV) to put on the map or take off it; draft, undo, versions | works; see [the use test](docs/USE-TEST.md) |
 | What plain answers tell of a device that gives nothing else: lost packets, delay, drops in a day and a week, what goes down together with it | works |
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
-| Find devices in a range of the own network and take in the ticked ones | new, tried in tests only |
+| Ask exactly the addresses of a pasted list and take in the ticked devices; looks through whole ranges are off as installed | new, tried in tests only |
 | Incidents from faults and by hand, four levels with limits, handed to a person, with steps and solutions; a list for Excel by month | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |

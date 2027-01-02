@@ -1,6 +1,6 @@
 # SR Ops Center beside leading network and security operations products
 
-Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 35 are there (12 tried only against simulators or demo data), 2 better, 19 missing.
+Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 33 are there (10 tried only against simulators or demo data), 2 better, 21 missing.
 Gap 1: security operations - no Windows events or CVE match; syslog and its rules are tried only with a simulator.
 Gap 2: on call - no schedules and rotations: who is on duty this week is not known to the program.
 Gap 3: network depth - no copies of device configurations, no SNMP traps.
@@ -29,7 +29,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Ask a list of addresses (or a range, off as installed) and add ticked devices | SolarWinds [swdisc]; PRTG [pdisc]; Zabbix [zdisc] | have (simulator) | crates/monitor/src/ask.rs, find.rs; up to 1024 addresses; tried in tests and on single addresses | high | b | S |
-| Scheduled rediscovery | SolarWinds [swdisc]; Zabbix [zdisc] | have (simulator) | crates/watch/src/seen.rs: once an hour in the ranges typed by an administrator, off until switched on; tried with made-up answers, not on a real network | middle | b | S |
+| Scheduled rediscovery | SolarWinds [swdisc]; Zabbix [zdisc] | missing | looking through whole ranges by itself sets off security systems; only addresses that a person lists are asked | middle | b | S |
 | Links from LLDP/CDP, topology drawn by itself | Datadog [ddtopo] | have (simulator) | crates/connect/src/make/snmp/near.rs, cable.rs; crates/plan/src/cables.rs draws the links; not yet on a real switch | high | b | - |
 
 ## Protocols and templates
@@ -85,7 +85,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Scheduled backup of device configurations | SolarWinds [swcfg]; Datadog [ddncm] | missing | no config reading in crates/connect | high | f | L |
-| Compare versions, alert on change | SolarWinds [swncm]; Datadog [ddncm]; Auvik product page [auv] | missing | none | high | f | M |
+| Compare versions, alert on change | SolarWinds [swncm]; Datadog [ddncm]; Auvik product page [auv] | missing | missing | high | f | M |
 | Restore or roll back a configuration | Datadog [ddncm] | missing | none; would end the read-only rule | low | f | L |
 
 ## Logs and security events
@@ -93,10 +93,10 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Syslog from network devices | Wazuh [wsys]; Sentinel [ssys] | have (simulator) | crates/watch: UDP and TCP, RFC 5424 and 3164, listed devices only, 30 days; tried with a simulator on one machine, not with a real device | high | g | M |
-| Windows event logs | Wazuh [wlog] | missing | none | high | g | L |
+| Windows event logs | Wazuh [wlog] | missing | missing | high | g | L |
 | Detection rules mapped to MITRE ATT&CK | Sentinel [smit]; Wazuh [wmit] | have (simulator) | crates/watch/src/rules.rs: 9 rules, 6 with an ATT&CK id; patterns from public pages and a simulator, not from a real device | middle | g | L |
 | Risk score per user and system from findings | Splunk ES [rba] | missing | crates/risk is a hand-kept register, not event scoring | low | g | L |
-| Unknown device on the network raises an alarm | Zabbix discovery events [zdisc] | have (simulator) | one low incident for the new ones of a round, page New on the network; tried with made-up answers | high | g | M |
+| Unknown device on the network raises an alarm | Zabbix discovery events [zdisc] | missing | needs the client lists of controllers, no look through ranges | high | g | M |
 
 ## Weak versions
 
@@ -118,7 +118,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 |---|---|---|---|---|---|---|
 | Windows sign-in, roles by AD group or account | PRTG [psso]; Wazuh [wsso] | have | crates/base/src/user.rs, door.rs; domain with Kerberos not tested | high | h | - |
 | SAML / OpenID single sign-on | PRTG [psso]; Wazuh [wsso]; Zabbix [zauth] | missing | Windows sign-in only | middle | h | M |
-| MFA inside the product (TOTP, Duo) | Zabbix [zmfa] | missing | none | middle | h | M |
+| MFA inside the product (TOTP, Duo) | Zabbix [zmfa] | missing | missing | middle | h | M |
 | Fine-grained roles (per action, per resource) | Wazuh [wrbac]; Sentinel [srole] | missing | three fixed roles (user.rs) | low | h | M |
 | Action log of every change | Zabbix [zaud] | have | crates/base/src/db.rs audit; TEST-CASES 56 | high | h | - |
 
