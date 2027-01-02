@@ -218,14 +218,14 @@ fn a_turn_keeps_its_place_and_reads_no_more_than_allowed() {
             _ => Ok(Batch { events: vec![failed("PC-01", 0, "a", "-"); most], bookmark: Some(format!("at {most}")) }),
         }
     };
-    eventlog::turn(&mut db, NOW, &reader).unwrap();
+    eventlog::turn(&mut db, NOW, reader).unwrap();
     let first = asked.take();
     assert_eq!(first.iter().map(|a| a.0.as_str()).collect::<Vec<_>>(), ["ForwardedEvents", "Security", "Application"]);
     assert!(first.iter().all(|a| a.1.is_none() && a.2 == NOW - HOUR));
     assert!(first.iter().map(|a| a.3).sum::<usize>() >= eventlog::MOST && first[0].3 == 166);
     assert!(one(&db, "SELECT count(*) FROM watch_msg") as usize <= eventlog::MOST);
     // The next turn goes on from the bookmark; a channel that was not read keeps the oldest time of the first look.
-    eventlog::turn(&mut db, NOW + MINUTE, &reader).unwrap();
+    eventlog::turn(&mut db, NOW + MINUTE, reader).unwrap();
     let next = asked.take();
     assert_eq!((next[0].1.as_deref(), next[1].1.clone(), next[1].2), (Some("at 166"), None, NOW - HOUR));
     assert_eq!(text_of(&db, "SELECT group_concat(name || '=' || problem, ' ') FROM watch_channel"), "ForwardedEvents= Security=denied Application=");
@@ -235,7 +235,7 @@ fn a_turn_keeps_its_place_and_reads_no_more_than_allowed() {
 
     // A channel taken out of the list is forgotten, and switched off everything is.
     db::set(&db, eventlog::CHANNELS, "Application").unwrap();
-    eventlog::turn(&mut db, NOW + MINUTE, &reader).unwrap();
+    eventlog::turn(&mut db, NOW + MINUTE, reader).unwrap();
     assert_eq!(asked.take()[0].3, eventlog::MOST);
     assert_eq!(one(&db, "SELECT count(*) FROM watch_channel"), 1);
     db::set(&db, eventlog::ON, "off").unwrap();
