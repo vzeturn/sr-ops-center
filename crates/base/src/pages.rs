@@ -25,6 +25,7 @@ pub const DESK: Part = Part {
         View { path: "device-list", menu: None, need: Role::Reader, build: device_list },
         View { path: "work", menu: Some(("Bảo trì", "Maintenance")), need: Role::Reader, build: work::page },
         View { path: "work-edit", menu: None, need: Role::Operator, build: work::edit },
+        View { path: "calendar", menu: None, need: Role::Reader, build: work::calendar },
         View { path: "order", menu: None, need: Role::Operator, build: arrange::order },
         View { path: "import", menu: None, need: Role::Operator, build: import },
         View { path: "search", menu: None, need: Role::Reader, build: search },
@@ -46,6 +47,8 @@ pub const DESK: Part = Part {
         Act { path: "device-pause", need: Role::Operator, run: work::pause },
         Act { path: "work-save", need: Role::Operator, run: work::save },
         Act { path: "work-end", need: Role::Operator, run: work::end },
+        Act { path: "work-approve", need: Role::Operator, run: work::approve },
+        Act { path: "work-refuse", need: Role::Operator, run: work::reject },
         Act { path: "order-save", need: Role::Operator, run: arrange::order_save },
         Act { path: "import-look", need: Role::Operator, run: import_look },
         Act { path: "import-run", need: Role::Operator, run: import_run },
@@ -82,6 +85,16 @@ pub const DESK: Part = Part {
             ),
             usual: "off",
             valid: |v| matches!(v, "on" | "off"),
+        },
+        Setting {
+            key: work::SECOND_PERSON,
+            name: ("Bảo trì phải có người thứ hai duyệt", "A second person approves maintenance"),
+            help: (
+                "Khi bật, kế hoạch bảo trì chỉ chặn báo động sau khi một người khác đã duyệt. Đổi giờ hoặc thiết bị thì phải duyệt lại. Nút Tạm dừng của một thiết bị không cần duyệt; ai tạm dừng được ghi vào nhật ký.",
+                "When on, a planned maintenance holds back alarms only after another person approved it. A new time or other devices ask again. Pausing a single device needs no approval; the audit log says who did it.",
+            ),
+            usual: "off",
+            valid: |t| matches!(t, "on" | "off"),
         },
         Setting {
             key: copy::HOUR.0,
@@ -154,6 +167,9 @@ pub fn overview(v: &Visit) -> Result<Answer> {
             "<p class=\"banner refused\">{}</p>",
             say!(v, "Phần {name} đang lỗi, số liệu của phần này có thể thiếu.", "{name} does not work; its figures may be missing.")
         ));
+    }
+    if let Some(on) = v.on_duty() {
+        body.push(html!("<p>{}: <strong>{}</strong></p>", say!(v, "Đang trực", "On duty now"), on));
     }
     if n > 0 {
         body.push(html!("<section class=\"card\">{}</section>", table(&heads.each_ref().map(String::as_str), rows, "")));
@@ -512,7 +528,8 @@ fn device(v: &Visit) -> Result<Answer> {
     let mut side = card(&say!(v, "Thông tin", "Details"), html!("<dl>{}</dl>", info));
     if v.may(Role::Operator) && d.removed.is_none() {
         let plan = link(&format!("/base/work-edit?device={}", d.id), &say!(v, "Lập kế hoạch cho một lúc khác", "Plan it for another time"));
-        side.push(card(&say!(v, "Báo bảo trì", "Announce maintenance"), html!("{}<p>{}</p>", rest_form(v, &d), plan)));
+        let form = rest_form(v, &d, work::second_person(v.db)?);
+        side.push(card(&say!(v, "Báo bảo trì", "Announce maintenance"), html!("{}<p>{}</p>", form, plan)));
     }
     let history: Html =
         v.db.prepare("SELECT at,who,action,detail FROM base_audit WHERE ref=?1 ORDER BY id DESC LIMIT 20")?
@@ -574,7 +591,8 @@ fn device(v: &Visit) -> Result<Answer> {
     }))
 }
 
-fn rest_form(v: &Visit, d: &Device) -> Html {
+/// With a second person asked for, only the end of a maintenance is left here: a new one is planned and approved.
+fn rest_form(v: &Visit, d: &Device, second: bool) -> Html {
     let on = rest_text(v, d).is_some();
     let choices = [
         (HOUR, say!(v, "1 giờ", "1 hour")),
@@ -590,6 +608,10 @@ fn rest_form(v: &Visit, d: &Device) -> Html {
     } else {
         Html::new()
     };
+    if second {
+        let hint = say!(v, "Bảo trì phải được người khác duyệt.", "Maintenance needs approval by another person.");
+        return form("base/device-rest", html!("{}<p class=\"hint\">{}</p>{}", hidden("id", d.id), hint, end));
+    }
     form(
         "base/device-rest",
         html!(
@@ -822,6 +844,12 @@ fn device_back(v: &Visit) -> Result<Done> {
 fn device_rest(v: &Visit) -> Result<Done> {
     let d = wanted(v)?;
     let reference = format!("device:{}", d.id);
+    if v.sent.get("end") != "1" && work::second_person(v.db)? {
+        return Err(refuse(
+            "Cần người thứ hai duyệt: hãy lập kế hoạch bảo trì thay vì báo ngay.",
+            "A second person has to approve: plan a maintenance instead of announcing it.",
+        ));
+    }
     if v.sent.get("end") == "1" {
         work::rest_end(v.db, d.id, v.now)?;
         db::audit(v.db, v.now, &v.who.name, "device.rest-end", &reference, &d.name)?;
@@ -1373,6 +1401,15 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "device.resume" => ("cho hỏi lại thiết bị", "had the device asked again"),
         "work.plan" => ("lập kế hoạch bảo trì", "planned maintenance"),
         "work.end" => ("kết thúc hoặc hủy bảo trì", "ended or called off maintenance"),
+        "work.approve" => ("duyệt bảo trì", "approved maintenance"),
+        "work.refuse" => ("từ chối bảo trì", "refused maintenance"),
+        "duty.person" => ("lưu người trực", "saved a person on duty"),
+        "duty.person.remove" => ("xóa người trực", "removed a person on duty"),
+        "duty.rota" => ("lưu vòng trực", "saved a rotation"),
+        "duty.rota.remove" => ("xóa vòng trực", "removed a rotation"),
+        "duty.swap" => ("lưu đổi trực", "saved an exception on duty"),
+        "duty.swap.remove" => ("bỏ đổi trực", "removed an exception on duty"),
+        "duty.way" => ("gán kênh cảnh báo cho người", "gave a way of alerting to a person"),
         "device.import" => ("nhập danh sách thiết bị", "took in a list of devices"),
         "alert.add" => ("thêm cách báo", "added a way to alert"),
         "alert.change" => ("sửa cách báo", "changed a way to alert"),
@@ -1408,6 +1445,8 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "demo.on" => ("bật dữ liệu demo", "switched demo data on"),
         "demo.off" => ("tắt dữ liệu demo", "switched demo data off"),
         "module.off" => ("tắt phần", "switched a part off"),
+        "incident.guide" => ("ghi hướng dẫn xử lý", "wrote an instruction"),
+        "incident.guide.remove" => ("xóa hướng dẫn xử lý", "removed an instruction"),
         "incident.take" => ("nhận xử lý sự cố", "took the incident"),
         "incident.tell" => ("báo tuyến trên", "escalated it"),
         "incident.open" => ("mở sự cố", "opened the incident"),
@@ -1423,6 +1462,14 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "risk.action-change" => ("sửa việc cần làm", "changed an action"),
         "risk.control-add" => ("thêm biện pháp", "added a control"),
         "risk.control-change" => ("sửa biện pháp", "changed a control"),
+        "risk.control-unknown" => ("không thấy biện pháp của lần thử khôi phục", "found no control for a restore test"),
+        "risk.control-proof" => ("ghi bằng chứng khôi phục cho biện pháp", "added restore proof to a control"),
+        "register.add" => ("thêm vào sổ hạ tầng", "added to the register"),
+        "register.change" => ("sửa sổ hạ tầng", "changed the register"),
+        "register.remove" => ("bỏ khỏi sổ hạ tầng", "removed from the register"),
+        "register.back" => ("đưa lại vào sổ hạ tầng", "brought back to the register"),
+        "register.proof" => ("ghi một lần thử khôi phục", "wrote down a restore test"),
+        "register.aside" => ("bỏ nhắc một hạn", "set a reminder aside"),
         "risk.propose" => ("đề xuất đổi mức", "proposed another level"),
         "risk.accept" => ("đồng ý đổi mức", "accepted another level"),
         "risk.refuse" => ("không đồng ý đổi mức", "refused another level"),

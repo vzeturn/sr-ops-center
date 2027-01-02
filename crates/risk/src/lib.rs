@@ -4,10 +4,11 @@ mod book;
 mod desk;
 mod old;
 mod pages;
+mod proof;
 mod register;
 
 use base::{
-    Module,
+    Module, SECOND, job,
     wall::{Page, Part},
 };
 pub use register::{Level, Register};
@@ -29,7 +30,7 @@ pub const MODULE: Module = Module {
         steps: None,
         seen: None,
     }),
-    jobs: &[],
+    jobs: &[job::Job { name: "risk.proof", every: 60 * SECOND, work: job::Work::Short(proof::tick) }],
     desk: Some(desk::DESK),
     old: &[old::GRC],
 };

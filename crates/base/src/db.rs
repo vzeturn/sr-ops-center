@@ -46,6 +46,18 @@ CREATE INDEX base_work_until ON base_work(until);
 CREATE TABLE base_work_asset(work INTEGER NOT NULL REFERENCES base_work(id) ON DELETE CASCADE, asset INTEGER NOT NULL, over INTEGER, PRIMARY KEY(work, asset)) STRICT, WITHOUT ROWID;
 ", "
 ALTER TABLE base_work ADD COLUMN every TEXT NOT NULL DEFAULT '' CHECK(every IN ('','day','week','month'));
+", "
+ALTER TABLE base_work ADD COLUMN why TEXT NOT NULL DEFAULT '';
+ALTER TABLE base_work ADD COLUMN doer TEXT NOT NULL DEFAULT '';
+ALTER TABLE base_work ADD COLUMN risk TEXT NOT NULL DEFAULT '';
+ALTER TABLE base_work ADD COLUMN back TEXT NOT NULL DEFAULT '';
+-- 0 asked, 1 approved, 2 refused. What was planned before counts as approved.
+ALTER TABLE base_work ADD COLUMN ok INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE base_work ADD COLUMN changed_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE base_work ADD COLUMN answered_by TEXT;
+ALTER TABLE base_work ADD COLUMN answered_at INTEGER;
+ALTER TABLE base_work ADD COLUMN rev INTEGER NOT NULL DEFAULT 0;
+UPDATE base_work SET changed_by=by;
 "];
 
 /// Opens the file, or creates it, without changing its structure.

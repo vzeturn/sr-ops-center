@@ -285,7 +285,7 @@ Written before the code. The name in square brackets is the test that holds the 
 227. A sender that is not in the device list keeps nothing and is counted by address; 50 messages a second from one sender and 500 in all are the most, the rest is counted. [watch: a_stranger_keeps_nothing_and_a_flood_is_held_and_counted]
 228. Ten failed sign-ins from one address open one incident and no second one; it ends after 15 quiet minutes. The oldest messages go first, by age and by number. [watch: ten_failed_sign_ins_are_one_fault_that_ends]
 230. The receiver, switched on, takes messages over real UDP and TCP on this machine. [watch: heard_over_udp_and_tcp]
-231. With demo data, messages and two new devices are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
+231. With demo data, messages are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
 232. A real switch, router or firewall points its syslog at the server and its messages show under Device messages. Not tried yet.
 
 ## Lists of addresses, and the security team
@@ -294,3 +294,54 @@ Written before the code. The name in square brackets is the test that holds the 
 236. A list asks only the ports written beside the address, one address after the other. A device that is in the list gets only what was empty. [monitor: a_list_asks_its_own_ports_only_and_fills_what_was_empty]
 237. Whole ranges are refused until an administrator switches them on, on Find devices and for SNMP connections. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once; connect: a_range_is_taken_only_when_it_is_allowed]
 238. For the security team lists each connection with its protocol, port and pace, on the page and as a file, for administrators only. [demo: the_security_team_sees_every_connection]
+
+## Servers
+239. A server tells by Redfish its model, temperatures, fans, power supplies and disks, also an older iLO that keeps its disks elsewhere; one that is off is told. Only pages under /redfish/v1/ of the same address are read, and one refusal stops. [connect: a_server_tells_by_redfish_how_its_parts_are, the_disks_of_an_older_ilo_are_found_and_a_server_that_is_off_is_told, a_page_elsewhere_is_not_asked_and_one_refusal_stops]
+240. A VMware host is read with its machines and stores; the password goes out once and the session is always ended. A full store and a failed power supply open one fault of the host; a machine that is switched off opens none. An account that sees no host is told so. [connect: an_esxi_host_is_read_with_its_machines_and_stores, an_account_that_sees_no_host_is_told_so_and_signs_out]
+241. A real iLO, iDRAC, ESXi host and vCenter are read with an account that only reads. Not tried yet.
+281. A page of parts that fails or may not be read hides these parts only: the server is read, an open fault of them stays, and the page says what was not read. [connect: a_page_of_parts_that_cannot_be_read_hides_neither_the_server_nor_an_open_fault]
+
+## Infrastructure register, deadlines and restore proofs
+242. The importer adds a row, changes it and finds it the same the second time; an empty value keeps what is there. [register: a_row_is_added_once_changed_and_kept_where_the_value_is_empty]
+243. A wrong value or an unknown column is refused, the refusal names the column, and nothing is written. [register: a_refusal_names_the_column_and_writes_nothing]
+244. A removed row stays in the table and comes back without its old values. [register: a_removed_row_stays_in_the_table_and_comes_back_without_its_old_values]
+245. A reference to a row that is not there is a warning until the row is there. [register: a_reference_to_nothing_is_a_warning_until_the_row_is_there]
+246. Rows hang on a device by device code or name and show on the page of the device; one device has one row of a kind. [register: rows_hang_on_devices_by_code_or_name_and_one_device_has_one_row_of_a_kind]
+247. A deadline opens one fault when the number of days set by the administrator is reached, not again each day, and it ends when the date is moved. [register: a_deadline_is_told_once_on_its_day_and_ends_when_the_date_moves]
+248. The number of days written on a row counts before the general one. [register: the_number_of_days_of_a_row_counts_before_the_general_one]
+249. Contract, licence, certificate and UPS battery dates are deadlines with the person who is responsible; a removed device has none. [register: every_kind_of_date_is_a_deadline_with_who_is_responsible]
+250. A reminder set aside by a person, or a removed row, ends the fault. [register: a_reminder_set_aside_or_a_removed_row_ends_the_fault]
+251. A backup is due the set number of days after its newest restore test that worked, after the day in its row, or after it was written down; a newest test that failed makes it due at once; a backup that was removed and comes back has no test. [register: a_backup_is_due_until_a_restore_test_has_worked]
+252. A restore test is written once, kept in its own history, and told to the control that it names. [register: a_restore_test_is_written_once_and_tells_the_control]
+253. A reader sees the register and cannot change it. [register: only_an_operator_may_change]
+282. Mail address and phone of a person are shown from operator up, in lists, files and the search, and never stand in the log. [register: how_to_reach_a_person_is_for_who_works_with_the_register_and_never_in_the_log]
+254. The form adds, changes and removes a row and does not write over a change made meanwhile. [register: the_form_adds_changes_and_removes_and_does_not_write_over_another_change]
+255. A list is searched, sorted with numbers in order, and taken out as CSV. [register: a_list_is_searched_and_sorted_by_numbers]
+256. With demo data every page of the register has something to show in both languages. [register: the_demo_fills_every_page_in_both_languages]
+257. A restore test that worked sets the last test day of the control and adds the evidence once. [risk: a_restore_that_worked_sets_the_day_and_adds_the_evidence_once]
+258. A restore test that did not work is added as evidence and does not move the day. [risk: a_restore_that_did_not_work_is_evidence_and_does_not_move_the_day]
+259. An older proof never moves the day back; an unknown control code changes nothing and stands in the log. [risk: an_older_proof_never_moves_the_day_back_and_an_unknown_code_changes_nothing]
+260. When the evidence is full, old lines of the register make room and what a person wrote stays. [risk: a_full_evidence_drops_old_lines_of_the_register_and_never_what_a_person_wrote]
+
+## On duty, instructions and the change calendar
+
+261. The turn of a rotation passes on at its hour of change; an exception replaces only who is on duty then. [alert: the_turn_passes_on_at_the_hour_of_change_and_an_exception_replaces_one]
+284. Two who change with each other both have duty; who stands in can be replaced too. [alert: two_who_change_with_each_other_both_have_duty_and_who_stands_in_can_be_replaced]
+262. Outside the weekdays and hours, after the last day and with an empty or broken rotation nobody is on duty. [alert: a_gap_and_an_empty_or_broken_rotation_leave_nobody]
+263. The ways of people who are not on duty are quiet; a way of nobody stays as it was. [alert: only_the_person_on_duty_hears_and_a_way_of_nobody_stays_as_it_was]
+264. With nobody on duty, or no way to who is on duty, all of the roster are told and the pages say so. [alert: with_nobody_on_duty_or_no_way_to_the_one_on_duty_the_whole_roster_is_told]
+265. A change of duty in an open fault tells the new one; the end also reaches who was told before; nothing twice. [alert: a_change_of_duty_in_an_open_fault_tells_the_new_one_and_the_end_reaches_both_once]
+283. A fault that the way of who is on duty does not tell (only major, only when everything is down) goes to the roster, and the page says so. [alert: a_fault_that_the_way_of_the_one_on_duty_does_not_tell_goes_to_the_roster]
+266. Taking in a person or exception twice changes nothing; a person with a rotation or way is not removed. [alert: saved_twice_is_once_and_what_is_still_used_is_not_removed]
+267. The calendar file of 90 days names who is on duty. [alert: the_calendar_file_names_who_is_on_duty]
+268. An incident shows the instruction that fits best: device, then trouble, then kind of device. [incidents: the_one_that_fits_best_is_shown]
+269. An instruction saved twice is one; an unclear one is refused. [incidents: saved_twice_is_one_instruction_and_an_unclear_one_is_refused]
+270. Without the second person a plan holds alarms as before; maintenance that was there counts as approved. [base: without_a_second_person_a_plan_holds_as_before]
+271. With it, alarms come until another person approved; then none in the time, and again after it. [base: nothing_is_quiet_before_another_person_approved_it]
+272. Nobody approves their own plan, not even by a direct call of the act. [base: nobody_approves_their_own_plan_not_even_by_a_direct_call]
+273. A new time or other devices ask again; other words do not. [base: a_new_time_or_other_devices_ask_again_other_words_do_not]
+274. A series keeps its answer; an unanswered one asks for its next time; a refused one never comes again. [base: a_series_keeps_its_answer_and_an_unanswered_one_asks_for_its_next_time, a_refused_plan_never_holds_and_never_comes_again]
+275. A plan never approved is called off; an unreadable setting counts as on. [base: a_plan_that_was_never_approved_is_called_off_not_over, an_unreadable_setting_counts_as_on]
+276. The calendar marks what overlaps on a device or on one behind it. [base: what_is_behind_a_device_clashes_with_it]
+277. Every page of every part opens in both languages, with demo data and without any. [demo: every_page_opens]
+278. While ranges are off, a saved connection with a range asks nobody new and a waiting look is refused; outside private networks no range is ever asked. [connect: a_range_that_was_saved_is_not_asked_while_ranges_are_off, a_range_outside_private_networks_is_never_asked; monitor: no_range_is_asked_after_it_was_switched_off]

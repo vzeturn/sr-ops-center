@@ -4,7 +4,7 @@ One dashboard for an IT department: monitoring, incidents and risks on one base,
 It takes the place of two separate dashboards, [kuma-dash](https://github.com/vzeturn/kuma-dash) and
 [grc-dashboard](https://github.com/vzeturn/grc-dashboard). Rust, SQLite, no internet needed.
 
-**There is a release to try.** A run of 24 hours with 500 devices and a real ServiceNow are still to come. [Download](https://github.com/vzeturn/sr-ops-center/releases) · [Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md)
+**There is a release to try.** It ran for 29 hours with 500 made-up devices (an earlier build). Real devices of each maker and a real ServiceNow are still to come. [Download](https://github.com/vzeturn/sr-ops-center/releases) · [Cài đặt](docs/INSTALL.vi.md) · [Installation](docs/INSTALL.md)
 
 ![The six wall pages with example data](docs/pictures/wall.png)
 
@@ -20,7 +20,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Monitoring by ping, by port and by web page, faults grouped by the device in front, availability by month | works |
 | Checks of services: web page with expected status and text, port, DNS name, certificate with the days left; a failed one opens an incident and is alerted | works; proven against stand-ins on this computer |
 | Trends of an hour, a day, a week or a month against the time before, by building, area and device; incidents and risks month by month | works |
-| Devices read with an account that only reads: UniFi, MikroTik, TP-Link Omada, Cisco Meraki, Home Assistant; by SNMP 1, 2c and 3 printers, UPS, storage, switches and the own tables of Cisco, HP, FortiGate, Aruba Instant, Ruckus, Synology, QNAP and APC | works; proven against simulators, not yet on a real device of any maker |
+| Devices read with an account that only reads: UniFi, MikroTik, TP-Link Omada, Cisco Meraki, Home Assistant, servers by iLO and iDRAC (Redfish), VMware hosts with their machines; by SNMP 1, 2c and 3 printers, UPS, storage, switches and the own tables of Cisco, HP, FortiGate, Aruba Instant, Ruckus, Synology, QNAP and APC | works; proven against simulators, not yet on a real device of any maker |
 | Maintenance planned ahead for many devices, a pause for one, an own pace of asking for the few that need it | works |
 | A map of the network that shows where a loss begins and what it takes with it | works |
 | Map of buildings, floors, rooms and racks with the live state of every device in its place, virtual machines in their server, and the way from the whole site to the fault; the same map on a TV, which goes to the place of an alarm by itself and says what to do | works |
@@ -29,6 +29,10 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
 | Ask exactly the addresses of a pasted list and take in the ticked devices; looks through whole ranges are off as installed | new, tried in tests only |
 | Incidents from faults and by hand, four levels with limits, handed to a person, with steps and solutions; a list for Excel by month | works |
+| History of every device: day, week, month and year, with a forecast of when a volume is full or a battery worn | works |
+| Messages that devices send by themselves (syslog), with rules for what becomes an incident | works; proven against simulators |
+| Register of suppliers, contracts, licences and software; tests of restoring with person, day and result; what runs out is told ahead | works |
+| Calendar of changes with approval, rotation of people on duty, and alerts that go to the one on duty | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |
 | Alerts by e-mail, Microsoft Teams, Telegram and webhook, told once and after a wait; each way for its levels and buildings | works |

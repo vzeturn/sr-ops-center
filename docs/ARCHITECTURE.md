@@ -98,8 +98,9 @@ Assumption: 500 devices with 3 checks each, every minute, so 1500 results a minu
 | Overview from the state table | under 1 ms | Measured, query only |
 | Availability of one month, all 1500 checks | 0.8 s | Measured; the report will need a daily table or a cache |
 | Processor for storing | 4 s for a whole day in one piece | Measured; written minute by minute it is more |
-| Memory of both programs | under 200 MB | Estimate; the empty proof program needs 6.2 MB |
-| Processor in all | under 5 percent of one core | Estimate, to be measured in release 1 with 500 simulated devices |
+| Memory of both programs | service 26 MB (at most 32), web 15 MB (at most 17) | Measured: 29 h 45 min, 500 made-up devices, an earlier build of release 1 |
+| Processor | service 1.1 %, web 0.4 % of one core | The same run |
+| Growth of the database | 1.1 MB an hour | The same run |
 | Licences and cloud | 0 | Runs on the present Windows Server |
 
 ## Modules

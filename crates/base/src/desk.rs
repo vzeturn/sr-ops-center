@@ -23,6 +23,8 @@ pub struct Part {
     pub acts: &'static [Act],
     /// What somebody has to do, for the first page.
     pub todo: Option<Share<Vec<Todo>>>,
+    /// The names of the people on duty now; none while nobody is planned at all.
+    pub on_duty: Option<Share<Option<Vec<String>>>>,
     /// Figures of the first page.
     pub figures: Option<Share<Vec<Figure>>>,
     /// How it is with the devices, by their id, for lists of devices.
@@ -44,6 +46,7 @@ impl Part {
         views: &[],
         acts: &[],
         todo: None,
+        on_duty: None,
         figures: None,
         marks: None,
         about: None,
@@ -267,6 +270,17 @@ impl Visit<'_> {
             }
         }
         (all, failed)
+    }
+
+    /// Who is on duty now, with a link to the plan; none while nobody is planned at all.
+    pub fn on_duty(&self) -> Option<Html> {
+        let (on, _) = self.gather(|p| p.on_duty.map(|f| f(self).map(Vec::from_iter)));
+        if on.is_empty() {
+            return None;
+        }
+        let names = on.concat().join(", ");
+        let names = if names.is_empty() { self.lang.pick(("Không có ai", "Nobody")).to_string() } else { names };
+        Some(link("/alert/duty", &names))
     }
 }
 
