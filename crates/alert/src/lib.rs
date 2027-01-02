@@ -1,13 +1,24 @@
 //! Tells people outside of the pages that something is wrong: by mail, Teams, Telegram or a webhook.
 //! First what has to be said is written down, then it is sent, so that nothing is lost while a server does not answer.
 
+mod demo;
 mod desk;
+mod duty;
+mod duty_desk;
+#[cfg(test)]
+mod duty_tests;
 mod say;
 mod send;
 mod snow;
 #[cfg(test)]
 mod tests;
 mod ticket;
+
+pub use demo::pretend;
+pub use duty::{
+    EVERY_DAY, Person, Roster, Rota, State, Swap, days, days_text, give_way, people, remove_person, remove_rota, remove_swap, save_person, save_rota,
+    save_swap, spans, who,
+};
 
 use base::{
     DAY, Lang, MINUTE, Module, Result, SECOND, db,
@@ -24,7 +35,7 @@ use ticket::*;
 pub const MODULE: Module = Module {
     id: "alert",
     name: ("Cảnh báo", "Alerts"),
-    migrations: &[TABLES, TICKETS, OWN, SAID, UNTIL_TAKEN, NEWS],
+    migrations: &[TABLES, TICKETS, OWN, SAID, UNTIL_TAKEN, NEWS, duty::TABLES],
     wall: None,
     jobs: &[
         Job { name: "alert.read", every: 5 * SECOND, work: Work::Short(read) },
@@ -285,6 +296,7 @@ fn ask(db: &Connection, e: &Event) -> Result<()> {
                 sites: Vec::new(),
                 untaken: false,
                 again: 0,
+                person: None,
             })
         })
         .optional()?;
@@ -388,6 +400,8 @@ struct Way {
     sites: Vec<i64>,
     untaken: bool,
     again: i64,
+    /// Whose way it is. Such a way is used while that person is on duty.
+    person: Option<i64>,
 }
 
 impl Way {
@@ -399,10 +413,15 @@ impl Way {
             ONLY_ALL => f.everything,
             _ => false,
         };
+        grave && self.here(f, place)
+    }
+
+    /// Whether the buildings of this way have to do with the fault.
+    fn here(&self, f: &Fault, place: &HashMap<i64, i64>) -> bool {
         // A device that is no longer known belongs to nobody, so everybody hears of it.
         // The same for a fault with words of its own that is linked to no device.
         let nobodys = f.said.is_some() && f.assets.is_empty();
-        grave && (self.sites.is_empty() || f.everything || nobodys || f.assets.iter().any(|a| place.get(a).is_none_or(|s| self.sites.contains(s))))
+        self.sites.is_empty() || f.everything || nobodys || f.assets.iter().any(|a| place.get(a).is_none_or(|s| self.sites.contains(s)))
     }
 }
 
@@ -445,7 +464,9 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
     let wait = db::setting_or(db, WAIT.0, WAIT.1)?;
     let known: Vec<i64> = db.prepare_cached("SELECT id FROM base_site")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let ways: Vec<Way> = db
-        .prepare_cached("SELECT id,lang,only_major,names,since,kind=?1,NOT active,wait,sites,untaken,again FROM alert_way WHERE active OR kind=?1 ORDER BY id")?
+        .prepare_cached(
+            "SELECT id,lang,only_major,names,since,kind=?1,NOT active,wait,sites,untaken,again,person FROM alert_way WHERE active OR kind=?1 ORDER BY id",
+        )?
         .query_map([SNOW], |r| {
             let sites: String = r.get(8)?;
             let mut sites: Vec<i64> = serde_json::from_str(&sites).unwrap_or_default();
@@ -463,6 +484,7 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
                 sites,
                 untaken: r.get(9)?,
                 again: r.get(10)?,
+                person: r.get(11)?,
             })
         })?
         .collect::<Result<_, _>>()?;
@@ -473,9 +495,27 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?
     };
+    let (on, roster) = if ways.iter().any(|w| w.person.is_some()) {
+        let roster = duty::Roster::load(db)?;
+        (duty::who(&roster, now), roster.people())
+    } else {
+        Default::default()
+    };
+    // For each fault: whose own ways are used for it.
+    let theirs: Vec<Vec<i64>> = faults
+        .iter()
+        .map(|f| {
+            let reach: Vec<i64> = ways.iter().filter(|w| !w.off && w.least != NEVER && w.here(f, &place)).filter_map(|w| w.person).collect();
+            duty::told(&on, &roster, &reach)
+        })
+        .collect();
     for w in &ways {
         let wait = w.wait.unwrap_or(wait) * MINUTE;
-        for f in &faults {
+        for (f, theirs) in faults.iter().zip(&theirs) {
+            // Who is off duty hears nothing more of an open fault, but its end if they heard that it began.
+            if f.ended.is_none() && w.person.is_some_and(|p| !theirs.contains(&p)) {
+                continue;
+            }
             let (had, at, times, heard): (i64, i64, i64, i64) = db
                 .prepare_cached("SELECT stage,at,times,news FROM alert_told WHERE way=?1 AND ref=?2")?
                 .query_row(params![w.id, f.key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))

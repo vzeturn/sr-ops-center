@@ -1,6 +1,6 @@
 //! The working pages: the list, one incident with its story, and what a person does about it.
 
-use crate::{BY_HAND, HIGH, LIMITS, LOW_KINDS, LOWEST, NORMAL, URGENT, has_owner, limits, parse_limits, stored, take, tell};
+use crate::{BY_HAND, HIGH, LIMITS, LOW_KINDS, LOWEST, NORMAL, URGENT, guide, has_owner, limits, parse_limits, stored, take, tell};
 use base::{
     DAY, HOUR, Result, db,
     desk::*,
@@ -21,6 +21,8 @@ pub const DESK: Part = Part {
         View { path: "new", menu: None, need: Role::Operator, build: new },
         View { path: "months", menu: None, need: Role::Reader, build: months },
         View { path: "export", menu: None, need: Role::Reader, build: export },
+        View { path: "guides", menu: Some(("Hướng dẫn", "Instructions")), need: Role::Reader, build: guide::list },
+        View { path: "guide", menu: None, need: Role::Admin, build: guide::edit },
     ],
     acts: &[
         Act { path: "take", need: Role::Operator, run: take_it },
@@ -32,6 +34,8 @@ pub const DESK: Part = Part {
         Act { path: "open", need: Role::Operator, run: open },
         Act { path: "close", need: Role::Operator, run: close },
         Act { path: "solution", need: Role::Operator, run: solution },
+        Act { path: "guide-save", need: Role::Admin, run: guide::save },
+        Act { path: "guide-remove", need: Role::Admin, run: guide::remove },
     ],
     todo: Some(todo),
     figures: Some(figures),
@@ -562,6 +566,9 @@ fn case(v: &Visit) -> Result<Answer> {
         }
     };
     fact(say!(v, "Người nhận", "Taken by"), taken);
+    if let Some(on) = v.on_duty() {
+        fact(say!(v, "Đang trực", "On duty now"), on);
+    }
     if !k.ticket.is_empty() {
         fact(say!(v, "Phiếu của tuyến trên", "Ticket of the next level"), ticket_html(v, &k));
     } else if k.ticket_asked && tickets(v)? {
@@ -569,6 +576,7 @@ fn case(v: &Visit) -> Result<Answer> {
     }
 
     let mut left = card(&say!(v, "Diễn biến", "Story"), html!("<ul class=\"log\">{}</ul>", story(v, &k)?));
+    left = html!("{}{}", guide::fitting(v, k.id, &k.key())?, left);
     if !k.solution.is_empty() {
         left.push(card(&say!(v, "Cách khắc phục", "Solution"), html!("<p class=\"said\">{}</p>", k.solution)));
     }

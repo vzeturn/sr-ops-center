@@ -96,6 +96,13 @@ pub fn fill(c: &mut Connection, t: i64) -> Result<()> {
         params![began, began + 2 * HOUR, NETWORK, t],
     )?;
     tx.execute("INSERT INTO base_work_asset(work,asset) SELECT last_insert_rowid(),id FROM base_asset WHERE name LIKE 'SW-_4'", [])?;
+    // One that still waits for a second person, so that the calendar shows both.
+    tx.execute(
+        "INSERT INTO base_work(title,began,until,by,made,why,doer,risk,back,ok,changed_by)
+         VALUES('Replace the power supply of a switch',?1,?2,?3,?4,'It is old','Network team','About ten minutes without network','Put the old one back',0,?3)",
+        params![began + DAY, began + DAY + HOUR, NETWORK, t],
+    )?;
+    tx.execute("INSERT INTO base_work_asset(work,asset) SELECT last_insert_rowid(),id FROM base_asset WHERE name LIKE 'SW-_3'", [])?;
     Ok(tx.commit()?)
 }
 

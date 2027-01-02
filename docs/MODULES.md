@@ -33,6 +33,7 @@ A wall page never carries the name, the address or an account of a device, the t
 - A view answers with a page, a file, another address, "not there" or JSON for a script of its page; an act may answer with JSON too (`crates/plan`). The view with the path `""` is `/<id>`.
 - An act runs in one transaction: with an error nothing of it stays. A refusal for the person is `refuse(vi, en)`.
 - `todo`, `figures`, `marks`, `about` and `search` are its share of the overview, of the list of devices, of the page of a device and of the search.
+- `on_duty` names who is on duty now (`crates/alert`); the overview and the page of an incident get it through `Visit::on_duty()`.
 - `settings` stand on the common page of settings, each with its check.
 - Every change writes `db::audit` with who, what, on what and the old and the new value.
 - HTML is made with `html!`: everything put in is escaped. No style and no script in a page.

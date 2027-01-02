@@ -1,7 +1,7 @@
 //! The pages where an administrator says who is told, and sees whether it works.
 
 use crate::{
-    EVERY, NEVER, ON, ONLY_ALL, ONLY_MAJOR, PROXY, SITE, SNOW, TIMES, WAIT, open, queue,
+    EVERY, NEVER, ON, ONLY_ALL, ONLY_MAJOR, PROXY, SITE, SNOW, TIMES, WAIT, duty_desk, open, queue,
     send::{Config, KINDS, Kind, Text, check, kind, names},
     snow::{NO_MARK, NOT_KNOWN},
     ticket::{forget_tickets, newest_kept, turn},
@@ -30,14 +30,25 @@ pub const DESK: Part = Part {
         View { path: "ways", menu: Some(("Cảnh báo", "Alerts")), need: Role::Admin, build: ways },
         View { path: "new", menu: None, need: Role::Admin, build: new },
         View { path: "way", menu: None, need: Role::Admin, build: way },
+        View { path: "duty", menu: Some(("Trực", "On duty")), need: Role::Reader, build: duty_desk::duty_page },
+        View { path: "duty-person", menu: None, need: Role::Admin, build: duty_desk::person_page },
+        View { path: "duty-rota", menu: None, need: Role::Admin, build: duty_desk::rota_page },
+        View { path: "duty-file", menu: None, need: Role::Reader, build: duty_desk::file },
     ],
     acts: &[
         Act { path: "save", need: Role::Admin, run: save },
         Act { path: "test", need: Role::Admin, run: test },
         Act { path: "switch", need: Role::Admin, run: switch },
         Act { path: "remove", need: Role::Admin, run: remove },
+        Act { path: "duty-person", need: Role::Admin, run: duty_desk::save_person },
+        Act { path: "duty-person-remove", need: Role::Admin, run: duty_desk::remove_person },
+        Act { path: "duty-rota", need: Role::Admin, run: duty_desk::save_rota },
+        Act { path: "duty-rota-remove", need: Role::Admin, run: duty_desk::remove_rota },
+        Act { path: "duty-swap", need: Role::Operator, run: duty_desk::save_swap },
+        Act { path: "duty-swap-remove", need: Role::Operator, run: duty_desk::remove_swap },
     ],
-    todo: Some(todo),
+    todo: Some(todos),
+    on_duty: Some(duty_desk::now_on),
     facts: Some(facts),
     settings: &[
         Setting {
@@ -91,12 +102,14 @@ struct Row {
     untaken: bool,
     /// Minutes after which it is said again. 0: never.
     again: i64,
+    /// Used only while this person is on duty.
+    person: Option<i64>,
     active: bool,
     /// Why the tickets could not be read at last.
     unread: Option<String>,
 }
 
-const WAY: &str = "SELECT id,kind,name,lang,shown,config,only_major,names,active,unread,wait,sites,untaken,again FROM alert_way";
+const WAY: &str = "SELECT id,kind,name,lang,shown,config,only_major,names,active,unread,wait,sites,untaken,again,person FROM alert_way";
 
 fn one(r: &base::rusqlite::Row) -> base::rusqlite::Result<Row> {
     Ok(Row {
@@ -114,6 +127,7 @@ fn one(r: &base::rusqlite::Row) -> base::rusqlite::Result<Row> {
         sites: base::serde_json::from_str(&r.get::<_, String>(11)?).unwrap_or_default(),
         untaken: r.get(12)?,
         again: r.get(13)?,
+        person: r.get(14)?,
     })
 }
 
@@ -200,6 +214,12 @@ fn reason(v: &Visit, why: &str) -> String {
     }
 }
 
+fn todos(v: &Visit) -> Result<Vec<Todo>> {
+    let mut out = duty_desk::todo(v)?;
+    out.extend(todo(v)?);
+    Ok(out)
+}
+
 fn todo(v: &Visit) -> Result<Vec<Todo>> {
     if !v.may(Role::Admin) {
         return Ok(Vec::new());
@@ -269,6 +289,7 @@ fn sites(v: &Visit, chosen: &[i64]) -> Result<Vec<(i64, String)>> {
 
 fn ways(v: &Visit) -> Result<Answer> {
     let mut rows = Vec::new();
+    let people = crate::duty::people(v.db)?;
     for w in all(v)? {
         let (mark, why) = state(v, &w)?;
         let what = match w.least {
@@ -286,6 +307,10 @@ fn ways(v: &Visit) -> Result<Answer> {
         }
         if let n @ 1.. = w.again {
             less.push(say!(v, "nhắc lại mỗi {n} phút", "again every {n} min"));
+        }
+        if let Some(p) = people.iter().find(|p| Some(p.id) == w.person) {
+            let name = &p.name;
+            less.push(say!(v, "khi {name} trực", "while {name} is on duty"));
         }
         rows.push(row(&[
             two(link(&format!("/alert/way/{}", w.id), &w.name), &kind_name(v, &w.kind)),
@@ -486,6 +511,13 @@ fn edit(v: &Visit, k: &Kind, w: Option<&Row>) -> Result<Html> {
             ),
         ));
     }
+    let people = crate::duty::people(v.db)?;
+    if k.id != SNOW && !people.is_empty() {
+        let nobody = say!(v, "Không của riêng ai: lúc nào cũng dùng", "Nobody's own: always used");
+        let all = std::iter::once((String::new(), nobody.as_str())).chain(people.iter().map(|p| (p.id.to_string(), p.name.as_str())));
+        let now = w.and_then(|w| w.person).map_or_else(String::new, |p| p.to_string());
+        about.push(choice("person", &say!(v, "Kênh riêng của ai (chỉ dùng khi người đó trực)", "Whose own way (used only while on duty)"), &now, all));
+    }
     let there = sites(v, w.map_or(&[], |w| &w.sites))?;
     if there.len() > 1 {
         let on = |id: &i64| w.is_some_and(|w| w.sites.contains(id));
@@ -656,6 +688,14 @@ fn save(v: &Visit) -> Result<Done> {
             id
         }
     };
+    let person = match v.sent.get("person") {
+        _ if k.id == SNOW => None,
+        "" => None,
+        id => Some(id.parse().map_err(|_| refuse("Không còn người này.", "This person is gone."))?),
+    };
+    if person != old.as_ref().and_then(|w| w.person) {
+        crate::duty::give_way(v.db, v.now, &v.who.name, name, person)?;
+    }
     offer(v)?;
     db::audit(v.db, v.now, &v.who.name, if old.is_some() { "alert.change" } else { "alert.add" }, &format!("alert:{id}"), name)?;
     Ok(Done::Go(format!("/alert/way/{id}")))
