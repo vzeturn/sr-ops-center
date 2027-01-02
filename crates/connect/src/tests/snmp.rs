@@ -1,7 +1,10 @@
 //! A printer that answers by SNMP as RFC 3805 says, and a device of version 3 that refuses everybody.
 
 use super::{act, one, page, round, visit};
-use crate::MODULE;
+use crate::{
+    MODULE,
+    make::snmp::{allowed, targets},
+};
 use base::{MINUTE, db::for_test, rusqlite::Connection};
 use std::{
     collections::BTreeMap,
