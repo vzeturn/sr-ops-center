@@ -1,9 +1,8 @@
 # SR Ops Center beside leading network and security operations products
 
-Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 34 are there (8 tried only against simulators or demo data), 2 better, 20 missing.
+Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 35 are there (8 tried only against simulators or demo data), 2 better, 19 missing.
 Gap 1: security operations - no Windows events or CVE match; syslog and its rules are tried only with a simulator.
-Gap 2: on call - no schedules and rotations: who is on duty this week is not known to the program.
-Gap 3: network depth - no copies of device configurations, no SNMP traps.
+Gap 2: network depth - no copies of device configurations, no SNMP traps.
 Better: a whole area that goes silent is one fault before any dependency is entered, and a TV address shows the state without addresses, and without device names where you choose so.
 
 Notes: "Leaders" lists only what a maker's page, opened for this comparison, says; no entry means no claim. Order letters are steps of the plan: a editor and device list; b discovery, LLDP/CDP; c one cause, maintenance, on call, acknowledge; d do-now card; e history, forecasts; f configuration copies; g syslog, Windows events, unknown devices, CVE, cases, ATT&CK; h SSO, MFA, roles, action log, reports; "-" outside the plan or nothing to do. LogicMonitor documentation and the Auvik help centre could not be opened, so LogicMonitor is not compared and Auvik rests on one public product page.
@@ -49,7 +48,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | No alarm from one lost answer; slow state after usual value | Zabbix: limit held over a time window [ztrig] | have | crates/monitor/src/fault.rs, engine.rs; TEST-CASES 1, 8 | high | c | - |
 | Parent/child suppression | PRTG dependencies [pdep] | have | fault.rs: device and those behind it are one fault | high | c | - |
 | One fault for a whole area even when no dependency was entered | PRTG documents dependencies on a parent sensor [pdep] | better | fault.rs; TEST-CASES 4: area without entered order is one fault, so it works before anyone models it | high | c | - |
-| Maintenance windows, pause | Zabbix [zmaint] | have | crates/base/src/work.rs: planned ahead for many devices | high | c | - |
+| Maintenance windows, pause | Zabbix [zmaint] | have | crates/base/src/work.rs: planned ahead for many devices; calendar, and with "base.work-second" a second person approves | high | c | - |
 | Repeating maintenance (daily, weekly, monthly) | Zabbix [zmaint] | have | crates/base/src/work.rs: daily, weekly, monthly | middle | c | - |
 | Alarms from what is read on a device (toner, CPU, supply) | PRTG [pnot] | have (simulator) | crates/connect/src/worry.rs: one fault for each device that needs somebody; no limits set by the user yet | high | c | - |
 | SNMP traps received | Zabbix [ztrap] | missing | talk.rs only reads | middle | g | M |
@@ -61,7 +60,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Notify by mail, Teams, Telegram, webhook, per level and building | PRTG [pnot] | have | crates/alert/src/send.rs, lib.rs | high | c | - |
 | Acknowledge an incident with who and when; pass on, notes | SolarWinds [swack]; PRTG [palarm] | have | crates/incidents/src/lib.rs take(), desk.rs | high | c | - |
 | Timed escalation and repeat until acknowledged | SolarWinds [swesc]; Zabbix [zesc]; Datadog [ddon] | have | crates/alert/src/lib.rs decide(): a way that waits and tells only what nobody has taken, and tells again until then | high | c | - |
-| On-call schedules and rotations | Datadog [ddon] | missing | no schedule table | high | c | M |
+| On-call schedules and rotations | Datadog [ddon] | have | crates/alert/src/duty.rs: rotations, exceptions, nobody reachable tells all; iCalendar file | high | c | - |
 | Tickets in ServiceNow | - | have (simulator) | crates/alert/src/snow.rs; stand-in only | middle | c | S |
 
 ## Do-now help

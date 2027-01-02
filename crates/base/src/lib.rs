@@ -23,7 +23,7 @@ mod traffic;
 pub mod user;
 pub mod wall;
 pub mod web;
-mod work;
+pub mod work;
 
 pub use anyhow::{Error, Result, anyhow, bail};
 pub use desk::refuse;

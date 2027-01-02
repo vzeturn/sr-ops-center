@@ -320,3 +320,22 @@ Written before the code. The name in square brackets is the test that holds the 
 258. A restore test that did not work is added as evidence and does not move the day. [risk: a_restore_that_did_not_work_is_evidence_and_does_not_move_the_day]
 259. An older proof never moves the day back, and an unknown control code changes nothing. [risk: an_older_proof_never_moves_the_day_back_and_an_unknown_code_changes_nothing]
 260. When the evidence is full, old lines of the register make room and what a person wrote stays. [risk: a_full_evidence_drops_old_lines_of_the_register_and_never_what_a_person_wrote]
+
+## On duty, instructions and the change calendar
+
+261. The turn of a rotation passes on at its hour of change; an exception replaces only who is on duty then. [alert: the_turn_passes_on_at_the_hour_of_change_and_an_exception_replaces_one]
+262. Outside the weekdays and hours, after the last day and with an empty or broken rotation nobody is on duty. [alert: a_gap_and_an_empty_or_broken_rotation_leave_nobody]
+263. The ways of people who are not on duty are quiet; a way of nobody stays as it was. [alert: only_the_person_on_duty_hears_and_a_way_of_nobody_stays_as_it_was]
+264. With nobody on duty, or no way to who is on duty, all of the roster are told and the pages say so. [alert: with_nobody_on_duty_or_no_way_to_the_one_on_duty_the_whole_roster_is_told]
+265. A change of duty in an open fault tells the new one; the end also reaches who was told before; nothing twice. [alert: a_change_of_duty_in_an_open_fault_tells_the_new_one_and_the_end_reaches_both_once]
+266. Taking in a person or exception twice changes nothing; a person with a rotation or way is not removed. [alert: saved_twice_is_once_and_what_is_still_used_is_not_removed]
+267. The calendar file of 90 days names who is on duty. [alert: the_calendar_file_names_who_is_on_duty]
+268. An incident shows the instruction that fits best: device, then trouble, then kind of device. [incidents: the_one_that_fits_best_is_shown]
+269. An instruction saved twice is one; an unclear one is refused. [incidents: saved_twice_is_one_instruction_and_an_unclear_one_is_refused]
+270. Without the second person a plan holds alarms as before; maintenance that was there counts as approved. [base: without_a_second_person_a_plan_holds_as_before]
+271. With it, alarms come until another person approved; then none in the time, and again after it. [base: nothing_is_quiet_before_another_person_approved_it]
+272. Nobody approves their own plan, not even by a direct call of the act. [base: nobody_approves_their_own_plan_not_even_by_a_direct_call]
+273. A new time or other devices ask again; other words do not. [base: a_new_time_or_other_devices_ask_again_other_words_do_not]
+274. A series keeps its answer; an unanswered one asks for its next time; a refused one never comes again. [base: a_series_keeps_its_answer_and_an_unanswered_one_asks_for_its_next_time, a_refused_plan_never_holds_and_never_comes_again]
+275. A plan never approved is called off; an unreadable setting counts as on. [base: a_plan_that_was_never_approved_is_called_off_not_over, an_unreadable_setting_counts_as_on]
+276. The calendar marks what overlaps on a device or on one behind it. [base: what_is_behind_a_device_clashes_with_it]

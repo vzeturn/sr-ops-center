@@ -48,6 +48,8 @@ impl Show {
         fill::fill(&mut db, at)?;
         ::watch::pretend(&mut db, at)?;
         register::pretend(&mut db, at)?;
+        alert::pretend(&mut db, at)?;
+        incidents::pretend(&mut db, at)?;
         let play = Play::start(&db, at)?;
         let mut show = Show { db, name, began: at, play, slow: at };
         show.step(at)?;

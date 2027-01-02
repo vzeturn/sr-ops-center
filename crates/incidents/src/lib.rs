@@ -2,10 +2,12 @@
 
 mod card;
 mod desk;
+mod guide;
 mod old;
 mod pages;
 
 pub use card::{Card, card, last_end, open};
+pub use guide::{Guide, best, pretend, save_guide};
 pub use pages::steps;
 
 use base::{
@@ -20,7 +22,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "incidents",
     name: ("Sự cố", "Incidents"),
-    migrations: &[TABLES, STORY, TICKET, LOW, SAID],
+    migrations: &[TABLES, STORY, TICKET, LOW, SAID, guide::TABLES],
     wall: Some(Part {
         pages: &[Page { id: "response", name: pages::NAME, usual: true, build: pages::response }],
         script: include_str!("../static/wall.js"),
