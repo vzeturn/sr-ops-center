@@ -1,19 +1,17 @@
 **Everything that release 1 is meant to do is in it. It stays a release to try until what stands under "not tried yet" is done.**
 
 ## What it does
-One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, planned maintenance, a map of the network, trends, incidents with four levels, risk register with Excel, device connections with accounts that only read, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, a page for auditors, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
+One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, planned maintenance, a map of the network, trends, incidents with four levels, risk register with Excel, a register of suppliers and contracts, people on duty, history with forecast, messages of devices (syslog), device connections with accounts that only read, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, a page for auditors, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
 
 ## New in this version
-- **Device connections**: an account that only reads, typed once in the page and stored encrypted, shows more than whether a device answers. After one refused sign-in the connection stops and asks a person.
-- UniFi, MikroTik, TP-Link Omada, Cisco Meraki: access points, switches, gateways, Wi-Fi clients, ports, internet lines
-- SNMP 1, 2c and 3: printers (toner, paper, faults, page counts), UPS (battery, load, minutes left), storage and servers (volumes, processor, memory), switch ports
-- What makers say in their own SNMP tables: Cisco, HP, FortiGate, Aruba Instant, Ruckus, Synology, QNAP, APC
-- Pages for network and Wi-Fi, and for printers, UPS and other devices; what needs a person stands on the overview
+- **Servers and VMware**: iLO, iDRAC and ESXi read with an account that only reads; virtual machines shown in their host
+- **Register**: suppliers, contracts, licences and software with their end days, tests of restoring with person, day and result; what runs out is told as many days ahead as an administrator chooses
+- **On duty**: a rotation with changes of turn; an alert goes to the person on duty. Changes are planned in a calendar, with the approval of a second person where that is asked for, and raise no alert while they run
 
 ## What was not tried yet
-- Device connections on real devices: every maker was tried against a simulator only
-- A run of 24 hours with 500 devices
+- Device connections on real devices: every maker was tried against a simulator or with sample answers only
 - A real ServiceNow, and Windows Server 2016 and 2019
+- A run of 24 hours with exactly this version; an earlier build ran for 29 hours with 500 made-up devices
 
 ## Before you install
 - Windows Server 2022 or 2025, 64 bit, with IIS. No internet needed on the server.
