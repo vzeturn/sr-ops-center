@@ -8,6 +8,7 @@ use crate::{
 use base::{
     Lang, Result, Value, asset,
     desk::{Answer, Hit, Line, Look, Mark, Page, Visit, card, link, link_button, moment, plain, row, table, two},
+    html,
     html::Html,
     rusqlite::{self, OptionalExtension},
     say, serde_json, text,
