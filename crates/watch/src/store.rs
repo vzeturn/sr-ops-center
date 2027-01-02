@@ -129,7 +129,6 @@ pub fn tick(db: &mut Connection, now: i64) -> Result<()> {
             tx.execute("DELETE FROM watch_open WHERE id=?1", [id])?;
         }
     }
-    crate::seen::settle(&tx, now)?;
     tx.execute("DELETE FROM watch_hit WHERE at<?1", [now - HOUR])?;
     tx.execute("DELETE FROM watch_hit WHERE rowid<=(SELECT max(rowid) FROM watch_hit)-?1", [MOST_HITS])?;
     tx.commit()?;

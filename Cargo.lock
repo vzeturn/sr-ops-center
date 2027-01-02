@@ -2493,7 +2493,6 @@ dependencies = [
  "base",
  "connect",
  "incidents",
- "monitor",
  "tokio",
 ]
 

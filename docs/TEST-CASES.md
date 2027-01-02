@@ -284,15 +284,13 @@ Written before the code. The name in square brackets is the test that holds the 
 226. Messages of RFC 5424 and RFC 3164 are read; control characters are taken out; broken bytes and too long messages do no harm, over TCP cut by lines or by length. [watch: both_formats_are_read_and_broken_bytes_are_harmless]
 227. A sender that is not in the device list keeps nothing and is counted by address; 50 messages a second from one sender and 500 in all are the most, the rest is counted. [watch: a_stranger_keeps_nothing_and_a_flood_is_held_and_counted]
 228. Ten failed sign-ins from one address open one incident and no second one; it ends after 15 quiet minutes. The oldest messages go first, by age and by number. [watch: ten_failed_sign_ins_are_one_fault_that_ends]
-229. A listed device is never new; the new ones of a round open one low incident, which ends when each is registered or left. [watch: a_known_device_is_never_new_and_new_ones_share_one_low_fault]
 230. The receiver, switched on, takes messages over real UDP and TCP on this machine. [watch: heard_over_udp_and_tcp]
 231. With demo data, messages and two new devices are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
 232. A real switch, router or firewall points its syslog at the server and its messages show under Device messages. Not tried yet.
-233. The hourly look in a real range finds an unknown device. Not tried yet.
 
 ## Lists of addresses, and the security team
 234. An access point is lost, then five more: the fault says how many are lost with the new ones first, and one new alert goes out. [connect: access_points_that_are_lost_later_are_told_with_their_number]
 235. A list of addresses holds one address on each line, with its ports and its name; a range, a public address, a wrong port or more than ten ports is refused with the number of the line. [monitor: a_list_holds_single_addresses_with_their_ports_and_names]
 236. A list asks only the ports written beside the address, one address after the other. A device that is in the list gets only what was empty. [monitor: a_list_asks_its_own_ports_only_and_fills_what_was_empty]
-237. Whole ranges are refused until an administrator switches them on, on Find devices, for SNMP connections and for the hourly look. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once; connect: a_range_is_taken_only_when_it_is_allowed; watch: the_hourly_look_needs_both_switches]
+237. Whole ranges are refused until an administrator switches them on, on Find devices and for SNMP connections. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once; connect: a_range_is_taken_only_when_it_is_allowed]
 238. For the security team lists each connection with its protocol, port and pace, on the page and as a file, for administrators only. [demo: the_security_team_sees_every_connection]

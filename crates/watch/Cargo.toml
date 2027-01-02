@@ -6,7 +6,6 @@ publish.workspace = true
 
 [dependencies]
 base.workspace = true
-monitor.workspace = true
 tokio = { workspace = true, features = ["io-util"] }
 
 [dev-dependencies]

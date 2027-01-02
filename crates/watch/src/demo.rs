@@ -1,10 +1,9 @@
-//! Made-up messages and two new devices for the demonstration. Nothing here speaks on the network.
+//! Made-up messages for the demonstration. Nothing here speaks on the network.
 
 use crate::{parse, store};
 use base::{MINUTE, Result, asset::Park, park, rusqlite::Connection};
-use std::net::Ipv4Addr;
 
-/// The demonstration's devices say a few things, and two strangers are seen.
+/// The demonstration's devices say a few things.
 pub fn pretend(db: &mut Connection, now: i64) -> Result<()> {
     const SAID: &[(i64, &str)] = &[
         (190, "<189>41: %SYS-5-CONFIG_I: Configured from console by admin on vty0 (192.0.2.50)"),
@@ -28,12 +27,5 @@ pub fn pretend(db: &mut Connection, now: i64) -> Result<()> {
             Some(store::Heard { at: now - ago * MINUTE, ip: ip.clone(), asset: *asset, message: parse::read(text.as_bytes())? })
         })
         .collect();
-    store::write(db, &heard)?;
-    let found = |last: u8, name: &str, ports: Vec<u16>| monitor::Present {
-        ip: Ipv4Addr::new(198, 51, 100, last),
-        name: name.into(),
-        kind: monitor::guess(&ports),
-        ports,
-    };
-    crate::seen::keep(db, now - 20 * MINUTE, &[found(31, "android-4f2a", vec![]), found(32, "", vec![80, 554])], &[])
+    store::write(db, &heard)
 }

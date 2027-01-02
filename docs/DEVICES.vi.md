@@ -23,7 +23,7 @@ Sau đó kéo thiết bị từ **Not on the map** vào đúng chỗ trên tần
 |---|---|---|---|
 | Switch, router, tường lửa | Người dùng SNMP 3 chỉ đọc, mức authPriv. Không có bản 3: community chỉ đọc, không dùng "public", chỉ cho máy chủ này hỏi | **SNMP 3** hoặc **SNMP 2c / 1**. MikroTik dùng RouterOS 7: **MikroTik** | Từng cổng và tốc độ, CPU, bộ nhớ, model, firmware |
 | Wi-Fi có bộ điều khiển | Tài khoản chỉ xem trên bộ điều khiển và API key của nó. Một tài khoản cho tất cả AP | **UniFi Network**, **TP-Link Omada**, **Cisco Meraki**. Aruba Instant và Ruckus: **SNMP** | Trạng thái từng AP, số máy đang dùng, model, firmware |
-| Máy in mạng | SNMP chỉ đọc, bật trong trang web của máy in | **SNMP 3** hoặc **SNMP 2c / 1**; một kết nối nhận nhiều địa chỉ, ví dụ `192.0.2.40-60` | Mực, trống, giấy, số trang, lỗi |
+| Máy in mạng | SNMP chỉ đọc, bật trong trang web của máy in | **SNMP 3** hoặc **SNMP 2c / 1**; một kết nối nhận nhiều địa chỉ, ví dụ `192.0.2.40, 192.0.2.41` | Mực, trống, giấy, số trang, lỗi |
 | UPS | SNMP chỉ đọc, bật trong card mạng của UPS | **SNMP 3** hoặc **SNMP 2c / 1** | Pin, tải, số phút còn lại, đang chạy bằng pin |
 | NAS | SNMP chỉ đọc, bật trong bảng điều khiển của NAS | **SNMP 3** hoặc **SNMP 2c / 1** | Dung lượng từng ổ, CPU, bộ nhớ |
 | Máy chủ | Dịch vụ SNMP chỉ đọc | **SNMP 3** hoặc **SNMP 2c / 1** | CPU, bộ nhớ, dung lượng từng ổ |
