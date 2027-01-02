@@ -301,6 +301,38 @@ mod tests {
     }
 
     #[test]
+    fn a_device_without_sign_in_has_its_whole_ping_part_and_no_empty_place() {
+        use base::{
+            Ctx, Lang,
+            desk::{Answer, Fields, Visit},
+            user::{Role, Way, Who},
+        };
+        let folder = std::env::temp_dir().join(format!("sr-ops-demo-ping-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let t = 1_800_000_000_000;
+        let mut show = Show::begin(&folder, t).unwrap();
+        show.step(t + SECOND).unwrap();
+        show.db.execute_batch("DELETE FROM connect_thing; DELETE FROM connect_link;").unwrap();
+        let id: i64 = show.db.query_row("SELECT min(id) FROM base_asset WHERE removed IS NULL", [], |r| r.get(0)).unwrap();
+        let (who, sent) = (Who { name: "reader".into(), role: Role::Reader, way: Way::Setup }, Fields(vec![]));
+        let modules: Vec<&Module> = MODULES.iter().collect();
+        let c = Ctx { db: &show.db, now: t + 2 * SECOND, lang: Lang::En };
+        let v =
+            Visit { c, who: &who, me: None, id: Some(id), sent: &sent, found: &Ok(None), site: "", demo: demo::Demo::Off, modules: &modules, every: &MODULES };
+        let view = base::web::base_part().views.iter().find(|a| a.path == "device").unwrap();
+        let Answer::Page(page) = (view.build)(&v).unwrap() else { panic!("no page") };
+        let html = page.body.text().to_string();
+        for part in ["Responds in", "of 30 days", "/monitor/device/", "192.0.2."] {
+            assert!(html.contains(part), "{part}");
+        }
+        for empty in ["<td></td>", "<dd></dd>", "<section class=\"card\"></section>", "<tbody></tbody>", "</h2></section>"] {
+            assert!(!html.contains(empty), "{empty}");
+        }
+        drop(show);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn the_security_team_sees_every_connection() {
         use base::{
             Ctx, Lang,
