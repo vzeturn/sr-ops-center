@@ -4,6 +4,7 @@ mod hass;
 mod makers;
 mod meraki;
 mod omada;
+mod servers;
 mod snmp;
 mod worry;
 
@@ -76,15 +77,18 @@ impl Device {
                         continue;
                     }
                     let ask = String::from_utf8(had.drain(..end + 4 + more).collect()).unwrap();
-                    let path = ask.split(' ').nth(1).unwrap().to_string();
+                    // Where every question goes to one place, the letter says what it is.
+                    let path = ask.split(' ').nth(1).unwrap();
+                    let path = if path == "/sdk" { ask.split_once("\r\n\r\n").unwrap().1 } else { path }.to_string();
                     heard.lock().unwrap().push(ask);
                     let (status, body) = says.lock().unwrap()(&path);
                     // The text "cut" promises more than it brings, and then the device hangs up.
                     let cut = body == "cut";
-                    let body = body.to_string();
+                    let body = body.as_str().filter(|t| t.starts_with("<?xml")).map_or_else(|| body.to_string(), str::to_string);
                     let more = goes_on.lock().unwrap().take_if(|(at, _)| path.contains(*at));
                     let more =
                         more.map(|(_, to)| format!("link: <https://else.example/>; rel=first, <https://else.example{to}>; rel=next\r\n")).unwrap_or_default();
+                    let more = if body.contains("LoginResponse") { "set-cookie: vmware_soap_session=\"sample\"; Path=/; HttpOnly\r\n".into() } else { more };
                     let text = format!(
                         "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\n{more}content-length: {}\r\n\r\n{body}",
                         body.len() + usize::from(cut)

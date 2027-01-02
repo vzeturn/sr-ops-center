@@ -162,6 +162,8 @@ impl Thing {
             "printer" => ("Máy in", "Printer"),
             "ups" => ("UPS", "UPS"),
             "storage" => ("Lưu trữ", "Storage"),
+            "server" => ("Máy chủ", "Server"),
+            "vm" => ("Máy ảo", "Virtual machine"),
             "device" => ("Thiết bị", "Device"),
             _ => ("Router", "Router"),
         })
@@ -231,7 +233,7 @@ fn nothing(v: &Visit) -> String {
     }
 }
 
-/// Printers, UPS, storage and what only answers by SNMP; what needs somebody stands first.
+/// Servers, printers, UPS, storage and what only answers by SNMP; what needs somebody stands first.
 pub(super) fn gear(v: &Visit) -> Result<Answer> {
     let mut all = each(v, "l.active AND t.kind NOT IN ('gateway','controller','switch','ap','router')", [])?;
     all.sort_by_key(|t| match (t.state, t.need(v)) {
@@ -260,7 +262,7 @@ pub(super) fn gear(v: &Visit) -> Result<Answer> {
         say!(v, "Kết nối", "Connection"),
     ];
     Ok(Answer::Page(Page {
-        title: say!(v, "Máy in, UPS và thiết bị khác", "Printers, UPS and other devices"),
+        title: say!(v, "Máy chủ, máy in, UPS và thiết bị khác", "Servers, printers, UPS and other devices"),
         sub: if count > 0 { plain(&say!(v, "{count} thiết bị cần xử lý", "{count} devices need attention")) } else { Html::new() },
         right: to_links(v),
         body: card(&say!(v, "Theo thiết bị trả lời", "As the devices answer"), table(&heads.each_ref().map(String::as_str), rows.collect(), &nothing(v))),

@@ -5,8 +5,10 @@ mod hass;
 mod meraki;
 mod mikrotik;
 mod omada;
+mod redfish;
 pub mod snmp;
 mod unifi;
+mod vsphere;
 
 use crate::reach::{Line, Trouble, other};
 use base::Value;
@@ -62,7 +64,7 @@ pub struct Kind {
     pub tried: Tried,
 }
 
-pub const KINDS: &[Kind] = &[unifi::KIND, omada::KIND, meraki::KIND, mikrotik::KIND, hass::KIND, snmp::CLOSED, snmp::OPEN];
+pub const KINDS: &[Kind] = &[unifi::KIND, omada::KIND, meraki::KIND, mikrotik::KIND, redfish::KIND, vsphere::KIND, hass::KIND, snmp::CLOSED, snmp::OPEN];
 
 pub fn kind(id: &str) -> Option<&'static Kind> {
     KINDS.iter().find(|k| k.id == id)
@@ -98,7 +100,7 @@ pub struct Thing {
     /// By this it is known again.
     pub key: String,
     pub name: String,
-    /// "gateway", "controller", "switch", "ap", "router", "camera", "sensor", "printer", "ups", "storage", "lock" or "device".
+    /// "gateway", "controller", "switch", "ap", "router", "camera", "sensor", "printer", "ups", "storage", "server", "vm", "lock" or "device".
     pub kind: &'static str,
     pub model: String,
     pub address: String,
@@ -165,6 +167,11 @@ pub async fn read(kind: &str, line: &mut Line, c: &Config, known: &Known) -> Res
             line.sign("authorization", mikrotik::basic(c))?;
             mikrotik::read(line).await
         }
+        "redfish" => {
+            line.sign("authorization", mikrotik::basic(c))?;
+            redfish::read(line, known).await
+        }
+        "vsphere" => vsphere::read(line, c).await,
         _ => Err(other("unknown kind")),
     }
 }

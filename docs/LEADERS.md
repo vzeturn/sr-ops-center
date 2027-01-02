@@ -38,7 +38,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 |---|---|---|---|---|---|---|
 | Ping, TCP port, web page, DNS name, days left of a certificate | PRTG [psens]; Zabbix [zdisc] | have | crates/monitor/src/ping.rs, check.rs; crates/probe | high | - | - |
 | SNMP v1/v2c/v3 readings, printers, UPS, storage, switches | PRTG [psens]; Datadog [ddndm] | have (simulator) | crates/connect/src/make/snmp.rs, snmp/maker.rs; no real device yet | high | b | M |
-| Maker controller APIs (UniFi, Omada, Meraki, MikroTik, Home Assistant) | PRTG has a Cisco Meraki sensor [psens]; others not seen | have (simulator) | crates/connect/src/make/; firmware-newer flag shown | high | b | M |
+| Maker controller APIs (UniFi, Omada, Meraki, MikroTik, Home Assistant, Redfish, VMware) | PRTG has a Cisco Meraki sensor [psens]; others not seen | have (simulator) | crates/connect/src/make/; firmware-newer flag shown | high | b | M |
 | User-made templates and discovery rules for any device | Zabbix [ztpl] [zlld] | missing | kinds are compiled in (make.rs KINDS) | middle | b | L |
 | WMI, SSH, flow and other sensor types | PRTG [psens]; SolarWinds [swdisc] | missing | none in crates/connect or crates/monitor | middle | g | L |
 

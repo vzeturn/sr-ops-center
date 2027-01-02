@@ -27,6 +27,8 @@ Sau đó kéo thiết bị từ **Not on the map** vào đúng chỗ trên tần
 | UPS | SNMP chỉ đọc, bật trong card mạng của UPS | **SNMP 3** hoặc **SNMP 2c / 1** | Pin, tải, số phút còn lại, đang chạy bằng pin |
 | NAS | SNMP chỉ đọc, bật trong bảng điều khiển của NAS | **SNMP 3** hoặc **SNMP 2c / 1** | Dung lượng từng ổ, CPU, bộ nhớ |
 | Máy chủ | Dịch vụ SNMP chỉ đọc | **SNMP 3** hoặc **SNMP 2c / 1** | CPU, bộ nhớ, dung lượng từng ổ |
+| Phần cứng máy chủ HPE iLO 5, 6, Dell iDRAC 8, 9 | Người dùng quyền **Read Only** trên iLO hoặc iDRAC | **HPE iLO, Dell iDRAC (Redfish)** | Nhiệt độ, quạt, nguồn, từng ổ đĩa, số máy; iLO 7 và iDRAC 10 chưa đọc phần nhiệt độ và nguồn |
+| VMware ESXi, vCenter từ 6.5 | Người dùng có vai trò **Read-only** ở gốc | **VMware ESXi, vCenter** | Từng máy chủ và máy ảo, CPU, bộ nhớ, datastore, cảm biến |
 
 Trang của mỗi loại chỉ rõ phải bấm gì trên thiết bị. Lưu xong thì bấm **Test connection**: trang báo tài khoản có được nhận không và đọc được gì.
 

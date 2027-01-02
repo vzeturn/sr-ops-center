@@ -20,7 +20,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Monitoring by ping, by port and by web page, faults grouped by the device in front, availability by month | works |
 | Checks of services: web page with expected status and text, port, DNS name, certificate with the days left; a failed one opens an incident and is alerted | works; proven against stand-ins on this computer |
 | Trends of an hour, a day, a week or a month against the time before, by building, area and device; incidents and risks month by month | works |
-| Devices read with an account that only reads: UniFi, MikroTik, TP-Link Omada, Cisco Meraki, Home Assistant; by SNMP 1, 2c and 3 printers, UPS, storage, switches and the own tables of Cisco, HP, FortiGate, Aruba Instant, Ruckus, Synology, QNAP and APC | works; proven against simulators, not yet on a real device of any maker |
+| Devices read with an account that only reads: UniFi, MikroTik, TP-Link Omada, Cisco Meraki, Home Assistant, servers by iLO and iDRAC (Redfish), VMware hosts with their machines; by SNMP 1, 2c and 3 printers, UPS, storage, switches and the own tables of Cisco, HP, FortiGate, Aruba Instant, Ruckus, Synology, QNAP and APC | works; proven against simulators, not yet on a real device of any maker |
 | Maintenance planned ahead for many devices, a pause for one, an own pace of asking for the few that need it | works |
 | A map of the network that shows where a loss begins and what it takes with it | works |
 | Map of buildings, floors, rooms and racks with the live state of every device in its place, virtual machines in their server, and the way from the whole site to the fault; the same map on a TV, which goes to the place of an alarm by itself and says what to do | works |

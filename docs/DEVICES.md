@@ -27,6 +27,8 @@ Then pull it from **Not on the map** to its place on the floor, or into a rack, 
 | UPS | SNMP that only reads, in the network card of the UPS | **SNMP 3** or **SNMP 2c / 1** | Battery, load, minutes left, running on battery |
 | NAS | SNMP that only reads, in the control panel of the NAS | **SNMP 3** or **SNMP 2c / 1** | Space of each volume, processor, memory |
 | Server | SNMP service that only reads | **SNMP 3** or **SNMP 2c / 1** | Processor, memory, space of each disk |
+| Hardware of HPE servers with iLO 5, 6, Dell with iDRAC 8, 9 | A user with the role **Read Only** in iLO or iDRAC | **HPE iLO, Dell iDRAC (Redfish)** | Temperatures, fans, power supplies, each disk, serial number; of iLO 7 and iDRAC 10 temperatures and power are not read yet |
+| VMware ESXi, vCenter from 6.5 | A user with the role **Read-only** at the top | **VMware ESXi, vCenter** | Each host and virtual machine, processor, memory, datastores, sensors |
 
 Each kind shows on its page what to click in the device. After saving press **Test connection**: it says whether the account is accepted and what it found.
 

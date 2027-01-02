@@ -16,6 +16,8 @@ rustls-platform-verifier = { version = "0.7", default-features = false }
 hyper = { version = "1", default-features = false, features = ["client", "http1"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 http-body-util = "0.1"
+# The same that reads the Excel files.
+quick-xml = "0.42"
 snmp2 = { version = "=0.5.2", default-features = false, features = ["tokio", "crypto-rust", "heap_buffers"] }
 
 [dev-dependencies]

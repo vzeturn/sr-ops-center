@@ -294,3 +294,8 @@ Written before the code. The name in square brackets is the test that holds the 
 236. A list asks only the ports written beside the address, one address after the other. A device that is in the list gets only what was empty. [monitor: a_list_asks_its_own_ports_only_and_fills_what_was_empty]
 237. Whole ranges are refused until an administrator switches them on, on Find devices and for SNMP connections. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once; connect: a_range_is_taken_only_when_it_is_allowed]
 238. For the security team lists each connection with its protocol, port and pace, on the page and as a file, for administrators only. [demo: the_security_team_sees_every_connection]
+
+## Servers
+239. A server tells by Redfish its model, temperatures, fans, power supplies and disks, also an older iLO that keeps its disks elsewhere; one that is off is told. Only pages under /redfish/v1/ of the same address are read, and one refusal stops. [connect: a_server_tells_by_redfish_how_its_parts_are, the_disks_of_an_older_ilo_are_found_and_a_server_that_is_off_is_told, a_page_elsewhere_is_not_asked_and_one_refusal_stops]
+240. A VMware host is read with its machines and stores; the password goes out once and the session is always ended. A full store and a failed power supply open one fault of the host; a machine that is switched off opens none. An account that sees no host is told so. [connect: an_esxi_host_is_read_with_its_machines_and_stores, an_account_that_sees_no_host_is_told_so_and_signs_out]
+241. A real iLO, iDRAC, ESXi host and vCenter are read with an account that only reads. Not tried yet.

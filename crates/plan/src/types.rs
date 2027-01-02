@@ -48,7 +48,8 @@ pub const TYPES: [Type; 25] = [
 pub fn more(key: &str) -> Option<&'static str> {
     Some(match key {
         "ups" => "battery charge, load, minutes left, running on battery (SNMP)",
-        "server" | "blade" | "pc" | "vm" => "processor, memory and the space of each disk (SNMP)",
+        "server" | "blade" => "processor, memory, the space of each disk (SNMP or VMware); temperatures, fans, power supplies and disks (iLO, iDRAC)",
+        "pc" | "vm" => "processor, memory and the space of each disk (SNMP, or VMware)",
         "storage" => "space of each volume, processor, memory; on Synology and QNAP also the disks (SNMP)",
         "switch" => "each port with its speed, model, firmware (SNMP, or UniFi, Omada, Meraki, MikroTik)",
         "router" | "firewall" => "each port, processor, memory, model, firmware (SNMP, or UniFi, Omada, Meraki, MikroTik)",
