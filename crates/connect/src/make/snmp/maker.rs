@@ -51,7 +51,9 @@ struct Extra {
 impl Extra {
     fn part(&mut self, what: &str, name: &str, how: How, more: &str) {
         if matches!(how, How::Look | How::Fault) {
-            self.notes.push(note("part", name, None, how == How::Fault));
+            let mut one = note("part", name, None, how == How::Fault);
+            one["part"] = what.into();
+            self.notes.push(one);
         }
         let word = match how {
             How::Good => "good",

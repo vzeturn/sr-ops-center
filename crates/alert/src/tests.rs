@@ -64,3 +64,26 @@ fn the_next_step_hears_nothing_of_what_was_taken_in_time_and_nobody_is_reminded_
     // Both faults are open, and one of them was taken: it is told once.
     assert_eq!(duty, TIMES + 1);
 }
+
+fn news(db: &Connection, minute: i64, what: &str) {
+    let data = base::json!({"what": [what, what], "first": ["", ""], "assets": [], "major": false});
+    db::event(db, NOW + minute * MINUTE, "fault.more", "a", &data).unwrap();
+}
+
+#[test]
+fn something_new_about_an_open_fault_is_told_once_whatever_the_clock_says() {
+    let mut db = for_test(&[MODULE]);
+    way(&db, "duty", 0, false, 0);
+    fault(&db, "a");
+    is(&said(&mut db, 60), &[("duty", "began")]);
+    // The reading began before that message was made, or the clock was set back.
+    news(&db, 5, "Battery low");
+    is(&said(&mut db, 61), &[("duty", "began"), ("duty", "more")]);
+    is(&said(&mut db, 600), &[("duty", "began"), ("duty", "more")]);
+    // Whoever is told for the first time hears all of it at once.
+    way(&db, "late", 0, false, 0);
+    is(&said(&mut db, 601)[2..], &[("late", "began")]);
+    assert_eq!(said(&mut db, 700).len(), 3);
+    news(&db, 700, "Overload");
+    is(&said(&mut db, 701)[3..], &[("duty", "more"), ("late", "more")]);
+}

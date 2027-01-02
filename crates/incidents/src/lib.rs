@@ -110,13 +110,9 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
     let place = e.data["place"].as_str().unwrap_or("");
     match e.kind.as_str() {
         "fault.began" => {
-            let said = match &e.data["what"] {
-                what if what.is_array() => json!({"what": what, "first": e.data["first"]}).to_string(),
-                _ => String::new(),
-            };
             db.execute(
                 "INSERT OR IGNORE INTO incidents_case(ref,place,severity,began,said) VALUES(?1,?2,?3,?4,?5)",
-                params![e.reference, place, severity, number("began"), said],
+                params![e.reference, place, severity, number("began"), own(e).unwrap_or_default()],
             )?;
             devices(db, e)?;
             weigh(db, &e.reference)?;
@@ -126,6 +122,7 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
             }
         }
         "fault.more" => {
+            news(db, e)?;
             devices(db, e)?;
             weigh(db, &e.reference)?;
         }
@@ -135,6 +132,7 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
                 "UPDATE incidents_case SET severity=CASE WHEN level_by IS NULL THEN MIN(severity,?2) ELSE severity END,low=CASE WHEN level_by IS NULL THEN 0 ELSE low END,place=?3 WHERE ref=?1",
                 params![e.reference, severity.min(HIGH), place],
             )?;
+            news(db, e)?;
         }
         "fault.joined" => {
             let into = e.data["into"].as_str().unwrap_or("");
@@ -200,6 +198,20 @@ fn on_event(db: &Connection, e: &Event) -> Result<()> {
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// The own words that a fault brings.
+fn own(e: &Event) -> Option<String> {
+    let what = &e.data["what"];
+    what.is_array().then(|| json!({"what": what, "first": e.data["first"]}).to_string())
+}
+
+/// An open fault has new words of its own.
+fn news(db: &Connection, e: &Event) -> Result<()> {
+    if let Some(said) = own(e) {
+        db.execute("UPDATE incidents_case SET said=?2 WHERE ref=?1", params![e.reference, said])?;
     }
     Ok(())
 }
@@ -342,4 +354,28 @@ fn cases(c: &Ctx, which: &str, values: impl base::rusqlite::Params) -> Result<Ve
 fn of_reference(c: &Ctx, reference: &str) -> Result<Option<Case>> {
     let known = c.db.query_row("SELECT 1 FROM incidents_case WHERE ref=?1", [reference], |_| Ok(())).optional()?;
     Ok(if known.is_some() { cases(c, "ref=?1", [reference])?.pop() } else { None })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base::db::for_test;
+
+    #[test]
+    fn a_fault_that_says_something_new_changes_its_incident_and_a_chosen_level_stays() {
+        let mut db = for_test(&[MODULE]);
+        let words = |vi: &str| json!({"place": "UPS-1", "major": vi == "b", "everything": false, "assets": [], "what": [vi, vi], "first": ["", ""]});
+        for key in ["device:1:1", "device:2:1"] {
+            db::event(&db, 1, "fault.began", key, &words("a")).unwrap();
+        }
+        read(&mut db, 2).unwrap();
+        db.execute("UPDATE incidents_case SET level_by='x' WHERE ref='device:2:1'", []).unwrap();
+        for key in ["device:1:1", "device:2:1"] {
+            db::event(&db, 3, "fault.major", key, &words("b")).unwrap();
+        }
+        read(&mut db, 4).unwrap();
+        let mut all = db.prepare("SELECT severity,json_extract(said,'$.what[0]') FROM incidents_case ORDER BY ref").unwrap();
+        let all: Vec<(i64, String)> = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        assert_eq!(all, [(HIGH, "b".into()), (NORMAL, "b".into())]);
+    }
 }
