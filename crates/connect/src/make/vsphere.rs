@@ -201,8 +201,8 @@ impl Part {
     }
 }
 
-fn word(name: impl AsRef<[u8]>) -> String {
-    String::from_utf8_lossy(name.as_ref()).into_owned()
+fn word(name: impl AsRef<str>) -> String {
+    name.as_ref().to_string()
 }
 
 async fn ask(line: &mut Line, letter: &Letter<'_>) -> Result<Part, Trouble> {
