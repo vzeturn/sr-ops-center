@@ -45,11 +45,12 @@ A module does not read the tables of another one. It writes an event with `db::e
 
 | Event | Written by | Data |
 |---|---|---|
-| `fault.began` | monitor, probe, connect | began, place, major, everything, devices, assets; a fault that is not about silent devices adds `what` and `first`, each `[vi, en]` |
+| `fault.began` | monitor, probe, connect, register | began, place, major, everything, devices, assets; a fault that is not about silent devices adds `what` and `first`, each `[vi, en]` |
 | `fault.more` | monitor, connect | assets (devices that were lost later in the same fault); with `what` and `first` the fault has something new to say, and who was told is told once more |
 | `fault.major` | monitor, connect | place, everything; `what` and `first` as above |
 | `fault.joined` | monitor | into (the reference of the fault it now belongs to) |
-| `fault.ended` | monitor, probe, connect | ended |
+| `fault.ended` | monitor, probe, connect, register | ended |
+| `control.proof` | register (risk reads it) | control, day, who, result, words; the reference is the code of the control |
 
 ## Errors and switching off
 An error or a panic in a page, a job or a share of "today" stays with that part: the others go on and the reason is kept on the server. With the setting `module.<id>` = `off` a module has no page and no job; its data stays.

@@ -1,6 +1,6 @@
 # SR Ops Center beside leading network and security operations products
 
-Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 33 are there (10 tried only against simulators or demo data), 2 better, 21 missing.
+Where we stand: a small self-hosted tool that covers reachability, fault grouping, incidents, a risk register and wall screens; of 56 functions compared, 34 are there (8 tried only against simulators or demo data), 2 better, 20 missing.
 Gap 1: security operations - no Windows events or CVE match; syslog and its rules are tried only with a simulator.
 Gap 2: on call - no schedules and rotations: who is on duty this week is not known to the program.
 Gap 3: network depth - no copies of device configurations, no SNMP traps.
@@ -21,8 +21,8 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
 | Add, change, remove by hand; import from Excel/CSV | Zabbix templates/hosts [ztpl]; NetBox [nbdev] | have | crates/base/src/park.rs, asset.rs: preview first, all or nothing | high | a | S |
-| Hardware inventory: types, components, cables, racks | NetBox [nbdev] | have | crates/plan/src/devices.rs, types.rs: type, maker, model, serial, rack and unit, port of the switch, virtual machines of a host; no parts inside a device and no cable records | middle | a | M |
-| IP address management | NetBox [ipam] | missing | no such table or page in crates/base | low | - | L |
+| Hardware inventory: types, components, cables, racks | NetBox [nbdev] | have | crates/plan/src/devices.rs, types.rs: type, maker, model, serial, rack and unit, port of the switch, virtual machines of a host; cables between ports are written by hand in crates/register; no parts inside a device | middle | a | M |
+| IP address management | NetBox [ipam] | have | crates/register: VLANs and IP ranges written by hand; no record per address, no next free address | low | - | L |
 
 ## Discovery
 

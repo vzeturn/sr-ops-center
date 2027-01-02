@@ -25,6 +25,7 @@ plan = { path = "crates/plan" }
 connect = { path = "crates/connect" }
 history = { path = "crates/history" }
 watch = { path = "crates/watch" }
+register = { path = "crates/register" }
 demo = { path = "crates/demo" }
 sheet = { path = "crates/sheet" }
 
