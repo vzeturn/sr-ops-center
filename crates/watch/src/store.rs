@@ -3,7 +3,8 @@
 
 use crate::{
     parse::Message,
-    rules::{FAILED, How, RULES, Rule, from_of, rule},
+    rules::{FAILED, FAILED_ACCOUNT, How, RULES, Rule, from_of, rule},
+    winevent::Told,
 };
 use base::{
     DAY, HOUR, Result, db, json,
@@ -25,49 +26,72 @@ pub struct Heard {
     pub ip: String,
     pub asset: i64,
     pub message: Message,
+    /// Set for a Windows event, and when it was read here. `at` is when it happened, which may be long before.
+    pub event: Option<(Told, i64)>,
 }
 
 pub fn write(db: &mut Connection, all: &[Heard]) -> Result<()> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for h in all {
-        tx.prepare_cached("INSERT INTO watch_msg(at,ip,asset,severity,app,text) VALUES(?1,?2,?3,?4,?5,?6)")?.execute(params![
-            h.at,
-            h.ip,
-            h.asset,
-            h.message.severity,
-            h.message.app,
-            h.message.text
-        ])?;
-        judge(&tx, h)?;
+        hear(&tx, h)?;
     }
     Ok(tx.commit()?)
 }
 
+/// One message, inside a transaction of the caller.
+pub fn hear(db: &Connection, h: &Heard) -> Result<()> {
+    db.prepare_cached("INSERT INTO watch_msg(at,ip,asset,severity,app,text) VALUES(?1,?2,?3,?4,?5,?6)")?.execute(params![
+        h.at,
+        h.ip,
+        h.asset,
+        h.message.severity,
+        h.message.app,
+        h.message.text
+    ])?;
+    judge(db, h)
+}
+
 fn judge(db: &Connection, h: &Heard) -> Result<()> {
     let text = h.message.text.to_lowercase();
-    let mut from = None;
-    for r in RULES.iter().filter(|r| r.matches(&text)) {
-        let from: &String = from.get_or_insert_with(|| from_of(&text));
+    let told = h.event.as_ref().map(|e| &e.0);
+    // A fault of events read late stays open from when they were read, so that a long backlog makes one fault.
+    let last = h.event.as_ref().map_or(h.at, |e| e.1);
+    let mut found = None;
+    for r in RULES.iter().filter(|r| match told {
+        Some(told) => r.events.contains(&told.code.as_str()),
+        None => r.matches(&text),
+    }) {
+        // Whose matches are counted together: the address, or for one rule the account.
+        let who: &str = match told {
+            Some(told) if r.id == FAILED_ACCOUNT => &told.account,
+            Some(told) => &told.from,
+            None => found.get_or_insert_with(|| from_of(&text)),
+        };
+        // An event without an address or an account says nothing about "one address" or "one account".
+        if told.is_some() && r.how == How::Count && who.is_empty() {
+            continue;
+        }
         let (on, threshold) = r.set(db)?;
         // Failed sign-ins are counted even when their own rule is off: another rule asks for them.
-        if r.id == FAILED || on && r.how == How::Each {
-            db.prepare_cached("INSERT INTO watch_hit(rule,asset,who,at) VALUES(?1,?2,?3,?4)")?.execute(params![r.id, h.asset, from, h.at])?;
+        if r.id == FAILED || on && r.how != How::After {
+            db.prepare_cached("INSERT INTO watch_hit(rule,asset,who,at) VALUES(?1,?2,?3,?4)")?.execute(params![r.id, h.asset, who, h.at])?;
         }
         if !on {
             continue;
         }
         // What goes on keeps its fault open.
-        if db.prepare_cached("UPDATE watch_open SET last=?3 WHERE rule=?1 AND asset=?2")?.execute(params![r.id, h.asset, h.at])? > 0 {
+        if db.prepare_cached("UPDATE watch_open SET last=max(last,?3) WHERE rule=?1 AND asset=?2")?.execute(params![r.id, h.asset, last])? > 0 {
             continue;
         }
         let since = h.at - r.window;
         let enough = match r.how {
             How::Each => count(db, r.id, h.asset, None, since)? >= threshold,
-            How::Count => count(db, r.id, h.asset, Some(from), since)? >= threshold,
-            How::After => !from.is_empty() && count(db, FAILED, h.asset, Some(from), since)? >= threshold,
+            How::Count => count(db, r.id, h.asset, Some(who), since)? >= threshold,
+            How::After => !who.is_empty() && count(db, FAILED, h.asset, Some(who), since)? >= threshold,
         };
         if enough {
-            begin(db, h.at, r, h.asset, from)?;
+            // The name of an account stays out of the words of a fault.
+            begin(db, h.at, last, r, h.asset, if r.id == FAILED_ACCOUNT { "" } else { who })?;
         }
     }
     Ok(())
@@ -79,7 +103,7 @@ fn count(db: &Connection, rule: &str, asset: i64, who: Option<&str>, since: i64)
         .query_row(params![rule, asset, who, since], |r| r.get(0))?)
 }
 
-fn begin(db: &Connection, now: i64, r: &Rule, asset: i64, from: &str) -> Result<()> {
+fn begin(db: &Connection, now: i64, last: i64, r: &Rule, asset: i64, from: &str) -> Result<()> {
     let found: Option<(String, Option<i64>, Option<i64>)> = db
         .prepare_cached("SELECT name,maint_from,maint_until FROM base_asset WHERE id=?1 AND removed IS NULL")?
         .query_row([asset], |a| Ok((a.get(0)?, a.get(1)?, a.get(2)?)))
@@ -89,7 +113,7 @@ fn begin(db: &Connection, now: i64, r: &Rule, asset: i64, from: &str) -> Result<
     if until.is_some_and(|u| now < u && start.is_none_or(|s| s <= now)) {
         return Ok(());
     }
-    db.execute("INSERT INTO watch_open(rule,asset,began,last) VALUES(?1,?2,?3,?3)", params![r.id, asset, now])?;
+    db.execute("INSERT INTO watch_open(rule,asset,began,last) VALUES(?1,?2,?3,?4)", params![r.id, asset, now, last])?;
     let id = db.last_insert_rowid();
     let reference = format!("watch:{id}:{now}");
     let what = [0, 1].map(|i| {
@@ -147,16 +171,22 @@ pub(crate) fn prune(db: &Connection, now: i64, most: i64) -> Result<()> {
     Ok(())
 }
 
-/// What was not kept: strange senders by address, and how much was dropped.
-pub fn counted(db: &mut Connection, now: i64, strange: &[(String, u64)], dropped: &[(&str, u64)]) -> Result<()> {
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+/// Senders or computers that are not in the list: counted, not kept.
+pub fn strangers(db: &Connection, now: i64, strange: &[(String, u64)]) -> Result<()> {
     for (ip, n) in strange {
-        tx.execute(
+        db.execute(
             "INSERT INTO watch_sender(ip,n,first,last) VALUES(?1,?2,?3,?3) ON CONFLICT(ip) DO UPDATE SET n=n+excluded.n,last=excluded.last",
             params![ip, *n as i64, now],
         )?;
     }
-    tx.execute("DELETE FROM watch_sender WHERE ip NOT IN (SELECT ip FROM watch_sender ORDER BY last DESC LIMIT ?1)", [MOST_SENDERS])?;
+    db.execute("DELETE FROM watch_sender WHERE ip NOT IN (SELECT ip FROM watch_sender ORDER BY last DESC LIMIT ?1)", [MOST_SENDERS])?;
+    Ok(())
+}
+
+/// What was not kept: strange senders by address, and how much was dropped.
+pub fn counted(db: &mut Connection, now: i64, strange: &[(String, u64)], dropped: &[(&str, u64)]) -> Result<()> {
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    strangers(&tx, now, strange)?;
     for (key, n) in dropped.iter().filter(|d| d.1 > 0) {
         tx.execute("INSERT INTO watch_count(key,n) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET n=n+excluded.n", params![key, *n as i64])?;
     }

@@ -33,6 +33,9 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | History of every device: day, week, month and year, with a forecast of when a volume is full or a battery worn | works |
 | Messages that devices send by themselves (syslog), with rules for what becomes an incident | works; proven against simulators |
 | Register of suppliers, contracts, licences and software; tests of restoring with person, day and result; what runs out is told ahead | works |
+| Events of Windows Event Log and of SR Vigil under the same rules: failed and locked sign-ins, new accounts, new members of groups with high rights, cleared log, new service; off as installed | new, tried with sample events only |
+| Who holds high rights, from a list of Active Directory, reviewed every quarter; a closed review is proof for a risk control | new, tried with made-up lists only |
+| Which devices lack important updates, critical ones first, from a list taken in | new, tried with made-up lists only |
 | Calendar of changes with approval, rotation of people on duty, and alerts that go to the one on duty | works |
 | Risk register with actions, controls, evidence and proposals; Excel in and out | works |
 | Data of kuma-dash and grc-dashboard taken over, looked at first | works, from the command line |

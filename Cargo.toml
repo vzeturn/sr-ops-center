@@ -4,7 +4,7 @@ members = ["crates/*"]
 exclude = ["proof"]
 
 [workspace.package]
-version = "1.2701.9"
+version = "1.2701.10"
 edition = "2024"
 publish = false
 
@@ -26,6 +26,7 @@ connect = { path = "crates/connect" }
 history = { path = "crates/history" }
 watch = { path = "crates/watch" }
 register = { path = "crates/register" }
+review = { path = "crates/review" }
 demo = { path = "crates/demo" }
 setup = { path = "crates/setup" }
 sheet = { path = "crates/sheet" }

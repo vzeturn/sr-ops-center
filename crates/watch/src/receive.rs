@@ -133,7 +133,7 @@ fn hand_on(gate: &Shared, queue: &mpsc::Sender<Heard>, ip: IpAddr, bytes: &[u8])
     let at = now();
     let Some(asset) = locked(gate).take(ip, at) else { return };
     let Some(message) = parse::read(bytes) else { return };
-    if queue.try_send(Heard { at, ip: ip.to_string(), asset, message }).is_err() {
+    if queue.try_send(Heard { at, ip: ip.to_string(), asset, message, event: None }).is_err() {
         locked(gate).no_room += 1;
     }
 }

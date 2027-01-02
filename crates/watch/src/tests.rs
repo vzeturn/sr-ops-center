@@ -25,6 +25,8 @@ fn incidents(db: &mut Connection, now: i64) {
     }
 }
 
+mod events;
+
 #[test]
 fn both_formats_are_read_and_broken_bytes_are_harmless() {
     let new = parse::read(b"<165>1 2027-01-01T08:00:00Z host sshd 12 ID1 [x@1 a=\"]\"] Failed password for root").unwrap();
@@ -92,6 +94,7 @@ fn ten_failed_sign_ins_are_one_fault_that_ends() {
         ip: "192.0.2.1".into(),
         asset,
         message: parse::read(b"<37>sshd[1]: Failed password for root from 198.51.100.7 port 4000 ssh2").unwrap(),
+        event: None,
     };
     store::write(&mut db, &(0..9).map(failed).collect::<Vec<_>>()).unwrap();
     assert_eq!(one(&db, "SELECT count(*) FROM base_event WHERE kind='fault.began'"), 0);

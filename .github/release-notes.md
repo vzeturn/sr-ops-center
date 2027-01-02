@@ -1,15 +1,17 @@
 **Everything that release 1 is meant to do is in it. It stays a release to try until what stands under "not tried yet" is done.**
 
 ## What it does
-One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, planned maintenance, a map of the network, trends, incidents with four levels, risk register with Excel, a register of suppliers and contracts, people on duty, history with forecast, messages of devices (syslog), device connections with accounts that only read, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, a page for auditors, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
+One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, planned maintenance, a map of the network, trends, incidents with four levels, risk register with Excel, a register of suppliers and contracts, people on duty, history with forecast, messages of devices (syslog), events of Windows, review of high rights, missing patches, device connections with accounts that only read, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, a page for auditors, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
 
 ## New in this version
-- **The whole infrastructure from one Excel workbook** (page "Nhập hạ tầng", administrators only): places, devices, register, service checks, log rules, settings, duty, maintenance, risks and tasks. First a trial that changes nothing and names every error by sheet, row and column. Then everything or nothing, with a copy of the data before and a way back. A second import of the same file makes no doubles. A filled sample and an empty workbook are on the page
-- The workbook asks for no password, key or community: accounts for reading devices and the ways of alerts are still typed in by hand
+- **Review of rights** (page "Rà soát quyền"): who is in the groups with high rights of Active Directory, from a list that a PowerShell line on the page writes. New and gone members are shown, every quarter a person answers each line with keep or remove, and the closed review is proof for a control. Names of accounts are shown to operators and administrators only. The program does not sign in to Active Directory
+- **Patches and weaknesses** (page "Bản vá và lỗ hổng"): which machines lack important updates, critical devices first, with the days allowed as a setting. A machine without data is "not known", never good
+- **Events of Windows and of SR Vigil** under the same rules as syslog: failed sign-ins, locked and new accounts, new members of high groups, a cleared log, a new service. Switched off as installed. When the account of the service may not read a log, the page shows the line that allows it
 
 ## What was not tried yet
 - Device connections on real devices: every maker was tried against a simulator or with sample answers only
 - The workbook with a real infrastructure; only the sample was taken in
+- The two PowerShell lines on a real Active Directory and real machines, and the Security log of a real domain controller
 - A real ServiceNow, and Windows Server 2016 and 2019
 - A run of 24 hours with exactly this version; an earlier build ran for 29 hours with 500 made-up devices
 

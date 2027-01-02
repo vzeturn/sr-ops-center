@@ -28,9 +28,14 @@ pub struct Rule {
     pub quiet: i64,
     pub major: bool,
     pub patterns: &'static [&'static [&'static str]],
+    /// Windows events and events of SR Vigil, by the code of `winevent::Told`. These are never found by words, and a
+    /// syslog message never counts as one of them.
+    pub events: &'static [&'static str],
 }
 
 pub const FAILED: &str = "signin_failed";
+/// Failed sign-ins of one account, from wherever.
+pub const FAILED_ACCOUNT: &str = "signin_failed_account";
 
 // Sources of the patterns:
 // [cisco-login] https://www.cisco.com/c/en/us/support/docs/ios-nx-os-software/ios-xe-26/226645-resolve-intermittent-ssh-access-failure.html
@@ -57,6 +62,7 @@ pub const RULES: &[Rule] = &[
         window: 5 * MINUTE,
         quiet: 15 * MINUTE,
         major: false,
+        events: &["4625"],
         patterns: &[
             &["%sec_login-4-login_failed"], // [cisco-login]
             &["login failure for user"],    // [mikrotik]
@@ -77,6 +83,7 @@ pub const RULES: &[Rule] = &[
         window: 10 * MINUTE,
         quiet: 60 * MINUTE,
         major: true,
+        events: &[],
         patterns: &[
             &["%sec_login-5-login_success"],   // [cisco-login]
             &["logged in from"],               // [mikrotik]
@@ -99,6 +106,7 @@ pub const RULES: &[Rule] = &[
         window: 5 * MINUTE,
         quiet: 15 * MINUTE,
         major: false,
+        events: &[],
         patterns: &[
             &["%sys-5-config_i"], // [cisco-config]
             // RouterOS ends a change with "by NAME"; the exact words differ by what was changed.
@@ -123,6 +131,7 @@ pub const RULES: &[Rule] = &[
         window: 5 * MINUTE,
         quiet: 60 * MINUTE,
         major: true,
+        events: &[],
         patterns: &[
             &["%parser-5-cfglog_loggedcmd", "logged command:username "], // [cisco-config]
             // No page of the maker shows these words.
@@ -143,6 +152,7 @@ pub const RULES: &[Rule] = &[
         window: 5 * MINUTE,
         quiet: 60 * MINUTE,
         major: true,
+        events: &[],
         patterns: &[
             &["%parser-5-cfglog_loggedcmd", "logged command:no logging"], // [cisco-config]
             &["log rule removed by "],                                    // [mikrotik], words not shown there
@@ -159,6 +169,7 @@ pub const RULES: &[Rule] = &[
         window: 5 * MINUTE,
         quiet: 30 * MINUTE,
         major: false,
+        events: &[],
         patterns: &[
             &["%port_security-2-psecure_violation"],            // [cisco-port]
             &["%dhcp_snooping-5-dhcp_snooping_untrusted_port"], // [cisco-dhcp]
@@ -176,6 +187,7 @@ pub const RULES: &[Rule] = &[
         quiet: 30 * MINUTE,
         major: false,
         // Words of environment messages in general; not checked against one page each.
+        events: &[],
         patterns: &[&["power supply", "fail"], &["%platform_env", "pwr", "fail"], &["psu", "fail"]],
     },
     Rule {
@@ -189,6 +201,7 @@ pub const RULES: &[Rule] = &[
         quiet: 30 * MINUTE,
         major: false,
         // " fan", not "fan": a person called Stefan whose sign-in failed is no fan.
+        events: &[],
         patterns: &[&[" fan", "fail"], &["%envmon", "fan"]],
     },
     Rule {
@@ -201,7 +214,143 @@ pub const RULES: &[Rule] = &[
         window: 5 * MINUTE,
         quiet: 30 * MINUTE,
         major: false,
+        events: &[],
         patterns: &[&["temperature", "high"], &["temperature", "critical"], &["temperature", "exceed"], &["overheat"]],
+    },
+    Rule {
+        id: FAILED_ACCOUNT,
+        name: ["Nhiều lần đăng nhập sai vào một tài khoản", "Many failed sign-ins to one account"],
+        first: [
+            "Xem tin nhắn của thiết bị để biết tài khoản nào. Hỏi người dùng tài khoản đó; nếu không phải họ, đổi mật khẩu và tìm máy đang thử.",
+            "Look at the messages of the device for the account. Ask whoever uses it; if it was not them, change the password and find the machine that tries.",
+        ],
+        attack: Some(("T1110", "Brute Force")),
+        how: How::Count,
+        threshold: 10,
+        window: 5 * MINUTE,
+        quiet: 15 * MINUTE,
+        major: false,
+        events: &["4625"],
+        patterns: &[],
+    },
+    Rule {
+        id: "account_locked",
+        name: ["Tài khoản bị khóa", "An account was locked"],
+        first: [
+            "Xem khóa từ máy nào và hỏi người dùng tài khoản. Chỉ mở khóa khi đã biết nguyên nhân.",
+            "See from which computer it was locked and ask whoever uses the account. Unlock it only when the cause is known.",
+        ],
+        attack: None,
+        how: How::Each,
+        threshold: 1,
+        window: 5 * MINUTE,
+        quiet: 60 * MINUTE,
+        major: false,
+        events: &["4740"],
+        patterns: &[],
+    },
+    Rule {
+        id: "account_created",
+        name: ["Có tài khoản mới", "A new account"],
+        first: ["Hỏi xem ai tạo và để làm gì. Nếu không ai nhận, tắt tài khoản đó.", "Ask who made it and what for. If nobody knows, disable the account."],
+        attack: Some(("T1136", "Create Account")),
+        how: How::Each,
+        threshold: 1,
+        window: 5 * MINUTE,
+        quiet: 60 * MINUTE,
+        major: false,
+        events: &["4720"],
+        patterns: &[],
+    },
+    Rule {
+        id: "group_high",
+        name: ["Thêm thành viên vào nhóm quyền cao", "A member was added to a group with high rights"],
+        first: [
+            "Hỏi người thêm. Nếu không có yêu cầu được duyệt, gỡ thành viên ra khỏi nhóm.",
+            "Ask who added it. Without an approved request, take the member out of the group.",
+        ],
+        attack: None,
+        how: How::Each,
+        threshold: 1,
+        window: 5 * MINUTE,
+        quiet: 60 * MINUTE,
+        major: true,
+        events: &["4728", "4732", "4756"],
+        patterns: &[],
+    },
+    Rule {
+        id: "log_cleared",
+        name: ["Nhật ký bảo mật bị xóa", "The security log was cleared"],
+        first: [
+            "Hỏi ai xóa và vì sao. Nếu không ai nhận, coi như máy đã bị xâm nhập.",
+            "Ask who cleared it and why. If nobody knows, treat the machine as broken into.",
+        ],
+        attack: None,
+        how: How::Each,
+        threshold: 1,
+        window: 5 * MINUTE,
+        quiet: 60 * MINUTE,
+        major: true,
+        events: &["1102"],
+        patterns: &[],
+    },
+    Rule {
+        id: "service_new",
+        name: ["Có dịch vụ mới được cài", "A new service was installed"],
+        first: [
+            "Xem tên và tệp của dịch vụ, hỏi người đã cài. Nếu không ai nhận, dừng dịch vụ và quét máy.",
+            "Look at the name and the file of the service, ask who installed it. If nobody knows, stop it and scan the machine.",
+        ],
+        attack: None,
+        how: How::Each,
+        threshold: 1,
+        window: 5 * MINUTE,
+        quiet: 60 * MINUTE,
+        major: false,
+        events: &["7045"],
+        patterns: &[],
+    },
+    Rule {
+        id: "vigil_kill",
+        name: ["SR Vigil đã dừng một chương trình", "SR Vigil stopped a program"],
+        first: [
+            "Mở SR Vigil trên máy đó, xem chương trình nào bị dừng và nó đến từ đâu.",
+            "Open SR Vigil on that machine, see which program was stopped and where it came from.",
+        ],
+        attack: None,
+        how: How::Each,
+        threshold: 1,
+        window: 5 * MINUTE,
+        quiet: 60 * MINUTE,
+        major: false,
+        events: &["vigil:kill", "vigil:respawn_kill"],
+        patterns: &[],
+    },
+    Rule {
+        id: "vigil_panic",
+        name: ["SR Vigil báo khẩn cấp", "SR Vigil raised the alarm"],
+        first: ["Gọi người dùng máy đó ngay và mở SR Vigil để xem chuyện gì.", "Call whoever uses the machine now and open SR Vigil to see what happened."],
+        attack: None,
+        how: How::Each,
+        threshold: 1,
+        window: 5 * MINUTE,
+        quiet: 60 * MINUTE,
+        major: true,
+        events: &["vigil:panic"],
+        patterns: &[],
+    },
+    Rule {
+        id: "vigil_health",
+        name: ["SR Vigil không khỏe", "SR Vigil is not healthy"],
+        first: ["Mở SR Vigil trên máy đó và xem nó thiếu gì để canh máy được.", "Open SR Vigil on that machine and see what it lacks to guard it."],
+        attack: None,
+        how: How::Each,
+        threshold: 1,
+        window: 5 * MINUTE,
+        quiet: 60 * MINUTE,
+        major: false,
+        events: &["vigil:health"],
+        patterns: &[],
     },
 ];
 
@@ -210,7 +359,7 @@ pub fn rule(id: &str) -> Option<&'static Rule> {
 }
 
 impl Rule {
-    /// `text` in small letters.
+    /// A syslog message; `text` in small letters.
     pub fn matches(&self, text: &str) -> bool {
         self.patterns.iter().any(|all| all.iter().all(|p| text.contains(p)))
     }
