@@ -48,11 +48,14 @@ pub(crate) fn tests(db: &Connection, backup: Option<i64>) -> Result<Vec<Proof>> 
         .collect::<std::result::Result<_, _>>()?)
 }
 
-/// The day of the newest test that worked, by backup.
-pub(crate) fn last_worked(db: &Connection) -> Result<HashMap<i64, String>> {
+/// The day of the newest test of each backup, and whether it worked. What was written before a removed backup came back is of the
+/// one before.
+pub(crate) fn newest(db: &Connection) -> Result<HashMap<i64, (String, bool)>> {
     Ok(db
-        .prepare_cached("SELECT backup,max(day) FROM register_proof WHERE result='worked' GROUP BY backup")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .prepare_cached(
+            "SELECT p.backup,p.day,p.result='worked' FROM register_proof p JOIN register_row r ON r.id=p.backup AND p.at>=r.created ORDER BY p.day,p.id",
+        )?
+        .query_map([], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
         .collect::<std::result::Result<_, _>>()?)
 }
 

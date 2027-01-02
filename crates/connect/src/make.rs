@@ -142,6 +142,8 @@ pub struct Known {
     /// Whose details are not old yet.
     pub fresh: HashSet<String>,
     pub refused: HashSet<String>,
+    /// The details that were read last, as text; only for the kinds that read them in parts.
+    pub earlier: HashMap<String, String>,
     /// It answered before, so its silence is news.
     pub met: HashSet<String>,
     /// Whole ranges may be asked, not only what was typed one by one or answered before.

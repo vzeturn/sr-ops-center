@@ -250,6 +250,56 @@ mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// Every page of every part, with the story on it and without any data, in both languages.
+    #[test]
+    fn every_page_opens() {
+        use base::{
+            Ctx, Lang,
+            desk::{Answer, Fields, Visit},
+            user::{Role, Way, Who},
+        };
+        let folder = std::env::temp_dir().join(format!("sr-ops-demo-pages-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let t = 1_800_000_000_000;
+        let mut show = Show::begin(&folder, t).unwrap();
+        for s in 1..=90 {
+            show.step(t + s * SECOND).unwrap();
+        }
+        let empty = db::for_test(&MODULES);
+        // The lists of the register are asked for with their kind.
+        let (who, sent) = (Who { name: "admin".into(), role: Role::Admin, way: Way::Setup }, Fields(vec![("kind".into(), "contract".into())]));
+        let modules: Vec<&Module> = MODULES.iter().collect();
+        let parts = MODULES.iter().filter_map(|m| Some((m.id, m.desk.as_ref()?))).chain([("base", base::web::base_part())]);
+        let mut wrong = Vec::new();
+        for (module, desk) in parts {
+            for view in desk.views {
+                for (db, lang, id) in [(&show.db, Lang::Vi, None), (&show.db, Lang::En, None), (&show.db, Lang::En, Some(1)), (&empty, Lang::En, None)] {
+                    let c = Ctx { db, now: t + 90 * SECOND, lang };
+                    let v = Visit {
+                        c,
+                        who: &who,
+                        me: None,
+                        id,
+                        sent: &sent,
+                        found: &Ok(None),
+                        site: "",
+                        demo: demo::Demo::Off,
+                        modules: &modules,
+                        every: &MODULES,
+                    };
+                    match (view.build)(&v) {
+                        Ok(Answer::Missing) if view.menu.is_some() && id.is_none() => wrong.push(format!("/{module}/{}: missing", view.path)),
+                        Err(e) => wrong.push(format!("/{module}/{} {id:?}: {e}", view.path)),
+                        Ok(_) => {}
+                    }
+                }
+            }
+        }
+        drop(show);
+        let _ = std::fs::remove_dir_all(&folder);
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
     #[test]
     fn the_security_team_sees_every_connection() {
         use base::{

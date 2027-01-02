@@ -505,7 +505,7 @@ fn decide(db: &Connection, now: i64) -> Result<()> {
     let theirs: Vec<Vec<i64>> = faults
         .iter()
         .map(|f| {
-            let reach: Vec<i64> = ways.iter().filter(|w| !w.off && w.least != NEVER && w.here(f, &place)).filter_map(|w| w.person).collect();
+            let reach: Vec<i64> = ways.iter().filter(|w| !w.off && w.hears(f, &place)).filter_map(|w| w.person).collect();
             duty::told(&on, &roster, &reach)
         })
         .collect();

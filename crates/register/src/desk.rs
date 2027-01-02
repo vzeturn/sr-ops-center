@@ -89,13 +89,13 @@ fn overview(v: &Visit) -> Result<Answer> {
     let heads = [say!(v, "Loại", "Kind"), say!(v, "Số dòng", "Rows")];
     let title = say!(v, "Sổ hạ tầng", "Infrastructure register");
     let right = link_button("/register/deadlines", &say!(v, "Sắp đến hạn", "Deadlines"));
-    Ok(page(title.clone(), right, card(&title, table(&[&heads[0], &heads[1]], lines, ""))))
+    Ok(page(title, right, html!("<section class=\"card\">{}</section>", table(&[&heads[0], &heads[1]], lines, ""))))
 }
 
 /// The rows of the asked kind that fit the search, in the asked order. A column is a key, "" for the code.
 fn listed(v: &Visit, kind: &'static Kind, devices: &Devices) -> Result<Vec<(Row, Vec<String>)>> {
     let words = fold(v.sent.get("q"));
-    let mut out: Vec<(Row, Vec<String>)> = store::rows(v.db, Some(kind))?
+    let mut out: Vec<(Row, Vec<String>)> = store::seen(v, Some(kind))?
         .into_iter()
         .map(|r| {
             let values: Vec<String> = kind.fields.iter().map(|f| shown(v.lang, devices, f, r.get(f.key))).collect();
@@ -163,7 +163,7 @@ fn list(v: &Visit) -> Result<Answer> {
         right.push(link_button(&format!("/register/new?kind={}", kind.id), &say!(v, "Thêm", "Add")));
     }
     let name = v.lang.pick((kind.vi, kind.en));
-    Ok(page(name.into(), right.into_iter().collect(), card(name, html!("{}{}", search, found))))
+    Ok(page(name.into(), right.into_iter().collect(), html!("<section class=\"card\">{}{}</section>", search, found)))
 }
 
 fn csv(v: &Visit) -> Result<Answer> {
@@ -211,7 +211,7 @@ fn deadlines(v: &Visit) -> Result<Answer> {
     let nothing = say!(v, "Không có gì sắp đến hạn.", "Nothing is due soon.");
     let title = say!(v, "Sắp đến hạn", "Deadlines");
     let right = link_button("/register/restore", &say!(v, "Thử khôi phục", "Restore tests"));
-    Ok(page(title.clone(), right, card(&title, table(&heads, lines, &nothing))))
+    Ok(page(title, right, html!("<section class=\"card\">{}</section>", table(&heads, lines, &nothing))))
 }
 
 fn result_name(v: &Visit, result: &str) -> &'static str {
@@ -291,7 +291,11 @@ fn restores(v: &Visit) -> Result<Answer> {
                     "control",
                     &say!(v, "Mã biện pháp", "Control code"),
                     "",
-                    &say!(v, "Mã trong Sổ rủi ro; có thể để trống.", "The code in the risk register; may be empty."),
+                    &say!(
+                        v,
+                        "Viết đúng mã của biện pháp trong Sổ rủi ro; có thể để trống. Mã không có ở đó thì lần thử vẫn được lưu nhưng không thành bằng chứng.",
+                        "Exactly the code of the control in the risk register; may be empty. With a code that is not there the test is kept but is no proof."
+                    ),
                 ),
                 html!(
                     "<p class=\"hint\">{}</p>",

@@ -90,8 +90,8 @@ pub const DESK: Part = Part {
             key: work::SECOND_PERSON,
             name: ("Bảo trì phải có người thứ hai duyệt", "A second person approves maintenance"),
             help: (
-                "Khi bật, kế hoạch bảo trì chỉ chặn báo động sau khi một người khác đã duyệt. Đổi giờ hoặc thiết bị thì phải duyệt lại.",
-                "When on, a planned maintenance holds back alarms only after another person approved it. A new time or other devices ask again.",
+                "Khi bật, kế hoạch bảo trì chỉ chặn báo động sau khi một người khác đã duyệt. Đổi giờ hoặc thiết bị thì phải duyệt lại. Nút Tạm dừng của một thiết bị không cần duyệt; ai tạm dừng được ghi vào nhật ký.",
+                "When on, a planned maintenance holds back alarms only after another person approved it. A new time or other devices ask again. Pausing a single device needs no approval; the audit log says who did it.",
             ),
             usual: "off",
             valid: |t| matches!(t, "on" | "off"),
@@ -1462,6 +1462,7 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "risk.action-change" => ("sửa việc cần làm", "changed an action"),
         "risk.control-add" => ("thêm biện pháp", "added a control"),
         "risk.control-change" => ("sửa biện pháp", "changed a control"),
+        "risk.control-unknown" => ("không thấy biện pháp của lần thử khôi phục", "found no control for a restore test"),
         "risk.control-proof" => ("ghi bằng chứng khôi phục cho biện pháp", "added restore proof to a control"),
         "register.add" => ("thêm vào sổ hạ tầng", "added to the register"),
         "register.change" => ("sửa sổ hạ tầng", "changed the register"),

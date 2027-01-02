@@ -62,7 +62,7 @@ pub(crate) fn all(db: &Connection, now: i64) -> Result<Vec<Due>> {
     let devices = Devices::load(db)?;
     let rows = store::rows(db, None)?;
     let people: HashMap<String, String> = rows.iter().filter(|r| r.kind.id == "person").map(|r| (r.code.to_lowercase(), r.get("name").to_string())).collect();
-    let tested = restore::last_worked(db)?;
+    let tested = restore::newest(db)?;
     let aside: Vec<(i64, String, String)> = db
         .prepare_cached("SELECT row,what,due FROM register_alarm WHERE aside=1")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
@@ -78,14 +78,17 @@ pub(crate) fn all(db: &Connection, now: i64) -> Result<Vec<Due>> {
                 let life: Option<u32> = row.get("life").parse().ok();
                 ("battery", parse(row.get("battery")).zip(life).and_then(|(d, years)| d.checked_add_months(Months::new(12 * years))))
             }
-            // Without a test that worked it is due from the day the backup was written down.
-            "backup" => (
-                "restore",
-                match tested.get(&row.id) {
-                    Some(day) => parse(day).and_then(|d| d.checked_add_days(Days::new(restore_days))),
-                    None => parse(&text::day(row.created)),
-                },
-            ),
+            // Without a test the days count from what the workbook says, or from when the backup was written down.
+            "backup" => {
+                let after = |day: Option<NaiveDate>| day.and_then(|d| d.checked_add_days(Days::new(restore_days)));
+                let day = match tested.get(&row.id) {
+                    Some((day, true)) => after(parse(day)),
+                    // A restore that did not work is to be tried again now.
+                    Some((day, false)) => parse(day),
+                    None => after(parse(row.get("tried")).or_else(|| parse(&text::day(row.created)))),
+                };
+                ("restore", day)
+            }
             _ => continue,
         };
         let Some(due) = day.map(|d| d.to_string()) else { continue };
