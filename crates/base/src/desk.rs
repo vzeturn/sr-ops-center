@@ -8,7 +8,7 @@ use crate::{
 };
 use std::{collections::HashMap, ops::Deref};
 
-pub use crate::pages::action_name;
+pub use crate::pages::{action_name, set_setting};
 
 /// One module's share of something, for the person who asks.
 pub type Share<T> = fn(&Visit) -> Result<T>;

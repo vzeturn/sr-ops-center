@@ -1605,7 +1605,13 @@ fn settings(v: &Visit) -> Result<Answer> {
 }
 
 fn setting_save(v: &Visit) -> Result<Done> {
-    let (key, value) = (v.sent.get("key"), v.sent.get("value"));
+    set_setting(v, v.sent.get("key"), v.sent.get("value"))?;
+    Ok(Done::Go("/base/settings".into()))
+}
+
+/// Changes one setting of the product or of a module that is on, with its check and the audit line.
+/// False: it had this value already.
+pub fn set_setting(v: &Visit, key: &str, value: &str) -> Result<bool> {
     let Some(s) = v.parts().flat_map(|(_, p)| p.settings).chain(DESK.settings).find(|s| s.key == key) else {
         return Err(refuse("Không có thiết lập này.", "There is no such setting."));
     };
@@ -1614,11 +1620,12 @@ fn setting_save(v: &Visit) -> Result<Done> {
         return Err(refuse(format!("Giá trị này không dùng được. {vi}"), format!("This value cannot be used. {en}")));
     }
     let old = setting(v, s)?;
-    if old != value {
-        db::set(v.db, key, value)?;
-        db::audit(v.db, v.now, &v.who.name, "setting.save", key, &format!("{old} → {value}"))?;
+    if old == value {
+        return Ok(false);
     }
-    Ok(Done::Go("/base/settings".into()))
+    db::set(v.db, key, value)?;
+    db::audit(v.db, v.now, &v.who.name, "setting.save", key, &format!("{old} → {value}"))?;
+    Ok(true)
 }
 
 fn module_switch(v: &Visit) -> Result<Done> {

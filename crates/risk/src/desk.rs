@@ -869,7 +869,14 @@ fn take_in(v: &Visit, go: bool) -> Result<Done> {
     let mut body = card(&say!(v, "Kết quả", "Outcome"), table(&heads.each_ref().map(String::as_str), lines, ""));
     let (n, k) = (counts.iter().map(|c| c[0] + c[1]).sum::<usize>(), faults.len());
     if k > 0 {
-        let list: Html = faults.iter().take(100).map(|f| html!("<li>{}</li>", f)).collect();
+        let list: Html = faults
+            .iter()
+            .take(100)
+            .map(|f| {
+                let (name, line, why) = (&f.sheet, f.line, &f.why);
+                html!("<li>{}</li>", say!(v, "Trang {name}, dòng {line}: {why}", "Sheet {name}, row {line}: {why}"))
+            })
+            .collect();
         body.push(card(&say!(v, "Cần sửa trong tệp: {k} chỗ", "To correct in the file: {k}"), html!("<ul>{}</ul>", list)));
     }
     let another = link_button("/risk/import", &say!(v, "Chọn tệp khác", "Another file"));

@@ -199,10 +199,25 @@ fn before(folder: &Path, now: i64) -> PathBuf {
 }
 
 /// A copy that is whole and that this version can read.
+/// `back` for a caller that does not have the list of modules: only a copy made by this same version.
+pub fn back_same(db: &mut Connection, from: &Path, now: i64) -> Result<PathBuf> {
+    let source = whole(from)?;
+    let same = steps(&source)? == steps(db)?;
+    anyhow::ensure!(same, "the program was updated since this copy was made");
+    let before = before(&home(db).ok_or_else(|| anyhow::anyhow!("no folder"))?, now);
+    let before = make(db, &before, now)?;
+    rusqlite::backup::Backup::new(&source, db)?.run_to_completion(1000, std::time::Duration::ZERO, None)?;
+    db::audit(db, now, "service", "data.back", "base", &from.display().to_string())?;
+    Ok(before)
+}
+
+fn steps(db: &Connection) -> Result<Vec<(String, i64)>> {
+    Ok(db.prepare("SELECT module,step FROM base_step ORDER BY module")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?)
+}
+
 fn source(modules: &[crate::Module], from: &Path) -> Result<Connection> {
     let source = whole(from)?;
-    let steps: Vec<(String, i64)> =
-        source.prepare("SELECT module,step FROM base_step")?.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?;
+    let steps = steps(&source)?;
     let known = db::known(modules);
     anyhow::ensure!(
         steps.iter().all(|(m, s)| known.iter().any(|(k, t)| k == m && s <= t)),

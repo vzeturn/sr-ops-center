@@ -11,6 +11,7 @@ use base::{
     Module, SECOND, job,
     wall::{Page, Part},
 };
+pub use book::{By, Fault, Outcome, import_sheets};
 pub use register::{Level, Register};
 
 pub const MODULE: Module = Module {

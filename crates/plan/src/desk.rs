@@ -123,7 +123,8 @@ fn kept(text: &str, all: &[devices::Device]) -> Result<Value> {
 }
 
 /// The newest plan and its number; before the first one the plan made from the sites and areas, number 0.
-pub(crate) fn current(db: &base::rusqlite::Connection) -> Result<(i64, doc::Doc)> {
+/// The published plan and its version; before the first one, what the list of devices says.
+pub fn current(db: &base::rusqlite::Connection) -> Result<(i64, doc::Doc)> {
     let version = store::newest(db)?;
     Ok(match store::version_text(db, version)? {
         Some(text) => (version, doc::parse(&text)?),

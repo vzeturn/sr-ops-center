@@ -11,6 +11,11 @@ mod tests;
 mod types;
 mod wall;
 
+pub use desk::current;
+pub use devices::{Device, all, save, specs};
+pub use doc::{Building, Doc, Floor, Place, Room, check};
+pub use store::publish;
+
 use base::{
     HOUR, Module,
     job::{Job, Work},

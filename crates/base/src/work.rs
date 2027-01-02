@@ -131,7 +131,7 @@ fn give(db: &Connection, now: i64) -> Result<()> {
 }
 
 /// The same hour by the clock of the server, one day, week or month later.
-fn later(at: i64, every: &str) -> Option<i64> {
+pub fn later(at: i64, every: &str) -> Option<i64> {
     let at = text::local(at).naive_local();
     let then = match every {
         "day" => at.checked_add_days(chrono::Days::new(1)),
