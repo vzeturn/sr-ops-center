@@ -64,7 +64,7 @@ fn a_failing_module_loses_its_own_pages_only_and_the_fault_is_named() {
     assert_eq!((b.scenes[0].tone, b.scenes[2].say.as_str()), (Tone::None, "0"));
     let faults: Vec<&str> = b.faults.iter().map(|f| f.0.as_str()).collect();
     assert_eq!(faults, ["error", "panic", "broken.today"]);
-    let sent = b.for_screen(&modules, &screen(), now(), "x").to_string();
+    let sent = b.for_screen(&modules, &screen(), now(), "x", "").to_string();
     assert!(!sent.contains("no such thing") && !sent.contains("out of range"), "the reason stays on the server");
 }
 
