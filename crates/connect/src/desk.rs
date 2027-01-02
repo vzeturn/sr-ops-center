@@ -26,7 +26,7 @@ pub const DESK: Part = Part {
     group: ("Vận hành", "Operations"),
     views: &[
         View { path: "things", menu: Some(("Mạng và Wi-Fi", "Network and Wi-Fi")), need: Role::Reader, build: things },
-        View { path: "gear", menu: Some(("Máy in, UPS, thiết bị khác", "Printers, UPS, others")), need: Role::Reader, build: gear },
+        View { path: "gear", menu: Some(("Máy chủ, máy in, UPS, khác", "Servers, printers, UPS")), need: Role::Reader, build: gear },
         View { path: "thing", menu: None, need: Role::Reader, build: thing },
         View { path: "links", menu: Some(("Kết nối thiết bị", "Device connections")), need: Role::Admin, build: links },
         View { path: "new", menu: None, need: Role::Admin, build: new },
