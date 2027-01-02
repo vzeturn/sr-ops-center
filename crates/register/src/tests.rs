@@ -290,7 +290,7 @@ fn a_backup_is_due_until_a_restore_test_has_worked() {
     db.execute("UPDATE register_row SET created=created-1", []).unwrap();
     db::set(&db, due::RESTORE_DAYS, "20").unwrap();
     tick(&mut db, T);
-    assert_eq!((due::all(&db, T).unwrap()[0].due.clone(), count(&db, OPEN)), (day(10), 1));
+    assert_eq!((due::all(&db, T).unwrap()[0].due.clone(), count(&db, OPEN)), (day(20), 1));
 }
 
 #[test]
