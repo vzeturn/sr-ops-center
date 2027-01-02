@@ -276,7 +276,7 @@ fn an_esxi_host_is_read_with_its_machines_and_stores() {
         assert!(host.contains(part), "{part}: {host}");
     }
     assert!(!host.contains("CPU voltage"), "what is well and says nothing is left out");
-    let all = page(&db, NOW, "things", None);
+    let all = page(&db, NOW, "gear", None);
     for part in ["vm-mail", "vm-old", "192.0.2.50", "Virtual machine"] {
         assert!(all.contains(part), "{part}: {all}");
     }
