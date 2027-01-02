@@ -3,14 +3,16 @@
 use crate::book::{DEVICES, RACKS, ROOMS, Tab};
 use crate::places::{change, stand};
 use crate::run::{Put, Row, Run, both, same_name};
-use base::{desk::Fields, Result, desk::refuse, park, say};
+use base::{Result, desk::Fields, desk::refuse, park, say};
 use plan::{Device, Place};
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 
-/// One device per row and one address per device: nothing here stands for many addresses.
+/// More than one address in a cell. A page ("https://…/x") or a port ("tcp://…:502") of one host is one address.
 fn a_range(text: &str) -> bool {
-    text.contains(['/', ',', ';', '*']) || text.contains(char::is_whitespace) || text.split_once('-').is_some_and(|(a, _)| a.parse::<IpAddr>().is_ok())
+    let page = ["http://", "https://"].iter().find_map(|s| text.strip_prefix(s)).map(|rest| rest.split('/').next().unwrap_or_default());
+    let host = page.or_else(|| text.strip_prefix("tcp://")).unwrap_or(text);
+    host.contains(['/', ',', ';', '*']) || text.contains(char::is_whitespace) || host.split_once('-').is_some_and(|(a, _)| a.parse::<IpAddr>().is_ok())
 }
 
 struct One<'a> {
@@ -143,9 +145,7 @@ fn resolve<'a>(run: &mut Run, tab: &Tab, rows: Vec<Row<'a>>, there: &[Device]) -
             .find(|d| known.as_deref() == Some(&d.id))
             .or_else(|| {
                 let free = || there.iter().filter(|d| !claimed.contains(&d.id));
-                free()
-                    .find(|d| same_name(&d.name, row.get("Tên")))
-                    .or_else(|| free().find(|d| !address.is_empty() && d.address.eq_ignore_ascii_case(address)))
+                free().find(|d| same_name(&d.name, row.get("Tên"))).or_else(|| free().find(|d| !address.is_empty() && d.address.eq_ignore_ascii_case(address)))
             })
             .cloned();
         if let Some(d) = &before {
@@ -299,14 +299,9 @@ fn details(run: &mut Run, one: &One) -> Result<()> {
     if !kind.is_empty() {
         send.push(("type", &kind));
     }
-    for (field, head) in [
-        ("maker", "Hãng"),
-        ("model", "Model"),
-        ("serial", "Số sê-ri"),
-        ("height", "Số U chiếm"),
-        ("virt", "Nền ảo hóa"),
-        ("port", "Cổng nối qua"),
-    ] {
+    for (field, head) in
+        [("maker", "Hãng"), ("model", "Model"), ("serial", "Số sê-ri"), ("height", "Số U chiếm"), ("virt", "Nền ảo hóa"), ("port", "Cổng nối qua")]
+    {
         if !row.get(head).is_empty() {
             send.push((field, row.get(head)));
         }
@@ -336,12 +331,7 @@ fn finish(run: &mut Run, one: &One, after: &[Device]) -> Result<Option<Put>> {
         let u = run.number(row, "U dưới cùng", 1.0, 100.0)?.map(|n| n as i64);
         let side = Some(row.get("Mặt tủ").to_lowercase()).filter(|s| !s.is_empty());
         let here = now.as_ref().filter(|p| p.rack.as_deref() == Some(&rack));
-        Some(Place {
-            u: u.or(here.and_then(|p| p.u)),
-            side: side.or(here.and_then(|p| p.side.clone())),
-            rack: Some(rack),
-            ..Place::default()
-        })
+        Some(Place { u: u.or(here.and_then(|p| p.u)), side: side.or(here.and_then(|p| p.side.clone())), rack: Some(rack), ..Place::default() })
     } else if !row.get("Mã phòng").is_empty() {
         let (x, y) = (run.number(row, "X (m)", -10_000.0, 10_000.0)?, run.number(row, "Y (m)", -10_000.0, 10_000.0)?);
         let Some(room) = run.look(row, "Mã phòng", ROOMS)? else { return Ok(None) };
@@ -373,4 +363,3 @@ fn finish(run: &mut Run, one: &One, after: &[Device]) -> Result<Option<Put>> {
     };
     Ok(Some(both(put, if one.before.is_none() { Put::Added } else { registered })))
 }
-

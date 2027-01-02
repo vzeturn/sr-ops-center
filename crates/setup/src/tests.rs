@@ -16,18 +16,7 @@ const NOW: i64 = 1_800_000_000_000;
 const SAMPLE: &[u8] = include_bytes!("../static/mau-ha-tang.xlsx");
 
 fn modules() -> [base::Module; 10] {
-    [
-        connect::MODULE,
-        monitor::MODULE,
-        plan::MODULE,
-        probe::MODULE,
-        incidents::MODULE,
-        alert::MODULE,
-        watch::MODULE,
-        register::MODULE,
-        risk::MODULE,
-        MODULE,
-    ]
+    [connect::MODULE, monitor::MODULE, plan::MODULE, probe::MODULE, incidents::MODULE, alert::MODULE, watch::MODULE, register::MODULE, risk::MODULE, MODULE]
 }
 
 /// A database on disk, as the copies need one; gone with its folder at the end of the test.
@@ -56,18 +45,7 @@ fn visit<T>(db: &Connection, now: i64, demo: Demo, sent: &[(&str, String)], f: i
     let on: Vec<&base::Module> = all.iter().collect();
     let sent = Fields(sent.iter().map(|(a, b)| (a.to_string(), b.clone())).collect());
     let who = Who { name: "admin".into(), role: Role::Admin, way: Way::Setup };
-    f(&Visit {
-        c: Ctx { db, now, lang: Lang::En },
-        who: &who,
-        me: None,
-        id: None,
-        sent: &sent,
-        found: &Ok(None),
-        site: "",
-        demo,
-        modules: &on,
-        every: &[],
-    })
+    f(&Visit { c: Ctx { db, now, lang: Lang::En }, who: &who, me: None, id: None, sent: &sent, found: &Ok(None), site: "", demo, modules: &on, every: &[] })
 }
 
 /// An act as the web runs it: in one transaction that is kept only when the act ends well.
@@ -96,7 +74,7 @@ fn take(db: &Connection, now: i64, demo: Demo, file: &[u8], go: bool, only: Opti
         sent.extend(only.iter().map(|s| ("s", s.to_string())));
     }
     match act(db, now, demo, "take", &sent)? {
-        Done::Show(page) => Ok(page.body.into_string()),
+        Done::Show(page) => Ok(page.body.text().to_string()),
         _ => panic!("no page"),
     }
 }

@@ -4,12 +4,12 @@
 use crate::book::{Book, CHECKS, DEVICES, PEOPLE, ROTA, WORK, WORK_ON};
 use crate::run::{Put, Row, Run, both, same_name};
 use base::{
-    desk::Fields, Result,
-    user::Role,
+    Result,
+    desk::Fields,
     desk::{Done, Visit, refuse},
     rusqlite::{OptionalExtension, params},
-    say,
-    text,
+    say, text,
+    user::Role,
 };
 use std::collections::BTreeSet;
 
@@ -172,7 +172,9 @@ fn minute(row: &Row, column: &str, usual: i64) -> Result<i64> {
 
 pub(crate) fn rota(run: &mut Run, row: &Row) -> Result<Option<Put>> {
     let code = run.needed(row, "Mã người")?;
-    let person = if run.value(PEOPLE, code)?.is_some() { run.person(code)? } else {
+    let person = if run.value(PEOPLE, code)?.is_some() {
+        run.person(code)?
+    } else {
         let Some(name) = run.look(row, "Mã người", PEOPLE)? else { return Ok(None) };
         name
     };
@@ -212,11 +214,7 @@ pub(crate) fn work(run: &mut Run, book: &Book) -> Result<()> {
     let links = book.tab(WORK_ON);
     let on = |code: &str| -> Vec<(usize, String)> {
         links.map_or_else(Vec::new, |t| {
-            t.lines
-                .iter()
-                .filter(|l| t.get(l, "Mã bảo trì").eq_ignore_ascii_case(code))
-                .map(|l| (l.no, t.get(l, "Mã thiết bị").to_string()))
-                .collect()
+            t.lines.iter().filter(|l| t.get(l, "Mã bảo trì").eq_ignore_ascii_case(code)).map(|l| (l.no, t.get(l, "Mã thiết bị").to_string())).collect()
         })
     };
     let mut done = BTreeSet::new();
@@ -375,6 +373,11 @@ pub(crate) fn setting(run: &mut Run, row: &Row) -> Result<Option<Put>> {
     }
     if !run.v.may(Role::Admin) {
         return Err(no_module("Khóa"));
+    }
+    if !base::desk::has_setting(run.v, row.get("Khóa")) {
+        let what = say!(run.v, "Bản này không có thiết lập đó nên dòng này không dùng.", "This version has no such setting, so the row is not used.");
+        run.warn(row, "Khóa", what);
+        return Ok(None);
     }
     let changed = base::desk::set_setting(run.v, row.get("Khóa"), value)?;
     Ok(Some(if changed { Put::Changed } else { Put::Same }))

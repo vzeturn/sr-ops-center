@@ -3,7 +3,10 @@
 use super::*;
 use sheet::{Column, Kind, Sheet};
 
-pub(super) fn workbook(sheets: &[(&str, &[&str], &[&[&str]])]) -> Vec<u8> {
+/// Name, headings, rows.
+type Made<'a> = (&'a str, &'a [&'a str], &'a [&'a [&'a str]]);
+
+pub(super) fn workbook(sheets: &[Made]) -> Vec<u8> {
     let owned: Vec<Sheet> = sheets
         .iter()
         .map(|(name, heads, rows)| Sheet {

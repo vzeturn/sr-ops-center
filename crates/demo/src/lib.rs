@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use tokio::{sync::watch, task::block_in_place};
 
 /// All modules, for their tables.
-const MODULES: [Module; 10] = [
+const MODULES: [Module; 11] = [
     monitor::MODULE,
     plan::MODULE,
     probe::MODULE,

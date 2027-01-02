@@ -4,12 +4,11 @@ use crate::book::{self, Book};
 use crate::run::{self, Fault, Report};
 use crate::{back, copies};
 use base::{
-    Result,
-    db,
+    Result, db,
     demo::Demo,
     desk::{Act, Answer, Done, Page, Part, View, Visit, bytes, card, form, hidden, link, link_button, plain, refuse, row, table},
-    html::Html,
     html,
+    html::Html,
     rusqlite::OptionalExtension,
     say, text,
     user::Role,
@@ -56,10 +55,8 @@ fn typed_page(v: &Visit, page: &str) -> String {
 
 /// The last import and the copy made before it, if the copy is still there.
 fn last(v: &Visit) -> Result<Option<(i64, String, String)>> {
-    let run: Option<(i64, String, String)> = v
-        .db
-        .query_row("SELECT at,who,copy FROM setup_run ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .optional()?;
+    let run: Option<(i64, String, String)> =
+        v.db.query_row("SELECT at,who,copy FROM setup_run ORDER BY id DESC LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
     Ok(run.filter(|r| std::path::Path::new(&r.2).is_file()))
 }
 
@@ -76,11 +73,7 @@ fn pick(v: &Visit) -> Html {
 }
 
 fn no_way_back(v: &Visit) -> String {
-    say!(
-        v,
-        "Đây là bản dùng thử: khi nhập không có bản sao và không có nút quay lại.",
-        "This is the demo: an import makes no copy and there is no way back."
-    )
+    say!(v, "Đây là bản dùng thử: khi nhập không có bản sao và không có nút quay lại.", "This is the demo: an import makes no copy and there is no way back.")
 }
 
 fn front(v: &Visit) -> Result<Answer> {
@@ -105,21 +98,14 @@ fn front(v: &Visit) -> Result<Answer> {
         "Mật khẩu và khóa không bao giờ được đọc từ tệp. Những phần này gõ trực tiếp trên trang:",
         "No password or key is ever read from a file. These are typed on their own pages:"
     );
-    let pages: Html = ["/connect/links", "/alert/ways", "/base/access", "/plan"]
-        .iter()
-        .map(|p| html!("<li>{}</li>", link(p, &typed_page(v, p))))
-        .collect();
+    let pages: Html = ["/connect/links", "/alert/ways", "/base/access", "/plan"].iter().map(|p| html!("<li>{}</li>", link(p, &typed_page(v, p)))).collect();
     body.push(card(&say!(v, "Gõ bằng tay", "Typed by hand"), html!("<p>{}</p><ul>{}</ul>", typed, pages)));
     if v.demo != Demo::Off {
         body.push(html!("<p class=\"sub\">{}</p>", no_way_back(v)));
     } else {
         body.push(card(&say!(v, "Quay lại", "Way back"), way_back(v)?));
     }
-    Ok(Answer::Page(Page {
-        title: say!(v, "Nhập hạ tầng", "Set up from Excel"),
-        body: body.into_iter().collect(),
-        ..Page::default()
-    }))
+    Ok(Answer::Page(Page { title: say!(v, "Nhập hạ tầng", "Set up from Excel"), body: body.into_iter().collect(), ..Page::default() }))
 }
 
 fn way_back(v: &Visit) -> Result<Html> {
@@ -204,10 +190,7 @@ fn take(v: &Visit) -> Result<Done> {
     let ticked = |name: &str| !picked || names.contains(&name);
     let go = v.sent.get("go") == "1";
     if go && back::waiting(v.db, v.now)? {
-        return Err(refuse(
-            "Đang chờ quay lại lần nhập trước. Hãy đợi xong rồi nhập.",
-            "A way back is waiting to be done. Import after it.",
-        ));
+        return Err(refuse("Đang chờ quay lại lần nhập trước. Hãy đợi xong rồi nhập.", "A way back is waiting to be done. Import after it."));
     }
     // The trial is the import itself, taken back at the end.
     v.db.execute_batch("SAVEPOINT setup_take")?;
@@ -241,7 +224,11 @@ fn result(v: &Visit, book: &Book, report: &Report, ticked: &dyn Fn(&str) -> bool
     } else if errors > 0 {
         say!(v, "Chưa ghi gì: có {errors} lỗi cần sửa trong tệp.", "Nothing was written: {errors} errors in the file need to be repaired.")
     } else {
-        say!(v, "Xem thử, chưa ghi gì: {added} thêm mới, {changed} thay đổi, {same} giữ nguyên.", "A trial, nothing written: {added} added, {changed} changed, {same} the same.")
+        say!(
+            v,
+            "Xem thử, chưa ghi gì: {added} thêm mới, {changed} thay đổi, {same} giữ nguyên.",
+            "A trial, nothing written: {added} added, {changed} changed, {same} the same."
+        )
     };
     body.push(html!("<p role=\"status\"><strong>{}</strong></p>", summary));
     if errors > 0 {
@@ -252,7 +239,8 @@ fn result(v: &Visit, book: &Book, report: &Report, ticked: &dyn Fn(&str) -> bool
     }
 
     // The sheets of the file with their ticks; the file goes along, so that it is not chosen again.
-    let heads = [say!(v, "Trang", "Sheet"), say!(v, "Dòng", "Rows"), say!(v, "Thêm mới", "Added"), say!(v, "Thay đổi", "Changed"), say!(v, "Giữ nguyên", "Same")];
+    let heads =
+        [say!(v, "Trang", "Sheet"), say!(v, "Dòng", "Rows"), say!(v, "Thêm mới", "Added"), say!(v, "Thay đổi", "Changed"), say!(v, "Giữ nguyên", "Same")];
     let rows = book
         .tabs
         .iter()
@@ -290,11 +278,8 @@ fn result(v: &Visit, book: &Book, report: &Report, ticked: &dyn Fn(&str) -> bool
         let rows = book.typed.iter().map(|(what, n, page)| row(&[plain(what), plain(&n.to_string()), link(page, &typed_page(v, page))])).collect();
         body.push(card(&say!(v, "Không nhập từ tệp: gõ bằng tay", "Not imported: type it by hand"), table(&heads.each_ref().map(String::as_str), rows, "")));
     }
-    let mut unused: Vec<Html> = book
-        .unknown
-        .iter()
-        .map(|(name, n)| row(&[plain(name), plain(&say!(v, "cả trang", "the whole sheet")), plain(&n.to_string())]))
-        .collect();
+    let mut unused: Vec<Html> =
+        book.unknown.iter().map(|(name, n)| row(&[plain(name), plain(&say!(v, "cả trang", "the whole sheet")), plain(&n.to_string())])).collect();
     unused.extend(report.unused.iter().map(|(sheet, column, n)| row(&[plain(sheet), plain(column), plain(&n.to_string())])));
     if !unused.is_empty() {
         let heads = [say!(v, "Trang", "Sheet"), say!(v, "Cột", "Column"), say!(v, "Dòng", "Rows")];
@@ -303,5 +288,10 @@ fn result(v: &Visit, book: &Book, report: &Report, ticked: &dyn Fn(&str) -> bool
     if v.demo != Demo::Off {
         body.push(html!("<p class=\"sub\">{}</p>", no_way_back(v)));
     }
-    Page { title: say!(v, "Nhập hạ tầng", "Set up from Excel"), right: link_button("/setup", &say!(v, "Tệp khác", "Another file")), body: body.into_iter().collect(), ..Page::default() }
+    Page {
+        title: say!(v, "Nhập hạ tầng", "Set up from Excel"),
+        right: link_button("/setup", &say!(v, "Tệp khác", "Another file")),
+        body: body.into_iter().collect(),
+        ..Page::default()
+    }
 }

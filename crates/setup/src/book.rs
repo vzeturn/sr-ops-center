@@ -254,10 +254,7 @@ pub(crate) fn read(bytes: Vec<u8>) -> Result<Book> {
         book.tabs.push(tab);
     }
     if book.tabs.is_empty() {
-        return Err(refuse(
-            "Tệp này không có trang nào của tệp mẫu để nhập.",
-            "This file has none of the sheets of the sample that can be imported.",
-        ));
+        return Err(refuse("Tệp này không có trang nào của tệp mẫu để nhập.", "This file has none of the sheets of the sample that can be imported."));
     }
     Ok(book)
 }

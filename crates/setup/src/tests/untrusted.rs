@@ -63,17 +63,13 @@ fn hours_of_a_date_are_kept_and_another_way_of_writing_it_is_an_error() {
     take(&s.db, NOW, Demo::Off, &devices, true, None).unwrap();
     let head: &[&str] = &["Mã", "Tên việc", "Bắt đầu", "Kết thúc", "Lặp lại"];
     let on: &[&str] = &["Mã bảo trì", "Mã thiết bị"];
-    let good = workbook(&[
-        ("Bảo trì", head, &[&["M1", "Update", "2027-02-01 22:30", "2027-02-01 23:30", "một lần"]]),
-        ("Bảo trì - thiết bị", on, &[&["M1", "A"]]),
-    ]);
+    let good =
+        workbook(&[("Bảo trì", head, &[&["M1", "Update", "2027-02-01 22:30", "2027-02-01 23:30", "một lần"]]), ("Bảo trì - thiết bị", on, &[&["M1", "A"]])]);
     let page = take(&s.db, NOW, Demo::Off, &good, true, None).unwrap();
     assert!(page.contains("Imported:"), "{page}");
     assert_eq!(one(&s.db, "SELECT began FROM base_work"), base::text::parse_local("2027-02-01T22:30").unwrap());
-    let bad = workbook(&[
-        ("Bảo trì", head, &[&["M2", "Other", "31/12/2027 22:00", "2027-12-31 23:00", "một lần"]]),
-        ("Bảo trì - thiết bị", on, &[&["M2", "A"]]),
-    ]);
+    let bad =
+        workbook(&[("Bảo trì", head, &[&["M2", "Other", "31/12/2027 22:00", "2027-12-31 23:00", "một lần"]]), ("Bảo trì - thiết bị", on, &[&["M2", "A"]])]);
     let all = faults(&s.db, &bad);
     assert!(all.iter().any(|f| f.0 == "Bảo trì" && f.1 == 2), "{all:?}");
 }

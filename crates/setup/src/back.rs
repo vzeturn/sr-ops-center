@@ -20,9 +20,8 @@ pub(crate) fn ask(db: &Connection, now: i64, who: &str, copy: &str) -> Result<()
 }
 
 pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<()> {
-    let wish: Option<(String, i64, String)> = db
-        .query_row("SELECT copy,at,who FROM setup_back WHERE done IS NULL AND fault IS NULL", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-        .optional()?;
+    let wish: Option<(String, i64, String)> =
+        db.query_row("SELECT copy,at,who FROM setup_back WHERE done IS NULL AND fault IS NULL", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).optional()?;
     let Some((copy, at, who)) = wish else { return Ok(()) };
     if now - at > VOID || at - now > VOID {
         db.execute("UPDATE setup_back SET fault='void' WHERE id=1", [])?;

@@ -3,7 +3,7 @@
 
 use crate::book::{BUILDINGS, FLOORS, RACKS, ROOMS};
 use crate::run::{Put, Row, Run, both, same_name};
-use base::{desk::Fields, Result, desk::refuse, say};
+use base::{Result, desk::Fields, desk::refuse, say};
 use plan::{Building, Floor, Place, Room};
 
 const ROOM_KINDS: [&str; 7] = ["office", "shop", "server", "corridor", "meeting", "storage", "other"];
@@ -103,10 +103,7 @@ pub(crate) fn floor(run: &mut Run, row: &Row) -> Result<Option<Put>> {
     let next = b.floors.iter().map(|f| f.level + 1).max().unwrap_or(1);
     let known = run.value(FLOORS, &row.code)?;
     let all = || run.doc.buildings.iter().flat_map(|b| &b.floors);
-    let found = all()
-        .find(|f| known.as_deref() == Some(&f.id))
-        .or_else(|| b.floors.iter().find(|f| same_name(&f.name, name)))
-        .map(|f| f.id.clone());
+    let found = all().find(|f| known.as_deref() == Some(&f.id)).or_else(|| b.floors.iter().find(|f| same_name(&f.name, name))).map(|f| f.id.clone());
     let id = found.clone().unwrap_or_else(|| id_of("f-", &row.code));
     let registered = run.register(row)?;
     let before = run.doc.clone();
@@ -168,10 +165,7 @@ pub(crate) fn room(run: &mut Run, row: &Row) -> Result<Option<Put>> {
     let known = run.value(ROOMS, &row.code)?;
     let all = || run.doc.buildings.iter().flat_map(|b| &b.floors).flat_map(|f| &f.rooms);
     let here = || run.doc.buildings.iter().flat_map(|b| &b.floors).filter(|f| f.id == floor).flat_map(|f| &f.rooms);
-    let found = all()
-        .find(|r| known.as_deref() == Some(&r.id))
-        .or_else(|| here().find(|r| same_name(&r.name, name)))
-        .map(|r| r.id.clone());
+    let found = all().find(|r| known.as_deref() == Some(&r.id)).or_else(|| here().find(|r| same_name(&r.name, name))).map(|r| r.id.clone());
     let id = found.clone().unwrap_or_else(|| id_of("r-", &row.code));
     let registered = run.register(row)?;
     let before = run.doc.clone();
@@ -209,12 +203,7 @@ pub(crate) fn room(run: &mut Run, row: &Row) -> Result<Option<Put>> {
 /// Where something stands on the floor of a room. Without X and Y it stays where it is on that floor, and comes
 /// to the middle of the room otherwise. The flag says that the middle was taken.
 pub(crate) fn stand(run: &Run, room: &str, now: Option<&Place>, x: Option<f64>, y: Option<f64>, turn: Option<f64>) -> Option<(Place, bool)> {
-    let (floor, r) = run
-        .doc
-        .buildings
-        .iter()
-        .flat_map(|b| &b.floors)
-        .find_map(|f| f.rooms.iter().find(|r| r.id == room).map(|r| (f.id.clone(), r)))?;
+    let (floor, r) = run.doc.buildings.iter().flat_map(|b| &b.floors).find_map(|f| f.rooms.iter().find(|r| r.id == room).map(|r| (f.id.clone(), r)))?;
     let here = now.filter(|p| p.floor.as_deref() == Some(&floor));
     let (px, py) = (x.or(here.and_then(|p| p.x)), y.or(here.and_then(|p| p.y)));
     let middle = px.is_none() || py.is_none();
@@ -242,10 +231,7 @@ pub(crate) fn rack(run: &mut Run, row: &Row) -> Result<Option<Put>> {
     run.number(row, "Số U", 1.0, 100.0)?;
     let all = plan::all(run.v.db)?;
     let known = run.value(RACKS, &row.code)?;
-    let found = all
-        .iter()
-        .find(|d| known.as_deref() == Some(&d.id))
-        .or_else(|| all.iter().find(|d| d.r#type == "rack" && same_name(&d.name, name)));
+    let found = all.iter().find(|d| known.as_deref() == Some(&d.id)).or_else(|| all.iter().find(|d| d.r#type == "rack" && same_name(&d.name, name)));
     let mut fields = vec![("id", found.map_or("", |d| &d.id)), ("name", name)];
     if found.is_none() {
         fields.push(("type", "rack"));

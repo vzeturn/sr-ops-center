@@ -1609,6 +1609,11 @@ fn setting_save(v: &Visit) -> Result<Done> {
     Ok(Done::Go("/base/settings".into()))
 }
 
+/// Whether the product or a module that is on has a setting of this name.
+pub fn has_setting(v: &Visit, key: &str) -> bool {
+    v.parts().flat_map(|(_, p)| p.settings).chain(DESK.settings).any(|s| s.key == key)
+}
+
 /// Changes one setting of the product or of a module that is on, with its check and the audit line.
 /// False: it had this value already.
 pub fn set_setting(v: &Visit, key: &str, value: &str) -> Result<bool> {

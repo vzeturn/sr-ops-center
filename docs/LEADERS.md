@@ -19,7 +19,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
-| Add, change, remove by hand; import from Excel/CSV | Zabbix templates/hosts [ztpl]; NetBox [nbdev] | have | crates/base/src/park.rs, asset.rs: preview first, all or nothing | high | a | S |
+| Add, change, remove by hand; import from Excel/CSV | Zabbix templates/hosts [ztpl]; NetBox [nbdev] | have | crates/base/src/park.rs, asset.rs; whole installation from one workbook: crates/setup; preview first, all or nothing | high | a | S |
 | Hardware inventory: types, components, cables, racks | NetBox [nbdev] | have | crates/plan/src/devices.rs, types.rs: type, maker, model, serial, rack and unit, port of the switch, virtual machines of a host; cables between ports are written by hand in crates/register; no parts inside a device | middle | a | M |
 | IP address management | NetBox [ipam] | have | crates/register: VLANs and IP ranges written by hand; no record per address, no next free address | low | - | L |
 

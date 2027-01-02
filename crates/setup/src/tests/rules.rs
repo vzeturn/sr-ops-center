@@ -64,6 +64,19 @@ fn one_wrong_cell_writes_nothing_of_the_other_rows() {
 }
 
 #[test]
+fn a_range_in_any_form_is_not_an_address() {
+    let s = site("ranges");
+    let cells = ["192.0.2.0/24", "192.0.2.1, 192.0.2.2", "https://192.0.2.1-9/", "tcp://192.0.2.0/24", "192.0.2.*"];
+    for cell in cells {
+        let file = workbook(&[("Thiết bị", DEVICE, &[&["A", "One", cell, "", ""]])]);
+        let all = faults(&s.db, &file);
+        assert!(all.contains(&("Thiết bị".to_string(), 2, "Địa chỉ".to_string())), "{cell}: {all:?}");
+    }
+    let file = workbook(&[("Thiết bị", DEVICE, &[&["A", "Page", "https://192.0.2.1/x", "", ""], &["B", "Port", "tcp://192.0.2.2:502", "", ""]])]);
+    assert!(faults(&s.db, &file).is_empty());
+}
+
+#[test]
 fn hand_edits_stay_empty_cells_keep_and_nothing_is_deleted() {
     let s = site("by-hand");
     let first = workbook(&[("Thiết bị", DEVICE, &[&["A", "Switch", "192.0.2.1", "Maker", ""], &["B", "Server", "192.0.2.2", "", ""]])]);

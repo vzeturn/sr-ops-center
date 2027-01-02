@@ -180,8 +180,8 @@ impl<'v, 'a> Run<'v, 'a> {
             let column = tab.heads.get(at).cloned().unwrap_or_default();
             let what = say!(
                 self.v,
-                "Đây là dòng mẫu. Hãy thay bằng dữ liệu thật của mình, hoặc xóa dòng.",
-                "This is an example row. Replace it with your own data, or delete the row."
+                "Đây là dòng ví dụ (có chữ MẪU). Hãy thay bằng dữ liệu thật của mình, hoặc xóa dòng.",
+                "This is an example row (it has the word MẪU). Replace it with your own data, or delete the row."
             );
             self.fault(sheet, line.no, &column, what);
             self.bad.insert((sheet, code));
@@ -249,11 +249,7 @@ impl<'v, 'a> Run<'v, 'a> {
     /// What a code of this sheet became here, in this run or an earlier one.
     pub fn value(&self, sheet: &str, code: &str) -> Result<Option<String>> {
         let code = code.split_whitespace().collect::<Vec<_>>().join(" ").to_uppercase();
-        Ok(self
-            .v
-            .db
-            .query_row("SELECT value FROM setup_code WHERE sheet=?1 AND code=?2", [sheet, &code], |r| r.get(0))
-            .optional()?)
+        Ok(self.v.db.query_row("SELECT value FROM setup_code WHERE sheet=?1 AND code=?2", [sheet, &code], |r| r.get(0)).optional()?)
     }
 
     pub fn remember(&self, sheet: &str, code: &str, value: &str) -> Result<()> {
@@ -300,10 +296,7 @@ impl<'v, 'a> Run<'v, 'a> {
         }
         match text.parse::<f64>().ok().filter(|n| (least..=most).contains(n)) {
             Some(n) => Ok(Some(n)),
-            None => Err(refuse(
-                format!("{column}: phải là số từ {least} đến {most}."),
-                format!("{column}: must be a number from {least} to {most}."),
-            )),
+            None => Err(refuse(format!("{column}: phải là số từ {least} đến {most}."), format!("{column}: must be a number from {least} to {most}."))),
         }
     }
 
