@@ -289,3 +289,24 @@ Written before the code. The name in square brackets is the test that holds the 
 231. With demo data, messages and two new devices are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
 232. A real switch, router or firewall points its syslog at the server and its messages show under Device messages. Not tried yet.
 233. The hourly look in a real range finds an unknown device. Not tried yet.
+
+## Infrastructure register, deadlines and restore proofs
+N. The importer adds a row, changes it and finds it the same the second time; an empty value keeps what is there. [register: a_row_is_added_once_changed_and_kept_where_the_value_is_empty]
+N. A wrong value or an unknown column is refused, the refusal names the column, and nothing is written. [register: a_refusal_names_the_column_and_writes_nothing]
+N. A removed row stays in the table and comes back without its old values. [register: a_removed_row_stays_in_the_table_and_comes_back_without_its_old_values]
+N. A reference to a row that is not there is a warning until the row is there. [register: a_reference_to_nothing_is_a_warning_until_the_row_is_there]
+N. Rows hang on a device by device code or name and show on the page of the device; one device has one row of a kind. [register: rows_hang_on_devices_by_code_or_name_and_one_device_has_one_row_of_a_kind]
+N. A deadline opens one fault when the number of days set by the administrator is reached, not again each day, and it ends when the date is moved. [register: a_deadline_is_told_once_on_its_day_and_ends_when_the_date_moves]
+N. The number of days written on a row counts before the general one. [register: the_number_of_days_of_a_row_counts_before_the_general_one]
+N. Contract, licence, certificate and UPS battery dates are deadlines with the person who is responsible; a removed device has none. [register: every_kind_of_date_is_a_deadline_with_who_is_responsible]
+N. A reminder set aside by a person, or a removed row, ends the fault. [register: a_reminder_set_aside_or_a_removed_row_ends_the_fault]
+N. A backup is a deadline until a restore test has worked within the set number of days. [register: a_backup_is_due_until_a_restore_test_has_worked]
+N. A restore test is written once, kept in its own history, and told to the control that it names. [register: a_restore_test_is_written_once_and_tells_the_control]
+N. A reader sees the register and cannot change it. [register: only_an_operator_may_change]
+N. The form adds, changes and removes a row and does not write over a change made meanwhile. [register: the_form_adds_changes_and_removes_and_does_not_write_over_another_change]
+N. A list is searched, sorted with numbers in order, and taken out as CSV. [register: a_list_is_searched_and_sorted_by_numbers]
+N. With demo data every page of the register has something to show in both languages. [register: the_demo_fills_every_page_in_both_languages]
+N. A restore test that worked sets the last test day of the control and adds the evidence once. [risk: a_restore_that_worked_sets_the_day_and_adds_the_evidence_once]
+N. A restore test that did not work is added as evidence and does not move the day. [risk: a_restore_that_did_not_work_is_evidence_and_does_not_move_the_day]
+N. An older proof never moves the day back, and an unknown control code changes nothing. [risk: an_older_proof_never_moves_the_day_back_and_an_unknown_code_changes_nothing]
+N. When the evidence is full, old lines of the register make room and what a person wrote stays. [risk: a_full_evidence_drops_old_lines_of_the_register_and_never_what_a_person_wrote]

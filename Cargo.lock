@@ -523,6 +523,7 @@ dependencies = [
  "monitor",
  "plan",
  "probe",
+ "register",
  "risk",
  "tokio",
  "watch",
@@ -1629,6 +1630,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "register"
+version = "1.2701.7"
+dependencies = [
+ "base",
+ "chrono",
+ "incidents",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2052,6 +2062,7 @@ dependencies = [
  "monitor",
  "plan",
  "probe",
+ "register",
  "risk",
  "tokio",
  "watch",
@@ -2071,6 +2082,7 @@ dependencies = [
  "monitor",
  "plan",
  "probe",
+ "register",
  "risk",
  "tokio",
  "watch",

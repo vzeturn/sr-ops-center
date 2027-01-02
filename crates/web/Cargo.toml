@@ -13,6 +13,7 @@ history.workspace = true
 watch.workspace = true
 incidents.workspace = true
 risk.workspace = true
+register.workspace = true
 probe.workspace = true
 plan.workspace = true
 axum.workspace = true
