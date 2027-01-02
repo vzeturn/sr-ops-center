@@ -28,7 +28,7 @@ The first command only names what is missing and what will be done. Without IIS 
     & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" old D:\kuma-dash.db
     & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" old D:\kuma-dash.db go
 
-**Back to a copy:** the data is copied every night to `C:\ProgramData\SR Ops Center\copies`. This keeps the data of now and then replaces it; everything written after that copy, the roles of people too, is as it was then:
+**Back to a copy:** the data is copied every night to `C:\ProgramData\SR Ops Center\copies`. This keeps the data of now (the newest 3 are kept) and then replaces it. What was written after that copy is gone; people's rights, keys, screens and switched-off links stay as they are now, and everybody signs in again. If the data of now is damaged, these too are those of the copy:
 
     & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" back "C:\ProgramData\SR Ops Center\copies\<file>.db"
     Restart-Service SROpsCenter

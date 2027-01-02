@@ -93,6 +93,16 @@ pub fn allowed(ip: IpAddr) -> bool {
     }
 }
 
+/// Whether an address that a person types may be asked at all. A name is judged when it is resolved.
+pub fn may_ask(host: &str) -> bool {
+    let host = host.trim_start_matches('[').trim_end_matches(']').trim_end_matches('.');
+    let own = IpAddr::from([127, 0, 0, 1]);
+    match host.parse() {
+        Ok(ip) => allowed(ip),
+        Err(_) => !host.eq_ignore_ascii_case("localhost") || allowed(own),
+    }
+}
+
 /// Resolves the name first and judges the addresses it got, so that no name leads where an address may not.
 pub async fn connect(host: &str, port: u16) -> Result<TcpStream, Why> {
     let found: Vec<SocketAddr> = tokio::net::lookup_host((host, port)).await.map_err(|_| why("Không tìm thấy tên này.", "The name was not found."))?.collect();

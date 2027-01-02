@@ -90,9 +90,9 @@ pub fn draft(db: &Connection, who: &str) -> Result<Option<(i64, i64, i64, String
     Ok(db.query_row("SELECT at,base,rev,doc FROM plan_draft WHERE who=?1", [who], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional()?)
 }
 
-pub fn draft_drop(db: &Connection, who: &str) -> Result<()> {
-    db.execute("DELETE FROM plan_draft WHERE who=?1", [who])?;
-    Ok(())
+/// Whether there was one.
+pub fn draft_drop(db: &Connection, who: &str) -> Result<bool> {
+    Ok(db.execute("DELETE FROM plan_draft WHERE who=?1", [who])? > 0)
 }
 
 /// The content type by the first bytes. SVG can carry scripts and is none of them.

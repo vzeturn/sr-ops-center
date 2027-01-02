@@ -1,6 +1,7 @@
 //! Words and numbers in both languages, and local time of the server.
 
 use chrono::{DateTime, Datelike, Local, TimeZone};
+use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Lang {
@@ -32,6 +33,16 @@ pub fn fold(s: &str) -> String {
         .map(|c| if c.is_ascii() { c } else { MARKS.iter().find(|m| m.0.contains(c)).map_or(c, |m| m.1) })
         .collect();
     plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// A text that fits: one that is too long keeps its beginning and gets a short mark of the whole, so that two long ones stay two.
+pub fn within(text: &str, most: usize) -> String {
+    if text.chars().count() <= most {
+        return text.to_string();
+    }
+    let mark: String = Sha256::digest(text.as_bytes()).iter().take(4).map(|b| format!("{b:02x}")).collect();
+    let begin: String = text.chars().take(most.saturating_sub(mark.len() + 1)).collect();
+    format!("{begin}-{mark}")
 }
 
 /// Whether a spreadsheet would calculate this text, or only the marks in front of it keep it from that.

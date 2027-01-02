@@ -19,6 +19,7 @@ fn modules() -> Vec<base::Module> {
         ::watch::MODULE,
         register::MODULE,
         risk::MODULE,
+        setup::MODULE,
     ]
 }
 
@@ -75,8 +76,11 @@ fn main() -> Result<()> {
     // Before anything reads the data: they may be damaged.
     if let ["back", path] = words.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         let at = place::folder().join("sr-ops-center.db");
-        let before = copy::back_at(&at, &modules(), Path::new(path), now())?;
+        let (before, carried) = base::back::back_at(&at, &modules(), Path::new(path), now())?;
         println!("The data is that of {path} again.\nWhat was there before: {}\nNow restart the service: Restart-Service SROpsCenter", before.display());
+        if !carried {
+            println!("The data of before could not be read: rights, keys and screens are those of the copy. Check them");
+        }
         return Ok(());
     }
     let mut file = data(&place::folder())?;

@@ -240,7 +240,7 @@ fn a_check_is_added_shown_changed_and_removed() {
     let typed = |name: &'static str, target: &'static str| [("id", "1"), ("name", name), ("kind", "web"), ("target", target), ("every", "60"), ("on", "1")];
     page(&db, "checks", None);
     page(&db, "new", None);
-    for wrong in ["ftp://192.0.2.10/", "https://name:word@192.0.2.10/", "192.0.2.10"] {
+    for wrong in ["ftp://192.0.2.10/", "https://name:word@192.0.2.10/", "192.0.2.10", "http://169.254.1.1:8080/x", "https://[fe80::1]/", "http://0.0.0.0/"] {
         assert!(act(&db, "add", &typed("Intranet", wrong)).is_err(), "{wrong}");
     }
     act(&db, "add", &typed("Intranet", "https://192.0.2.10/")).unwrap();

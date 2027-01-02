@@ -20,7 +20,7 @@ use base::{Module, SECOND, job};
 
 pub use demo::pretend;
 pub use kinds::{Field, KINDS, Kind, Type, kind};
-pub use store::{Loose, Put, loose, put};
+pub use store::{Loose, Many, Put, loose, put};
 
 pub const MODULE: Module = Module {
     id: "register",
@@ -30,6 +30,7 @@ pub const MODULE: Module = Module {
     jobs: &[job::Job { name: "register.due", every: 60 * SECOND, work: job::Work::Short(due::tick) }],
     desk: Some(desk::DESK),
     old: &[],
+    carry: None,
 };
 
 /// `key` is the code in small letters. A removed row keeps its place. `register_alarm` holds what was told about a

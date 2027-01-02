@@ -115,25 +115,35 @@ fn account(app: &App, ask: &Ask) -> Result<Result<Option<user::Account>>> {
 /// Runs `work` for the person who asks, or shows the door. Everything is read from one state of the database.
 fn with(app: &App, ask: &Ask, change: bool, work: impl FnOnce(&Visit) -> Result<Response>) -> Result<Response> {
     let found = if change && (ask.module.as_str(), ask.path.as_str()) == ("base", "role-give") { account(app, ask)? } else { Ok(None) };
-    let db = app.desk();
-    let Some(who) = who(&db, ask)? else { return Ok(door(app, ask)) };
+    let aside = change && app.modules.iter().any(|m| m.id == ask.module && m.desk.as_ref().is_some_and(|d| d.aside.iter().any(|a| a.path == ask.path)));
+    let (own, shared);
+    let db: &crate::rusqlite::Connection = if aside {
+        let path = app.desk().path().unwrap_or_default().to_string();
+        own = db::open(std::path::Path::new(&path))?;
+        &own
+    } else {
+        shared = app.desk();
+        &shared
+    };
+    let Some(who) = who(db, ask)? else { return Ok(door(app, ask)) };
     let kind = if change { crate::rusqlite::TransactionBehavior::Immediate } else { crate::rusqlite::TransactionBehavior::Deferred };
-    let shown = if demo::real(&ask.module, &ask.path) { None } else { demo::open(&db)? };
+    let shown = if demo::real(&ask.module, &ask.path) { None } else { demo::open(db)? };
     let state = match &shown {
         Some(_) => Demo::Shown,
-        None if demo::on(&db)? => Demo::Behind,
+        None if demo::on(db)? => Demo::Behind,
         None => Demo::Off,
     };
-    let tx = crate::rusqlite::Transaction::new_unchecked(shown.as_ref().unwrap_or(&db), kind)?;
+    let data = shown.as_ref().unwrap_or(db);
+    let tx = if aside { None } else { Some(crate::rusqlite::Transaction::new_unchecked(data, kind)?) };
     let mut on = Vec::new();
     for m in &app.modules {
-        if db::module_on(&db, m.id)? {
+        if db::module_on(db, m.id)? {
             on.push(m);
         }
     }
     let answer = {
         let v = Visit {
-            c: crate::Ctx { db: &tx, now: now(), lang: ask.lang },
+            c: crate::Ctx { db: data, now: now(), lang: ask.lang },
             who: &who,
             me: ask.caller.person.as_ref(),
             id: ask.id,
@@ -147,7 +157,10 @@ fn with(app: &App, ask: &Ask, change: bool, work: impl FnOnce(&Visit) -> Result<
         work(&v)
     };
     // A page that shows a refusal is an answer too: only a change that went well is kept.
-    if change && answer.as_ref().is_ok_and(|a| a.status().is_success() || a.status().is_redirection()) {
+    if change
+        && answer.as_ref().is_ok_and(|a| a.status().is_success() || a.status().is_redirection())
+        && let Some(tx) = tx
+    {
         tx.commit()?;
     }
     answer
@@ -235,7 +248,7 @@ fn go(to: &str) -> Response {
 fn change(app: &App, ask: &Ask) -> Result<Response> {
     with(app, ask, true, |v| {
         let here = format!("/{}/{}", ask.module, ask.path);
-        let Some(act) = part(v, &ask.module).and_then(|p| p.acts.iter().find(|a: &&Act| a.path == ask.path)) else {
+        let Some(act) = part(v, &ask.module).and_then(|p| p.acts.iter().chain(p.aside).find(|a: &&Act| a.path == ask.path)) else {
             return refused(v, app, StatusCode::NOT_FOUND, "?", ask);
         };
         if !v.may(act.need) {

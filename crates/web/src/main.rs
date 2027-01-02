@@ -19,6 +19,7 @@ fn modules() -> Vec<base::Module> {
         ::watch::MODULE,
         register::MODULE,
         risk::MODULE,
+        setup::MODULE,
     ]
 }
 

@@ -11,6 +11,11 @@ mod tests;
 mod types;
 mod wall;
 
+pub use desk::current;
+pub use devices::{Device, all, device, save, specs};
+pub use doc::{Building, Doc, Floor, Place, Room, Spec, check};
+pub use store::publish;
+
 use base::{
     HOUR, Module,
     job::{Job, Work},
@@ -24,6 +29,7 @@ pub const MODULE: Module = Module {
     jobs: &[Job { name: "plan.tidy", every: HOUR, work: Work::Short(tidy) }],
     desk: Some(desk::DESK),
     old: &[],
+    carry: None,
 };
 
 fn tidy(db: &mut base::rusqlite::Connection, now: i64) -> base::Result<()> {

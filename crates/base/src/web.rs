@@ -58,6 +58,7 @@ fn short(text: &str) -> String {
 impl App {
     /// `db` and `desk` are two connections to the same file.
     pub fn new(db: Connection, desk: Connection, modules: Vec<Module>, pairing: Option<String>, directory: Box<dyn Directory>) -> Shared {
+        crate::copy::sweep(&db, crate::copy::TRIAL);
         let part = |f: fn(&wall::Part) -> &'static str| modules.iter().filter_map(|m| m.wall.as_ref()).map(f).collect::<Vec<_>>().join("\n");
         let script = format!("{}\n{}\nwall.start();\n", include_str!("../static/wall.js"), part(|p| p.script));
         let style = format!("{}\n{}", include_str!("../static/wall.css"), part(|p| p.style));

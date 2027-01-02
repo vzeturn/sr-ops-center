@@ -2,6 +2,7 @@
 //! after one refused sign-in, and sends the account only to the certificate that a person confirmed.
 
 mod cable;
+mod carry;
 mod desk;
 mod figures;
 mod make;
@@ -28,6 +29,7 @@ pub const MODULE: Module = Module {
     jobs: &[Job { name: "connect.read", every: 5 * SECOND, work: Work::Short(|db, now| round(db, now, false, &MISSED)) }],
     desk: Some(desk::DESK),
     old: &[],
+    carry: Some(carry::carry),
 };
 
 const TABLES: &str = "

@@ -3,7 +3,6 @@
 use base::{
     Lang, Result, db, refuse,
     rusqlite::{Connection, OptionalExtension, types::Value},
-    say,
     text::{self, fold},
 };
 use std::collections::HashMap;
@@ -444,29 +443,50 @@ fn head(lang: Lang, f: &Field) -> &'static str {
     lang.pick((f.name.0, f.old))
 }
 
+/// A row that cannot be used: the name of the sheet in the file, the row, and why.
+#[derive(Debug, PartialEq)]
+pub struct Fault {
+    pub sheet: String,
+    pub line: usize,
+    pub why: String,
+}
+
 /// What a workbook does: per kind of thing how many are added, changed and the same, and every fault with its place.
 #[derive(Debug, Default, PartialEq)]
 pub struct Outcome {
     pub counts: [[usize; 3]; 3],
-    pub faults: Vec<String>,
+    pub faults: Vec<Fault>,
 }
 
 /// Writes a workbook into the register. The caller takes everything back when there is a fault, or when it only wanted to look.
 pub fn import(db: &Connection, by: &By, bytes: Vec<u8>) -> Result<Outcome> {
-    let lang = by.lang;
     let book = sheet::read(bytes).map_err(|_| {
         refuse(
             "Không đọc được tệp này. Hãy dùng tệp Excel dạng .xlsx, tốt nhất là từ mẫu của trang này.",
             "This file cannot be read. Use an Excel file (.xlsx), best made from the template of this page.",
         )
     })?;
+    let found = ALL.into_iter().any(|t| book.iter().any(|(name, rows)| is_sheet(t, name) && !rows.is_empty()));
+    if !found {
+        return Err(refuse(
+            "Tệp này không có trang nào tên Rủi ro, Việc cần làm hay Biện pháp. Hãy dùng tệp mẫu.",
+            "This file has no sheet called Risks, Actions or Controls. Use the template.",
+        ));
+    }
+    import_sheets(db, by, &book)
+}
+
+fn is_sheet(thing: &Thing, name: &str) -> bool {
+    [thing.sheet.0, thing.sheet.1].iter().any(|s| fold(s) == fold(name))
+}
+
+/// The risks, actions and controls of sheets already read; the first row of each holds the heads.
+/// Sheets with other names are passed over.
+pub fn import_sheets(db: &Connection, by: &By, book: &[(String, Vec<Vec<String>>)]) -> Result<Outcome> {
     let mut out = Outcome::default();
-    let mut found = false;
     for (n, thing) in ALL.into_iter().enumerate() {
-        let (vi, en) = thing.sheet;
-        let Some((name, rows)) = book.iter().find(|(name, _)| [vi, en].iter().any(|s| fold(s) == fold(name))) else { continue };
+        let Some((name, rows)) = book.iter().find(|(name, _)| is_sheet(thing, name)) else { continue };
         let Some(heads) = rows.first() else { continue };
-        found = true;
         let places: Vec<(usize, &Field)> = thing
             .fields
             .iter()
@@ -492,19 +512,12 @@ pub fn import(db: &Connection, by: &By, bytes: Vec<u8>) -> Result<Outcome> {
                 Ok(Did::Nothing(_)) => out.counts[n][2] += 1,
                 Err(e) => match e.downcast_ref::<base::desk::Refused>() {
                     Some(r) => {
-                        let why = r.text(lang);
-                        out.faults.push(say!(by, "Trang {name}, dòng {line}: {why}", "Sheet {name}, row {line}: {why}"));
+                        out.faults.push(Fault { sheet: name.clone(), line, why: r.text(by.lang).to_string() });
                     }
                     None => return Err(e),
                 },
             }
         }
-    }
-    if !found {
-        return Err(refuse(
-            "Tệp này không có trang nào tên Rủi ro, Việc cần làm hay Biện pháp. Hãy dùng tệp mẫu.",
-            "This file has no sheet called Risks, Actions or Controls. Use the template.",
-        ));
     }
     Ok(out)
 }

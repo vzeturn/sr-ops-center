@@ -1393,6 +1393,8 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "device.change" => ("sửa thiết bị", "changed the device"),
         "device.out" => ("gỡ thiết bị", "took the device out"),
         "plan.publish" => ("công bố sơ đồ", "published the map"),
+        "plan.draft" => ("bắt đầu sửa nháp sơ đồ", "began a draft of the map"),
+        "plan.draft.drop" => ("bỏ nháp sơ đồ", "dropped the draft of the map"),
         "plan.picture" => ("thêm ảnh sơ đồ", "added a floor picture"),
         "device.back" => ("dùng lại thiết bị", "used the device again"),
         "device.rest" => ("báo bảo trì", "announced maintenance"),
@@ -1474,6 +1476,12 @@ pub fn action_name(lang: Lang, action: &str) -> String {
         "risk.accept" => ("đồng ý đổi mức", "accepted another level"),
         "risk.refuse" => ("không đồng ý đổi mức", "refused another level"),
         "risk.import" => ("nhập sổ rủi ro", "took in a risk register"),
+        "setup.import" => ("nhập hạ tầng từ Excel", "set up from Excel"),
+        "setup.back" => ("yêu cầu quay lại trước lần nhập", "asked to go back to before the import"),
+        "setup.back.done" => ("đã quay lại trước lần nhập", "went back to before the import"),
+        "setup.back.void" => ("bỏ yêu cầu quay lại vì quá 10 phút", "gave up a wish to go back after 10 minutes"),
+        "setup.back.failed" => ("không quay lại được", "could not go back"),
+        "data.back" => ("đưa dữ liệu về bản sao", "put a copy in the place of the data"),
         other => return other.into(),
     };
     lang.pick(both).into()
@@ -1606,7 +1614,18 @@ fn settings(v: &Visit) -> Result<Answer> {
 }
 
 fn setting_save(v: &Visit) -> Result<Done> {
-    let (key, value) = (v.sent.get("key"), v.sent.get("value"));
+    set_setting(v, v.sent.get("key"), v.sent.get("value"))?;
+    Ok(Done::Go("/base/settings".into()))
+}
+
+/// Whether the product or a module that is on has a setting of this name.
+pub fn has_setting(v: &Visit, key: &str) -> bool {
+    v.parts().flat_map(|(_, p)| p.settings).chain(DESK.settings).any(|s| s.key == key)
+}
+
+/// Changes one setting of the product or of a module that is on, with its check and the audit line.
+/// False: it had this value already.
+pub fn set_setting(v: &Visit, key: &str, value: &str) -> Result<bool> {
     let Some(s) = v.parts().flat_map(|(_, p)| p.settings).chain(DESK.settings).find(|s| s.key == key) else {
         return Err(refuse("Không có thiết lập này.", "There is no such setting."));
     };
@@ -1615,11 +1634,12 @@ fn setting_save(v: &Visit) -> Result<Done> {
         return Err(refuse(format!("Giá trị này không dùng được. {vi}"), format!("This value cannot be used. {en}")));
     }
     let old = setting(v, s)?;
-    if old != value {
-        db::set(v.db, key, value)?;
-        db::audit(v.db, v.now, &v.who.name, "setting.save", key, &format!("{old} → {value}"))?;
+    if old == value {
+        return Ok(false);
     }
-    Ok(Done::Go("/base/settings".into()))
+    db::set(v.db, key, value)?;
+    db::audit(v.db, v.now, &v.who.name, "setting.save", key, &format!("{old} → {value}"))?;
+    Ok(true)
 }
 
 fn module_switch(v: &Visit) -> Result<Done> {

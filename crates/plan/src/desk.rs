@@ -123,7 +123,8 @@ fn kept(text: &str, all: &[devices::Device]) -> Result<Value> {
 }
 
 /// The newest plan and its number; before the first one the plan made from the sites and areas, number 0.
-pub(crate) fn current(db: &base::rusqlite::Connection) -> Result<(i64, doc::Doc)> {
+/// The published plan and its version; before the first one, what the list of devices says.
+pub fn current(db: &base::rusqlite::Connection) -> Result<(i64, doc::Doc)> {
     let version = store::newest(db)?;
     Ok(match store::version_text(db, version)? {
         Some(text) => (version, doc::parse(&text)?),
@@ -237,11 +238,17 @@ fn draft_save(v: &Visit) -> Result<Done> {
     let (base, doc) = (base_of(v)?, sent_doc(v)?);
     let from = store::From { tab: v.sent.get("tab"), rev: v.sent.get("rev").parse().unwrap_or(0) };
     let rev = store::draft_save(v.db, v.now, &v.who.name, &from, base, &doc)?;
+    // The page saves after every stroke: the log tells only that a draft was begun.
+    if rev == 1 {
+        db::audit(v.db, v.now, &v.who.name, "plan.draft", "plan:draft", &format!("from version {base}"))?;
+    }
     Ok(Done::Json(json!({"saved": true, "rev": rev, "at": v.now, "dropped": doc.dropped})))
 }
 
 fn draft_drop(v: &Visit) -> Result<Done> {
-    store::draft_drop(v.db, &v.who.name)?;
+    if store::draft_drop(v.db, &v.who.name)? {
+        db::audit(v.db, v.now, &v.who.name, "plan.draft.drop", "plan:draft", "")?;
+    }
     Ok(Done::Json(json!({"dropped": true})))
 }
 
@@ -253,7 +260,7 @@ fn publish(v: &Visit) -> Result<Done> {
 
 fn device_save(v: &Visit) -> Result<Done> {
     let id = devices::save(v.db, v.now, &v.who.name, v.sent)?;
-    Ok(Done::Json(json!({"id": id})))
+    Ok(Done::Json(json!({"id": id, "device": devices::one(v.db, &id)?})))
 }
 
 fn device_remove(v: &Visit) -> Result<Done> {

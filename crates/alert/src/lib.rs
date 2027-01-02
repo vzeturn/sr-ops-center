@@ -1,6 +1,7 @@
 //! Tells people outside of the pages that something is wrong: by mail, Teams, Telegram or a webhook.
 //! First what has to be said is written down, then it is sent, so that nothing is lost while a server does not answer.
 
+mod carry;
 mod demo;
 mod desk;
 mod duty;
@@ -46,6 +47,7 @@ pub const MODULE: Module = Module {
     ],
     desk: Some(desk::DESK),
     old: &[],
+    carry: Some(carry::carry),
 };
 
 const TABLES: &str = "

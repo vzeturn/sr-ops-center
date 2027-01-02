@@ -86,6 +86,16 @@ pub fn write(sheets: &[Sheet], guide: (&str, &[(&str, &str)])) -> Result<Vec<u8>
 /// Every sheet with the text of its cells, from the first row and column in use on; a day comes as "2026-12-28".
 /// A small file can stand for gigabytes, so everything is counted while it is read and never believed from the file.
 pub fn read(bytes: Vec<u8>) -> Result<Vec<(String, Vec<Vec<String>>)>> {
+    cells(bytes, false)
+}
+
+/// Like `read`, but every cell stays where it stands in the file (rows and columns count from the first
+/// ones), and a date that has a time of day keeps it: "2027-01-16 22:00", or "22:00" alone.
+pub fn read_placed(bytes: Vec<u8>) -> Result<Vec<(String, Vec<Vec<String>>)>> {
+    cells(bytes, true)
+}
+
+fn cells(bytes: Vec<u8>, placed: bool) -> Result<Vec<(String, Vec<Vec<String>>)>> {
     let mut file = zip::ZipArchive::new(Cursor::new(&bytes))?;
     let mut room = LARGEST;
     for i in 0..file.len() {
@@ -112,11 +122,14 @@ pub fn read(bytes: Vec<u8>) -> Result<Vec<(String, Vec<Vec<String>>)>> {
         while let Some(c) = cells.next_cell()? {
             let (row, column) = c.get_position();
             let (row, column) = (row as usize, column as usize);
-            let words = cell(&c.get_value().clone().into());
+            let words = cell(&c.get_value().clone().into(), placed);
             if words.is_empty() {
                 continue;
             }
             (top, left, bottom, right) = (top.min(row), left.min(column), bottom.max(row), right.max(column));
+            if placed {
+                (top, left) = (0, 0);
+            }
             text += words.len() as u64;
             if bottom - top >= ROWS || right - left >= COLUMNS || text > LARGEST {
                 bail!("the sheet {name} is too large");
@@ -140,15 +153,23 @@ pub fn read(bytes: Vec<u8>) -> Result<Vec<(String, Vec<Vec<String>>)>> {
     Ok(out)
 }
 
-fn cell(d: &Data) -> String {
+fn cell(d: &Data, times: bool) -> String {
     match d {
         Data::Empty => String::new(),
         Data::String(s) => s.trim().to_string(),
         Data::Float(f) if f.fract() == 0.0 && f.abs() < 1e15 => format!("{}", *f as i64),
         Data::DateTime(t) => {
             let (y, m, d, ..) = t.to_ymd_hms_milli();
-            format!("{y:04}-{m:02}-{d:02}")
+            let date = format!("{y:04}-{m:02}-{d:02}");
+            let minutes = (t.as_f64().fract() * 1440.0).round() as i64;
+            let time = format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60);
+            match (times, t.as_f64() < 1.0, minutes % 1440) {
+                (true, true, _) => time,
+                (true, false, 1..) => format!("{date} {time}"),
+                _ => date,
+            }
         }
+        Data::DateTimeIso(t) if times && t.len() > 10 => t.chars().take(16).map(|c| if c == 'T' { ' ' } else { c }).collect(),
         Data::DateTimeIso(t) => t.chars().take(10).collect(),
         other => other.to_string(),
     }
