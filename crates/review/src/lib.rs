@@ -23,6 +23,7 @@ pub const MODULE: Module = Module {
     jobs: &[job::Job { name: "review.due", every: 60 * SECOND, work: job::Work::Short(due::tick) }],
     desk: Some(desk::DESK),
     old: &[],
+    carry: None,
 };
 
 /// Lists are never changed and never removed: a closed review points at the one it was made on. A member with an empty
