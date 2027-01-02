@@ -16,7 +16,7 @@ use base::{
 use std::path::PathBuf;
 
 pub(crate) const DESK: Part = Part {
-    group: ("Vận hành", "Operations"),
+    group: ("Hệ thống", "System"),
     views: &[
         View { path: "", menu: Some(("Nhập hạ tầng", "Set up from Excel")), need: Role::Admin, build: front },
         View { path: "sample", menu: None, need: Role::Admin, build: sample },

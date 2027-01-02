@@ -508,7 +508,11 @@ fn menu(v: &Visit, here: &str) -> Html {
     }
     let system = entries("base", base, true);
     if !system.is_empty() {
-        out.push(html!("<h2>{}</h2>{}", say!(v, "Hệ thống", "System"), system));
+        let group = v.lang.pick(crate::pages::DESK.group);
+        if group != last {
+            out.push(html!("<h2>{}</h2>", group));
+        }
+        out.push(system);
     }
     out
 }
