@@ -106,7 +106,7 @@ pub fn read(text: &str) -> Result<List> {
 }
 
 /// Fields of a CSV text with their line. Quotes may hold the separator, a line break and a doubled quote.
-fn cells(text: &str, by: char) -> Vec<(usize, Vec<String>)> {
+pub fn cells(text: &str, by: char) -> Vec<(usize, Vec<String>)> {
     let (mut out, mut row, mut cell) = (Vec::new(), Vec::new(), String::new());
     let (mut quoted, mut line, mut began) = (false, 1, 1);
     let mut chars = text.chars().peekable();

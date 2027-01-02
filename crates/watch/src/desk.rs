@@ -1,6 +1,6 @@
 //! The messages and the rules.
 
-use crate::{receive, rules::RULES, rules::rule};
+use crate::{eventlog, receive, rules::RULES, rules::rule};
 use base::{
     DAY, HOUR, Result, db,
     desk::{
@@ -30,6 +30,26 @@ const SETTINGS: &[Setting] = &[
         help: ("Cả UDP và TCP. Thường là 514.", "UDP and TCP. Usually 514."),
         usual: receive::USUAL_PORT,
         valid: |v| v.parse::<u16>().is_ok_and(|p| p > 0),
+    },
+    Setting {
+        key: eventlog::ON,
+        name: ("Đọc nhật ký sự kiện Windows", "Read the Windows Event Log"),
+        help: (
+            "Chỉ đọc, trên máy chạy phần mềm này, gồm cả sự kiện các máy khác chuyển tiếp về. Thường là tắt.",
+            "Reading only, on the machine that runs this software, with the events other machines forward to it. Usually off.",
+        ),
+        usual: "off",
+        valid: |v| matches!(v, "on" | "off"),
+    },
+    Setting {
+        key: eventlog::CHANNELS,
+        name: ("Kênh nhật ký sự kiện", "Event log channels"),
+        help: (
+            "Cách nhau bằng dấu phẩy. Thường là ForwardedEvents, Security, Application. Thêm System để thấy dịch vụ mới cài trên chính máy này.",
+            "Separated by commas. Usually ForwardedEvents, Security, Application. Add System to see new services of this machine itself.",
+        ),
+        usual: eventlog::USUAL_CHANNELS,
+        valid: |v| eventlog::channels(v).is_some(),
     },
 ];
 
@@ -134,6 +154,7 @@ fn messages(v: &Visit) -> Result<Answer> {
     }
     let mut body = card(&say!(v, "Lọc", "Filter"), filter);
     body.push(card(&say!(v, "Tin nhắn", "Messages"), listed));
+    body.push(event_log(v)?);
     body.push(turned_away(v)?);
     let on = receive::wanted(v.db)?;
     let sub = match on {
@@ -141,6 +162,49 @@ fn messages(v: &Visit) -> Result<Answer> {
         None => say!(v, "Đang tắt. Người quản trị bật trong Thiết lập.", "Switched off. An administrator switches it on under Settings."),
     };
     Ok(Answer::Page(Page { title: say!(v, "Tin nhắn thiết bị", "Device messages"), sub: plain(&sub), body, ..Page::default() }))
+}
+
+/// Whether the event log is read, and what stands in the way.
+fn event_log(v: &Visit) -> Result<Html> {
+    let title = say!(v, "Nhật ký sự kiện Windows", "Windows Event Log");
+    if db::setting(v.db, eventlog::ON)?.as_deref() != Some("on") {
+        let off = say!(v, "Đang tắt. Người quản trị bật trong Thiết lập.", "Switched off. An administrator switches it on under Settings.");
+        return Ok(card(&title, html!("<p>{}</p>", off)));
+    }
+    let channels: Vec<(String, String, i64)> =
+        v.db.prepare("SELECT name,problem,checked FROM watch_channel ORDER BY rowid")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<std::result::Result<_, _>>()?;
+    let mut body = Html::new();
+    if !cfg!(windows) {
+        let other =
+            say!(v, "Máy chủ này không chạy Windows nên không đọc được nhật ký sự kiện.", "This server does not run Windows, so it cannot read an event log.");
+        body.push(html!("<p>{}</p>", other));
+    }
+    let denied = channels.iter().any(|c| c.1 == "denied");
+    let rows = channels
+        .into_iter()
+        .map(|(name, problem, checked)| {
+            let state = match problem.as_str() {
+                "" => Mark(Look::Good, say!(v, "Đang đọc", "Reading")).html(),
+                "denied" => Mark(Look::Bad, say!(v, "Không được phép đọc", "May not be read")).html(),
+                "missing" => Mark(Look::Warn, say!(v, "Không có kênh này", "No such channel")).html(),
+                code => Mark(Look::Bad, say!(v, "Lỗi {code}", "Error {code}")).html(),
+            };
+            row(&[plain(&name), state, plain(&moment(v, checked))])
+        })
+        .collect();
+    let heads = [say!(v, "Kênh", "Channel"), say!(v, "Tình trạng", "State"), say!(v, "Lần xem cuối", "Last look")];
+    body.push(table(&heads.each_ref().map(String::as_str), rows, &say!(v, "Chưa đọc lần nào.", "Not read yet.")));
+    if denied {
+        let how = say!(
+            v,
+            "Để tài khoản dịch vụ được đọc, người quản trị chạy dòng PowerShell này rồi khởi động lại dịch vụ. Phần mềm không tự đổi quyền.",
+            "To let the service account read, an administrator runs this PowerShell line and restarts the service. The software changes no rights itself."
+        );
+        body.push(html!("<p>{}</p><pre>{}</pre>", how, eventlog::GRANT));
+    }
+    Ok(card(&title, body))
 }
 
 /// What was not kept, if anything.
@@ -160,7 +224,11 @@ fn turned_away(v: &Visit) -> Result<Html> {
         "Bỏ vì gửi quá nhanh: {limit}. Bỏ vì hàng đợi đầy: {queue}. Quá dài: {long}.",
         "Dropped as too fast: {limit}. Dropped as the queue was full: {queue}. Too long: {long}."
     );
-    let heads = [say!(v, "Địa chỉ không có trong danh sách", "Address not in the list"), say!(v, "Số lần", "Times"), say!(v, "Lần cuối", "Last")];
+    let heads = [
+        say!(v, "Địa chỉ hoặc tên máy không có trong danh sách", "Address or computer name not in the list"),
+        say!(v, "Số lần", "Times"),
+        say!(v, "Lần cuối", "Last"),
+    ];
     Ok(card(&say!(v, "Không giữ lại", "Not kept"), html!("<p>{}</p>{}", dropped, table(&heads.each_ref().map(String::as_str), rows, ""))))
 }
 

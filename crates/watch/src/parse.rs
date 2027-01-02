@@ -6,6 +6,11 @@ pub const LONGEST: usize = 8 * 1024;
 /// So much of its text is kept, in bytes as they are written down.
 const KEPT: usize = 2048;
 
+/// As much of a text as is kept.
+pub(crate) fn kept(text: &str) -> &str {
+    &text[..(0..=KEPT.min(text.len())).rev().find(|n| text.is_char_boundary(*n)).unwrap_or(0)]
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Message {
     /// 0 is the worst, 7 is the least; none if the sender did not say.
@@ -35,7 +40,7 @@ pub fn read(bytes: &[u8]) -> Option<Message> {
     }
     let (app, text) = newer(rest).unwrap_or_else(|| older(rest));
     let text = text.trim();
-    let text = &text[..(0..=KEPT.min(text.len())).rev().find(|n| text.is_char_boundary(*n)).unwrap_or(0)];
+    let text = kept(text);
     (!text.is_empty()).then(|| Message { severity, app: app.chars().take(48).collect(), text: text.to_string() })
 }
 

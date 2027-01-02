@@ -364,3 +364,26 @@ Written before the code. The name in square brackets is the test that holds the 
 297. Circles in "Nối qua" and "Mã máy chủ chứa" are errors of their rows. [setup: circles_are_errors_of_their_rows]
 298. Hours of a date are kept; another way of writing a date is an error. [setup: hours_of_a_date_are_kept_and_another_way_of_writing_it_is_an_error]
 299. A limit of a module is an error of the row. [setup: a_limit_of_a_module_is_an_error_of_the_row]
+
+## Events of Windows and of SR Vigil
+300. Only the named events become messages; text inside an event cannot pose as one, and syslog text cannot pose as an event. [watch: only_the_named_events_become_messages, words_never_make_an_event_and_events_are_not_read_as_words]
+301. Many failed sign-ins from one address or to one account are one fault; each other event has its rule with name and first steps in both languages. [watch: many_from_one_address_or_to_one_account_is_a_fault, each_other_event_has_its_rule]
+302. A backlog read late makes one fault; the computer named in the event is the device, two of one name are nobody. [watch: a_backlog_read_late_makes_one_fault, the_computer_named_in_the_event_is_the_device]
+303. A look reads at most 500 events and keeps its place; a channel that may not be read is named with the line that allows it and the others go on. [watch: a_turn_keeps_its_place_and_reads_no_more_than_allowed]
+304. Stopped half way, neither the messages nor the place are kept; a channel name that is none is refused. [watch: stopped_half_way_neither_messages_nor_the_place_are_kept, channel_names_are_checked]
+305. On Windows, an event written by eventcreate is read once. [watch: an_event_written_by_eventcreate_is_read_once] Not run yet.
+306. With the real Security log of a domain controller or a collector the events show and the rules fire. Not tried yet.
+
+## Rights and patches
+307. Lists with Vietnamese or English headings, any separator and a BOM are read; refused lines keep their number. [review: the_list_is_read_in_both_languages_with_every_separator_and_refused_lines_are_numbered]
+308. A look writes nothing; the same list twice adds nothing; stopped half way, nothing stays. [review: a_look_writes_nothing_and_the_same_list_twice_adds_nothing, a_list_that_stops_half_way_leaves_nothing]
+309. A group not named, or with a refused line, keeps who it had. [review: a_group_not_named_or_with_a_refused_line_keeps_who_it_had]
+310. A new member of a group with high rights is shown on top and is one fault. [review: a_new_member_is_shown_on_top_and_is_one_fault]
+311. A review closes only with every line answered, by an operator or more, and is proof of its control; the CSV is safe against formulas. [review: a_review_closes_only_when_every_line_has_an_answer_and_is_a_proof]
+312. A line to remove stays a task until a later list lacks it. [review: a_line_to_remove_stays_a_task_until_a_later_list_lacks_it]
+313. An overdue review is one low fault, ended when closed. [review: an_overdue_review_is_one_low_fault_ended_when_closed]
+314. Account names show to an operator or more only and are in no log. [review: account_names_are_for_an_operator_only]
+315. Machines are matched by name, then address; an unknown one is listed, never made. [review: machines_are_matched_by_name_then_address_and_never_made]
+316. No data is "not known", never good; critical devices first, then by days over the limit. [review: no_data_is_not_known_and_critical_devices_over_their_limit_come_first]
+317. One fault per device over its limit, ended by newer data; older data is not taken. [review: one_fault_per_device_over_its_limit_ended_by_newer_data]
+318. The two PowerShell lines run against a real Active Directory and real machines and their files are read. Not tried yet.

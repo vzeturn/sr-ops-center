@@ -24,7 +24,7 @@ pub fn pretend(db: &mut Connection, now: i64) -> Result<()> {
         .enumerate()
         .filter_map(|(i, (ago, text))| {
             let (asset, ip) = &devices[i % devices.len()];
-            Some(store::Heard { at: now - ago * MINUTE, ip: ip.clone(), asset: *asset, message: parse::read(text.as_bytes())? })
+            Some(store::Heard { at: now - ago * MINUTE, ip: ip.clone(), asset: *asset, message: parse::read(text.as_bytes())?, event: None })
         })
         .collect();
     store::write(db, &heard)
