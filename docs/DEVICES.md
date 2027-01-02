@@ -12,7 +12,7 @@ With an account the program also does two things by itself. A switch that speaks
 ## Step 1, the same for all kinds
 | Way | Where |
 |---|---|
-| Look for them | **Find devices**: type the range of your own network, tick what you want to take in |
+| A list of addresses | **Find devices**: one address on each line, then its ports, then its name. The page shows first what is sent where; only these addresses and ports are asked, one after the other. Tick what you want to take in |
 | A whole list | **Edit the map** > **Device list** > **Take in a list (CSV)**. First line: `name,type,address,maker,model` |
 | One by one | **Edit the map** > **Device list** > **Register a device** |
 

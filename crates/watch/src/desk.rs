@@ -4,8 +4,8 @@ use crate::{receive, rules::RULES, rules::rule, seen};
 use base::{
     DAY, HOUR, Result, db,
     desk::{
-        Act, Answer, Done, Fact, Look, Mark, Page, Part, Setting, Todo, View, Visit, button, card, choice, field, form, hidden, link, moment, plain, query,
-        refuse, row, table, two,
+        Act, Answer, Done, Fact, Look, Mark, Page, Part, Setting, Talk, Todo, View, Visit, button, card, choice, field, form, hidden, link, moment, plain,
+        query, refuse, row, table, two,
     },
     html,
     html::Html,
@@ -35,7 +35,10 @@ const SETTINGS: &[Setting] = &[
     Setting {
         key: seen::ON,
         name: ("Tìm thiết bị lạ mỗi giờ", "Look for new devices every hour"),
-        help: ("Chỉ tìm trong các dải ghi dưới đây. Thường là tắt.", "Only in the ranges below. Usually off."),
+        help: (
+            "Cảnh báo: mỗi giờ hỏi cả các dải ghi dưới đây, hệ thống an ninh có thể báo động. Chỉ chạy khi mục Cho phép hỏi cả dải địa chỉ (Thiết lập > Mạng) cũng bật.",
+            "Warning: every hour the ranges below are asked, and security systems may raise an alarm. It only runs while Allow asking whole ranges of addresses (Settings > Network) is on as well.",
+        ),
         usual: "off",
         valid: |v| matches!(v, "on" | "off"),
     },
@@ -62,6 +65,7 @@ pub const DESK: Part = Part {
     ],
     todo: Some(todo),
     facts: Some(facts),
+    talks: Some(talks),
     settings: SETTINGS,
     ..Part::EMPTY
 };
@@ -323,6 +327,30 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
         })
         .into_iter()
         .collect())
+}
+
+fn talks(v: &Visit) -> Result<Vec<Talk>> {
+    let mut out = Vec::new();
+    if db::setting(v.db, receive::ON)?.as_deref() == Some("on") {
+        let port = db::setting(v.db, receive::PORT)?.unwrap_or_else(|| receive::USUAL_PORT.into());
+        out.push(Talk {
+            comes: true,
+            to: say!(v, "Thiết bị trong danh sách", "Devices in the list"),
+            how: format!("Syslog, UDP/TCP {port}"),
+            every: say!(v, "Khi thiết bị gửi", "When a device sends"),
+            why: say!(v, "Tin nhắn thiết bị", "Device messages"),
+        });
+    }
+    if db::setting(v.db, seen::ON)?.as_deref() == Some("on") && base::net::ranges_on(v.db)? {
+        out.push(Talk {
+            comes: false,
+            to: db::setting(v.db, seen::RANGES)?.unwrap_or_default(),
+            how: say!(v, "ping và các cổng thường dùng", "ping and the usual ports"),
+            every: say!(v, "Mỗi giờ", "Every hour"),
+            why: say!(v, "Tìm thiết bị lạ", "To find new devices"),
+        });
+    }
+    Ok(out)
 }
 
 fn facts(v: &Visit) -> Result<Vec<Fact>> {

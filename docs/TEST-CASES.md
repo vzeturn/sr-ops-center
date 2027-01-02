@@ -289,3 +289,10 @@ Written before the code. The name in square brackets is the test that holds the 
 231. With demo data, messages and two new devices are shown, and nothing of it is in the real file. [demo: it_tells_its_story_in_its_own_file_and_leaves_nothing_behind]
 232. A real switch, router or firewall points its syslog at the server and its messages show under Device messages. Not tried yet.
 233. The hourly look in a real range finds an unknown device. Not tried yet.
+
+## Lists of addresses, and the security team
+234. An access point is lost, then five more: the fault says how many are lost with the new ones first, and one new alert goes out. [connect: access_points_that_are_lost_later_are_told_with_their_number]
+235. A list of addresses holds one address on each line, with its ports and its name; a range, a public address, a wrong port or more than ten ports is refused with the number of the line. [monitor: a_list_holds_single_addresses_with_their_ports_and_names]
+236. A list asks only the ports written beside the address, one address after the other. A device that is in the list gets only what was empty. [monitor: a_list_asks_its_own_ports_only_and_fills_what_was_empty]
+237. Whole ranges are refused until an administrator switches them on, on Find devices, for SNMP connections and for the hourly look. [monitor: a_look_finds_the_open_port_and_the_device_is_taken_in_once; connect: a_range_is_taken_only_when_it_is_allowed; watch: the_hourly_look_needs_both_switches]
+238. For the security team lists each connection with its protocol, port and pace, on the page and as a file, for administrators only. [demo: the_security_team_sees_every_connection]

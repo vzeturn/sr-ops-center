@@ -28,7 +28,7 @@ Notes: "Leaders" lists only what a maker's page, opened for this comparison, say
 
 | Function | Leaders (who, link) | We: have / missing / better | Proof or gap | Value | Order | Size |
 |---|---|---|---|---|---|---|
-| Scan an IP range and add ticked devices | SolarWinds [swdisc]; PRTG [pdisc]; Zabbix [zdisc] | have (simulator) | crates/monitor/src/find.rs; private ranges up to 1024; tried in tests and on single addresses, not yet on a whole network | high | b | S |
+| Ask a list of addresses (or a range, off as installed) and add ticked devices | SolarWinds [swdisc]; PRTG [pdisc]; Zabbix [zdisc] | have (simulator) | crates/monitor/src/ask.rs, find.rs; up to 1024 addresses; tried in tests and on single addresses | high | b | S |
 | Scheduled rediscovery | SolarWinds [swdisc]; Zabbix [zdisc] | have (simulator) | crates/watch/src/seen.rs: once an hour in the ranges typed by an administrator, off until switched on; tried with made-up answers, not on a real network | middle | b | S |
 | Links from LLDP/CDP, topology drawn by itself | Datadog [ddtopo] | have (simulator) | crates/connect/src/make/snmp/near.rs, cable.rs; crates/plan/src/cables.rs draws the links; not yet on a real switch | high | b | - |
 

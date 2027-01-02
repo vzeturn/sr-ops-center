@@ -1,6 +1,30 @@
 //! Who is asking: the real address of a caller, and whether it belongs to the internal network.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use crate::{Result, db};
+use rusqlite::Connection;
+use std::{
+    collections::BTreeSet,
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+};
+
+/// Whether whole ranges of addresses may be asked. Off until an administrator wants it: security systems take it for an attack.
+pub const RANGES: &str = "net.ranges";
+
+pub fn ranges_on(db: &Connection) -> Result<bool> {
+    Ok(db::setting(db, RANGES)?.as_deref() == Some("on"))
+}
+
+/// The addresses from which this computer would reach these. Nothing is sent to find out.
+pub fn own(to: impl Iterator<Item = Ipv4Addr>) -> Vec<String> {
+    let Ok(socket) = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)) else { return Vec::new() };
+    // One for each network is enough.
+    let nets: BTreeSet<[u8; 3]> = to.map(|ip| [ip.octets()[0], ip.octets()[1], ip.octets()[2]]).collect();
+    let from = |[a, b, c]: [u8; 3]| {
+        socket.connect((Ipv4Addr::new(a, b, c, 1), 9)).ok()?;
+        Some(socket.local_addr().ok()?.ip())
+    };
+    nets.into_iter().take(256).filter_map(from).filter(|ip| !ip.is_unspecified()).collect::<BTreeSet<_>>().iter().map(IpAddr::to_string).collect()
+}
 
 /// Networks as address and length.
 pub type Ranges = Vec<(IpAddr, u8)>;

@@ -5,6 +5,11 @@
   if (menu) menu.onclick = () => menu.setAttribute("aria-expanded", String(nav.classList.toggle("open")));
 
   // A file is read here and put into the text field, so that a person sees what is sent.
+  document.addEventListener("change", e => {
+    if (!e.target.dataset.all) return;
+    for (const one of e.target.form.querySelectorAll('input[type="checkbox"]')) if (one.name === e.target.dataset.all) one.checked = e.target.checked;
+  });
+
   document.addEventListener("change", async e => {
     const into = e.target.type === "file" && document.getElementById(e.target.dataset.into);
     const file = into && e.target.files[0];

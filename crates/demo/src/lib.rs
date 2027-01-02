@@ -238,6 +238,49 @@ mod tests {
     }
 
     #[test]
+    fn the_security_team_sees_every_connection() {
+        use base::{
+            Ctx, Lang,
+            desk::{Answer, Fields, Visit},
+            user::{Role, Way, Who},
+        };
+        let (db, t) = (db::for_test(&MODULES), 1_800_000_000_000);
+        let zone = base::asset::zone(&db, base::asset::site(&db, "Main").unwrap(), "Hall").unwrap();
+        for (name, address) in [("Switch", "192.168.1.5"), ("Till", "tcp://192.168.1.6:8443"), ("Shop", "https://shop.example")] {
+            base::asset::add(&db, t, zone, name, address).unwrap();
+        }
+        db.execute("INSERT INTO connect_link(kind,name,address,config,created) VALUES('snmp','Printers','192.168.1.31, 192.168.1.32:1161',x'',1)", []).unwrap();
+        db.execute("INSERT INTO probe_check(name,kind,target,port,made_by,made_at) VALUES('Mail','port','192.168.1.7',587,'a',1)", []).unwrap();
+        db::set(&db, "watch.syslog", "on").unwrap();
+        let ask = |path: &str| {
+            let (who, sent) = (Who { name: "admin".into(), role: Role::Admin, way: Way::Setup }, Fields(vec![]));
+            let modules: Vec<&Module> = MODULES.iter().collect();
+            let c = Ctx { db: &db, now: t, lang: Lang::En };
+            let v =
+                Visit { c, who: &who, me: None, id: None, sent: &sent, found: &Ok(None), site: "", demo: demo::Demo::Off, modules: &modules, every: &MODULES };
+            let view = base::web::base_part().views.iter().find(|a| a.path == path).unwrap();
+            assert!(view.need == Role::Admin, "addresses are for administrators");
+            (view.build)(&v).unwrap()
+        };
+        let Answer::File { bytes, .. } = ask("traffic-file") else { panic!("no file") };
+        let file = String::from_utf8(bytes).unwrap();
+        for line in [
+            "192.168.1.5,ICMP echo (ping),10 s",
+            "tcp://192.168.1.6:8443,TCP 8443,10 s",
+            "https://shop.example,\"HTTPS, TCP 443\",10 s",
+            "192.168.1.31,\"SNMP, UDP 161\",5 min",
+            "192.168.1.32,\"SNMP, UDP 1161\",5 min",
+            "192.168.1.7,TCP 587,60 s",
+            "\"Syslog, UDP/TCP 514\"",
+        ] {
+            assert!(file.contains(line), "{line} is missing in {file}");
+        }
+        assert!(!file.contains("9100"), "no range is asked as installed");
+        let Answer::Page(page) = ask("traffic") else { panic!("no page") };
+        assert!(page.body.text().contains("switched off") && page.body.text().contains("192.168.1.32"));
+    }
+
+    #[test]
     fn a_full_disk_ends_the_demo_and_gives_the_room_back() {
         let folder = std::env::temp_dir().join(format!("sr-ops-demo-full-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();

@@ -1,5 +1,6 @@
 //! Monitoring with ping alone: which device answers, how fast, and which silent devices are one fault.
 
+mod ask;
 mod check;
 mod desk;
 mod engine;
@@ -32,7 +33,7 @@ use base::{
 pub const MODULE: Module = Module {
     id: "monitor",
     name: ("Giám sát", "Monitoring"),
-    migrations: &[TABLES, PAST, OF_FAULT, WHY, REST, FINDS],
+    migrations: &[TABLES, PAST, OF_FAULT, WHY, REST, FINDS, LISTS],
     wall: Some(Part {
         pages: &[
             Page { id: "infra", name: pages::INFRA, usual: true, build: pages::infra },
@@ -87,6 +88,9 @@ CREATE TABLE monitor_found(
   find INTEGER NOT NULL REFERENCES monitor_find(id) ON DELETE CASCADE, ip TEXT NOT NULL, name TEXT NOT NULL, ms REAL, ports TEXT NOT NULL,
   kind TEXT NOT NULL, asset INTEGER, PRIMARY KEY(find, ip)) STRICT, WITHOUT ROWID;
 ";
+
+/// The addresses of a look that asks a list, with their ports and names.
+const LISTS: &str = "ALTER TABLE monitor_find ADD COLUMN targets TEXT NOT NULL DEFAULT '';";
 
 const TABLES: &str = "
 CREATE TABLE monitor_state(

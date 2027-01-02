@@ -6,11 +6,12 @@ use crate::{
 };
 use base::{
     DAY, HOUR, Result,
-    asset::Park,
+    asset::{self, Park},
     db,
     desk::*,
     html,
     html::Html,
+    net,
     rusqlite::OptionalExtension,
     say,
     text::{self, fold, month_start},
@@ -31,6 +32,8 @@ pub const DESK: Part = Part {
         View { path: "find", menu: Some(("Tìm thiết bị", "Find devices")), need: Role::Operator, build: crate::find_desk::find },
     ],
     acts: &[
+        Act { path: "find-list", need: Role::Admin, run: crate::find_desk::list },
+        Act { path: "find-go", need: Role::Admin, run: crate::find_desk::go },
         Act { path: "find-start", need: Role::Admin, run: crate::find_desk::start },
         Act { path: "find-stop", need: Role::Operator, run: crate::find_desk::stop },
         Act { path: "find-take", need: Role::Operator, run: crate::find_desk::take },
@@ -39,6 +42,7 @@ pub const DESK: Part = Part {
     marks: Some(marks),
     about: Some(about),
     facts: Some(facts),
+    talks: Some(talks),
     settings: &[
         Setting {
             key: EVERY.0,
@@ -481,6 +485,46 @@ fn for_overview(v: &Visit) -> Result<Vec<Figure>> {
 fn marks(v: &Visit) -> Result<HashMap<i64, Mark>> {
     let n = Now::load(&v.c)?;
     Ok(n.park.assets.iter().map(|a| (a.id, mark_of(v, &n, a))).collect())
+}
+
+fn talks(v: &Visit) -> Result<Vec<Talk>> {
+    let usual = db::setting_or(v.db, EVERY.0, EVERY.1)?;
+    let mut out: Vec<Talk> = Park::load(v.db)?
+        .assets
+        .into_iter()
+        .map(|a| {
+            let every = a.every.unwrap_or(usual);
+            let how = match asset::way(&a.address) {
+                Some(asset::Way::Port { port, .. }) => format!("TCP {port}"),
+                Some(asset::Way::Web { tls, port, .. }) => format!("{}, TCP {port}", if tls { "HTTPS" } else { "HTTP" }),
+                _ => "ICMP echo (ping)".into(),
+            };
+            Talk {
+                comes: false,
+                to: a.address,
+                how,
+                every: say!(v, "{every} giây", "{every} s"),
+                why: say!(v, "Thiết bị còn trả lời không", "Whether the device answers"),
+            }
+        })
+        .collect();
+    out.push(Talk {
+        comes: false,
+        to: say!(v, "Các địa chỉ quản trị viên ghi ở trang Tìm thiết bị", "The addresses an administrator writes on Find devices"),
+        how: say!(v, "ping, TCP đúng các cổng ghi cạnh địa chỉ", "ping, TCP on just the ports written beside the address"),
+        every: say!(v, "Khi quản trị viên bấm, từng địa chỉ một, cách 1 giây", "When an administrator asks, one after the other, 1 s apart"),
+        why: say!(v, "Nhận thiết bị vào danh sách", "To take devices into the list"),
+    });
+    if net::ranges_on(v.db)? {
+        out.push(Talk {
+            comes: false,
+            to: say!(v, "Cả dải địa chỉ quản trị viên ghi", "Whole ranges an administrator writes"),
+            how: format!("ping, TCP {}", crate::find::PORTS.map(|p| p.to_string()).join(", ")),
+            every: say!(v, "Khi quản trị viên bấm", "When an administrator asks"),
+            why: say!(v, "Tìm thiết bị chưa có trong danh sách", "To find devices that are not in the list"),
+        });
+    }
+    Ok(out)
 }
 
 fn facts(v: &Visit) -> Result<Vec<Fact>> {

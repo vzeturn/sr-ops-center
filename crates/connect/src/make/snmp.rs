@@ -87,6 +87,17 @@ pub struct Target {
     named: bool,
 }
 
+impl Target {
+    pub fn place(&self) -> (&str, u16) {
+        (&self.host, self.port)
+    }
+}
+
+/// Whether a range is among them, and not only single addresses.
+pub fn wide(address: &str) -> bool {
+    targets(address).is_some_and(|all| all.iter().any(|t| !t.named))
+}
+
 /// "192.168.2.31, 192.168.2.40-60, printer-lobby, 10.0.0.0/24:1161" one by one.
 pub fn targets(address: &str) -> Option<Vec<Target>> {
     let mut all: Vec<Target> = Vec::new();

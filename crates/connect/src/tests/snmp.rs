@@ -278,6 +278,21 @@ pub(super) fn save(db: &Connection, now: i64, kind: &str, to: &str) {
 }
 
 #[test]
+fn a_range_is_taken_only_when_it_is_allowed() {
+    let (db, now) = (for_test(&[MODULE]), 1_800_000_000_000);
+    let all = |name: &'static str, to: &'static str| {
+        [("id", "0"), ("kind", "snmp"), ("name", name), ("address", to), ("version", "2c"), ("community", "sample-word")]
+    };
+    act(&db, now, "save", &all("Single", "192.168.2.31, 192.168.2.32")).unwrap();
+    for to in ["192.168.2.40-60", "192.168.2.31, 10.0.0.0/28"] {
+        let Err(why) = act(&db, now, "save", &all("Wide", to)) else { panic!("{to} was taken") };
+        assert!(why.to_string().contains("ranges") || why.to_string().contains("dải"), "{why}");
+    }
+    base::db::set(&db, base::net::RANGES, "on").unwrap();
+    act(&db, now, "save", &all("Wide", "192.168.2.40-60")).unwrap();
+}
+
+#[test]
 fn an_answer_without_a_signature_is_no_device_of_version_3() {
     let it = Agent::start("", Says::new());
     it.lies.store(true, Ordering::Relaxed);

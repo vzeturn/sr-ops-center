@@ -162,3 +162,14 @@ async fn heard_over_udp_and_tcp() {
     let _ = std::fs::remove_dir_all(&folder);
     assert_eq!(heard, 3);
 }
+
+#[test]
+fn the_hourly_look_needs_both_switches() {
+    let db = db::for_test(&modules());
+    db::set(&db, seen::RANGES, "10.0.0.1-3").unwrap();
+    assert!(seen::due(&db, NOW).unwrap().is_none(), "off as installed");
+    db::set(&db, seen::ON, "on").unwrap();
+    assert!(seen::due(&db, NOW).unwrap().is_none(), "ranges as a whole are not allowed yet");
+    db::set(&db, base::net::RANGES, "on").unwrap();
+    assert_eq!(seen::due(&db, NOW).unwrap().unwrap().len(), 3);
+}

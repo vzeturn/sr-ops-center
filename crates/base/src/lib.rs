@@ -19,6 +19,7 @@ pub mod place;
 pub mod screen;
 pub mod secret;
 pub mod text;
+mod traffic;
 pub mod user;
 pub mod wall;
 pub mod web;

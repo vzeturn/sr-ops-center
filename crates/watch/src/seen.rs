@@ -107,8 +107,8 @@ pub(crate) fn settle(db: &Connection, now: i64) -> Result<()> {
 }
 
 /// The ranges to look through, if it is time.
-fn due(db: &Connection, now: i64) -> Result<Option<Vec<Ipv4Addr>>> {
-    if db::setting(db, ON)?.as_deref() != Some("on") || now - db::setting_or(db, LAST, 0i64)? < HOUR {
+pub(crate) fn due(db: &Connection, now: i64) -> Result<Option<Vec<Ipv4Addr>>> {
+    if db::setting(db, ON)?.as_deref() != Some("on") || !base::net::ranges_on(db)? || now - db::setting_or(db, LAST, 0i64)? < HOUR {
         return Ok(None);
     }
     let all = hosts(&db::setting(db, RANGES)?.unwrap_or_default())?;

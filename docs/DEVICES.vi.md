@@ -12,7 +12,7 @@ Khi có tài khoản, phần mềm tự làm thêm hai việc. Switch có LLDP h
 ## Bước 1, giống nhau cho mọi loại
 | Cách | Ở đâu |
 |---|---|
-| Tự tìm | **Find devices**: gõ dải mạng của mình, đánh dấu thiết bị muốn nhận |
+| Danh sách địa chỉ | **Tìm thiết bị**: mỗi dòng một địa chỉ, rồi cổng, rồi tên. Trang cho xem trước sẽ gửi gì tới đâu; chỉ hỏi đúng các địa chỉ và cổng đó, lần lượt từng cái. Đánh dấu thiết bị muốn nhận |
 | Cả danh sách | **Edit the map** > **Device list** > **Take in a list (CSV)**. Dòng đầu: `name,type,address,maker,model` |
 | Từng cái | **Edit the map** > **Device list** > **Register a device** |
 
