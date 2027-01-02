@@ -341,3 +341,5 @@ Written before the code. The name in square brackets is the test that holds the 
 276. The calendar marks what overlaps on a device or on one behind it. [base: what_is_behind_a_device_clashes_with_it]
 277. Every page of every part opens in both languages, with demo data and without any. [demo: every_page_opens]
 278. While ranges are off, a saved connection with a range asks nobody new and a waiting look is refused; outside private networks no range is ever asked. [connect: a_range_that_was_saved_is_not_asked_while_ranges_are_off, a_range_outside_private_networks_is_never_asked; monitor: no_range_is_asked_after_it_was_switched_off]
+279. A change of somebody else to the same field of a device is not written over; a draft of the map is in the log when it is begun and when it is dropped. [plan: a_device_changed_by_somebody_else_is_not_written_over, a_draft_is_in_the_log_when_begun_and_dropped]
+280. An address that may never be asked is refused when it is typed. [probe: a_check_is_added_shown_changed_and_removed]
