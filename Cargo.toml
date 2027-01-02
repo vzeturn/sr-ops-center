@@ -27,6 +27,7 @@ history = { path = "crates/history" }
 watch = { path = "crates/watch" }
 register = { path = "crates/register" }
 demo = { path = "crates/demo" }
+setup = { path = "crates/setup" }
 sheet = { path = "crates/sheet" }
 
 [profile.release]

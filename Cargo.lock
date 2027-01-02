@@ -526,6 +526,7 @@ dependencies = [
  "probe",
  "register",
  "risk",
+ "setup",
  "tokio",
  "watch",
 ]
@@ -1918,6 +1919,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "setup"
+version = "1.2701.7"
+dependencies = [
+ "alert",
+ "base",
+ "connect",
+ "incidents",
+ "monitor",
+ "plan",
+ "probe",
+ "register",
+ "risk",
+ "rust_xlsxwriter",
+ "sheet",
+ "watch",
+ "zip",
+]
+
+[[package]]
 name = "sha1"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2065,6 +2085,7 @@ dependencies = [
  "probe",
  "register",
  "risk",
+ "setup",
  "tokio",
  "watch",
  "windows-sys 0.61.2",
@@ -2085,6 +2106,7 @@ dependencies = [
  "probe",
  "register",
  "risk",
+ "setup",
  "tokio",
  "watch",
  "windows-sys 0.61.2",

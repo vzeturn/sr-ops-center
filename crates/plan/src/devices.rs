@@ -12,7 +12,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 
 /// A device as the plan format names its fields.
-#[derive(Debug, Default, Serialize)]
+#[derive(Debug, Default, Clone, Serialize)]
 pub struct Device {
     /// "a<n>": measured, "g<n>": gear.
     pub id: String,

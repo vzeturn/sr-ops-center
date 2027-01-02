@@ -26,6 +26,7 @@ const MODULES: [Module; 10] = [
     ::watch::MODULE,
     register::MODULE,
     risk::MODULE,
+    setup::MODULE,
 ];
 /// After this time it begins again, so that it does not grow for ever.
 const LIFE: i64 = DAY;
