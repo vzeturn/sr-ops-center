@@ -68,7 +68,12 @@ pub(crate) fn duty_page(v: &Visit) -> Result<Answer> {
         }
         None => Html::new(),
     };
-    body.push(card(&say!(v, "Đang trực", "On duty now"), html!("<p><strong>{}</strong></p>{}", who_text(v, &state, &state.on), next)));
+    let now = if state.used {
+        html!("<p><strong>{}</strong></p>{}", who_text(v, &state, &state.on), next)
+    } else {
+        html!("<p>{}</p>", say!(v, "Chưa dùng lịch trực: mọi kênh cảnh báo đều nhận tin.", "The duty roster is not used yet: every way of alerting is told."))
+    };
+    body.push(card(&say!(v, "Đang trực", "On duty now"), now));
 
     let rows = if state.roster.rotas.is_empty() {
         Vec::new()

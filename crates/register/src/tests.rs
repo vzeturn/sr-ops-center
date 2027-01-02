@@ -310,6 +310,7 @@ fn only_an_operator_may_change() {
     let db = database();
     add(&db, "backup", "BK-01", &[("Tên", "Sao lưu")]);
     let backup = id(&db, "BK-01");
+    db.execute("UPDATE register_row SET created=created-180*86400000", []).unwrap();
     for (path, id, sent) in
         [("row", Some(backup), vec![]), ("list", None, vec![("kind", "backup")]), ("restore", Some(backup), vec![]), ("deadlines", None, vec![])]
     {

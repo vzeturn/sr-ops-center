@@ -89,7 +89,7 @@ fn overview(v: &Visit) -> Result<Answer> {
     let heads = [say!(v, "Loại", "Kind"), say!(v, "Số dòng", "Rows")];
     let title = say!(v, "Sổ hạ tầng", "Infrastructure register");
     let right = link_button("/register/deadlines", &say!(v, "Sắp đến hạn", "Deadlines"));
-    Ok(page(title.clone(), right, card(&title, table(&[&heads[0], &heads[1]], lines, ""))))
+    Ok(page(title, right, html!("<section class=\"card\">{}</section>", table(&[&heads[0], &heads[1]], lines, ""))))
 }
 
 /// The rows of the asked kind that fit the search, in the asked order. A column is a key, "" for the code.
@@ -163,7 +163,7 @@ fn list(v: &Visit) -> Result<Answer> {
         right.push(link_button(&format!("/register/new?kind={}", kind.id), &say!(v, "Thêm", "Add")));
     }
     let name = v.lang.pick((kind.vi, kind.en));
-    Ok(page(name.into(), right.into_iter().collect(), card(name, html!("{}{}", search, found))))
+    Ok(page(name.into(), right.into_iter().collect(), html!("<section class=\"card\">{}{}</section>", search, found)))
 }
 
 fn csv(v: &Visit) -> Result<Answer> {
@@ -211,7 +211,7 @@ fn deadlines(v: &Visit) -> Result<Answer> {
     let nothing = say!(v, "Không có gì sắp đến hạn.", "Nothing is due soon.");
     let title = say!(v, "Sắp đến hạn", "Deadlines");
     let right = link_button("/register/restore", &say!(v, "Thử khôi phục", "Restore tests"));
-    Ok(page(title.clone(), right, card(&title, table(&heads, lines, &nothing))))
+    Ok(page(title, right, html!("<section class=\"card\">{}</section>", table(&heads, lines, &nothing))))
 }
 
 fn result_name(v: &Visit, result: &str) -> &'static str {
