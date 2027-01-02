@@ -41,7 +41,7 @@ type Tasks = HashMap<&'static str, JoinHandle<()>>;
 
 /// Runs the jobs of all modules until `stop` changes to true.
 pub async fn run_all(path: PathBuf, modules: Arc<Vec<Module>>, mut stop: watch::Receiver<bool>) -> Result<()> {
-    let db = db::open(&path)?;
+    let mut db = db::open(&path)?;
     crate::copy::sweep(&db, crate::copy::READY);
     let mut rest = 0;
     let mut late = Tasks::new();
@@ -72,10 +72,10 @@ pub async fn run_all(path: PathBuf, modules: Arc<Vec<Module>>, mut stop: watch::
         };
         let _ = halt.send(true);
         let Some(job) = alone else {
-            end(&mut all, Duration::from_secs(10), &db).await;
+            end(&mut all, Duration::from_secs(10), &mut db).await;
             break;
         };
-        end(&mut all, QUIET, &db).await;
+        end(&mut all, QUIET, &mut db).await;
         let ended = match all.keys().next() {
             Some(name) => Err(anyhow::anyhow!("{name} does not end")),
             None => {
@@ -102,7 +102,7 @@ fn beat(db: &Connection) {
 }
 
 /// Waits for all of them together so long; those that did not end stay in the list.
-async fn end(all: &mut Tasks, most: Duration, db: &Connection) {
+async fn end(all: &mut Tasks, most: Duration, db: &mut Connection) {
     let until = Instant::now() + most;
     while let (Some((name, task)), true) = (all.iter_mut().next().map(|(n, t)| (*n, t)), Instant::now() < until) {
         if timeout((until - Instant::now()).min(Duration::from_millis(BEAT as u64)), task).await.is_ok() {
