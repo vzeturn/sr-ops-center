@@ -232,7 +232,7 @@ pub fn days(text: &str) -> Option<u8> {
     }
     let mut mask = 0;
     for part in text.split(',') {
-        let (a, b) = part.split_once('-').map_or((part, part), |p| p);
+        let (a, b) = part.split_once('-').unwrap_or((part, part));
         let (a, b) = (day(a)?, day(b)?);
         if a > b {
             return None;
@@ -270,7 +270,7 @@ fn known(db: &Connection, person: i64) -> Result<bool> {
     Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM alert_person WHERE id=?1)", [person], |r| r.get(0))?)
 }
 
-fn short<'a>(text: &'a str, most: usize) -> Result<&'a str> {
+fn short(text: &str, most: usize) -> Result<&str> {
     let text = text.trim();
     if text.chars().count() > most {
         return Err(refuse("Chữ quá dài.", "The text is too long."));
