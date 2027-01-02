@@ -119,7 +119,8 @@ fn review(v: &Visit, run: &Run, members: &Members) -> Result<Html> {
         ),
         button(&say!(v, "Đóng đợt rà soát", "Close the review"), true)
     );
-    let title = say!(v, "Đợt rà soát đang mở", "The open review");
+    let since = text::day(run.opened);
+    let title = say!(v, "Đợt rà soát đang mở từ ngày {since}", "The review open since {since}");
     let mut body = card(&title, table(&heads.iter().map(String::as_str).collect::<Vec<_>>(), rows, ""));
     body.push(card(&say!(v, "Đóng", "Close"), form("review/close", close)));
     Ok(body)
