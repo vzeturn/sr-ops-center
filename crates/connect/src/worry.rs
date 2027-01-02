@@ -40,7 +40,7 @@ const DISKS: &str = "disks";
 const MANY: &str = "many";
 const SO_MANY: usize = 5;
 /// What a controller misses. A sensor that says nothing for a while is no trouble.
-const MISSED: [&str; 9] = ["gateway", "controller", "switch", "ap", "router", "camera", "printer", "ups", "storage"];
+const MISSED: [&str; 10] = ["gateway", "controller", "switch", "ap", "router", "camera", "printer", "ups", "storage", "server"];
 
 /// One note of a device, in both languages.
 pub(crate) fn words(n: &Value) -> (String, String) {

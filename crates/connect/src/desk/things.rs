@@ -162,6 +162,8 @@ impl Thing {
             "printer" => ("Máy in", "Printer"),
             "ups" => ("UPS", "UPS"),
             "storage" => ("Lưu trữ", "Storage"),
+            "server" => ("Máy chủ", "Server"),
+            "vm" => ("Máy ảo", "Virtual machine"),
             "device" => ("Thiết bị", "Device"),
             _ => ("Router", "Router"),
         })

@@ -359,6 +359,11 @@ pub(super) fn note(what: &str, name: &str, n: Option<i64>, bad: bool) -> Value {
     json!({"what": what, "name": name, "n": n, "bad": bad})
 }
 
+/// A volume of which so many percent are used.
+pub(super) fn full(name: &str, n: i64) -> Option<Value> {
+    (n >= 90).then(|| note("volume_full", name, Some(n), n >= 97))
+}
+
 async fn more(talk: &mut Talk, base: Base) -> Result<(Thing, Vec<Thing>), Trouble> {
     let mut thing = Thing { address: base.address, place: base.place, name: base.name, state: State::On, uptime: base.uptime, ..Thing::default() };
     let (kind, mut detail) = if talk.first(PRINTER).await?.is_some() {
@@ -546,9 +551,7 @@ async fn computer(talk: &mut Talk, thing: &mut Thing) -> Result<(Vec<Value>, Vec
             continue;
         }
         let n = part((all, used)).round() as i64;
-        if n >= 90 {
-            notes.push(note("volume_full", &name, Some(n), n >= 97));
-        }
+        notes.extend(full(&name, n));
         volumes.push(json!({"name": name, "size": all, "used": used}));
     }
     Ok((volumes, notes))

@@ -8,7 +8,7 @@ use hyper::{
     Method, Request,
     body::Bytes,
     client::conn::http1::{SendRequest, handshake},
-    header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderName, HeaderValue, LINK, USER_AGENT},
+    header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE, HOST, HeaderName, HeaderValue, LINK, SET_COOKIE, USER_AGENT},
 };
 use hyper_util::rt::TokioIo;
 use rustls_platform_verifier::Verifier;
@@ -34,6 +34,9 @@ const CONNECT: Duration = Duration::from_secs(5);
 const ANSWER: Duration = Duration::from_secs(10);
 /// For the text of a refusal, which says no more than why.
 const REFUSAL: Duration = Duration::from_secs(2);
+const JSON: &str = "application/json";
+const XML: &str = "text/xml; charset=utf-8";
+const ACTION: &str = "urn:vim25/6.5";
 /// An answer that is longer is not one of these programs.
 const MOST: usize = 4 * 1024 * 1024;
 
@@ -116,6 +119,8 @@ pub struct Line {
     pub ip: Option<IpAddr>,
     /// Where the last answer says that it goes on.
     pub next: Option<String>,
+    /// What the device gave at the sign-in to be known by.
+    pub cookie: Option<String>,
 }
 
 /// The place of the next page, always at the same host: the account goes nowhere else.
@@ -128,7 +133,7 @@ fn next(link: &str) -> Option<String> {
 
 impl Line {
     pub fn new(host: &str, port: u16, pin: Option<String>, own: bool) -> Line {
-        Line { host: host.into(), port, pin, public: false, sign: None, own, open: None, ip: None, next: None }
+        Line { host: host.into(), port, pin, public: false, sign: None, own, open: None, ip: None, next: None, cookie: None }
     }
 
     /// To a service in the Internet, whose certificate changes by itself.
@@ -198,7 +203,7 @@ impl Line {
         Ok(send)
     }
 
-    async fn once(&mut self, path: &str, tell: Option<&Value>) -> Result<(u16, Vec<u8>), Trouble> {
+    async fn once(&mut self, path: &str, tell: Option<(String, &'static str)>) -> Result<(u16, Vec<u8>), Trouble> {
         let mut send = match self.open.take() {
             Some(s) => s,
             None => self.connect().await?,
@@ -210,20 +215,28 @@ impl Line {
             .uri(path)
             .header(HOST, place)
             .header(USER_AGENT, "sr-ops-center")
-            .header(ACCEPT, "application/json");
+            .header(ACCEPT, tell.as_ref().map_or(JSON, |t| t.1));
         if let Some((name, value)) = &self.sign {
             ask = ask.header(name, value);
         }
-        if tell.is_some() {
-            ask = ask.header(CONTENT_TYPE, "application/json");
+        let mut body = Full::default();
+        if let Some((text, kind)) = tell {
+            ask = ask.header(CONTENT_TYPE, kind);
+            if kind == XML {
+                ask = ask.header("soapaction", ACTION);
+            }
+            body = Full::from(text);
         }
-        let ask = ask.body(tell.map(|v| Full::from(v.to_string())).unwrap_or_default()).map_err(|_| other(STRANGE))?;
+        let ask = ask.body(body).map_err(|_| other(STRANGE))?;
         let whole = async {
             send.ready().await.map_err(|_| other(NO_ANSWER))?;
             let answer = send.send_request(ask).await.map_err(|_| other(NO_ANSWER))?;
             let status = answer.status().as_u16();
             let links = answer.headers().get_all(LINK).iter().filter_map(|h| h.to_str().ok());
             let more = links.flat_map(|h| h.split('<')).find_map(next);
+            if let Some(word) = answer.headers().get(SET_COOKIE).and_then(|h| h.to_str().ok()?.split(';').next()) {
+                self.cookie = Some(word.to_string());
+            }
             let size = answer.headers().get(CONTENT_LENGTH).and_then(|n| n.to_str().ok()?.parse::<usize>().ok());
             let body = Limited::new(answer.into_body(), MOST).collect();
             // A refusal counts also if its text never comes whole: the account may not be sent again.
@@ -258,7 +271,12 @@ impl Line {
 
     /// Only to sign in, where a maker wants the account that way. It is asked once and changes nothing.
     pub async fn sign_in(&mut self, path: &str, account: &Value, bad: fn(u16, &Value) -> Trouble) -> Result<Value, Trouble> {
-        data(self.once(path, Some(account)).await?, bad)
+        data(self.once(path, Some((account.to_string(), JSON))).await?, bad)
+    }
+
+    /// For a maker whose every question is a letter in XML. What may stand in it, its file decides.
+    pub async fn letter(&mut self, path: &str, text: String) -> Result<(u16, Vec<u8>), Trouble> {
+        self.once(path, Some((text, XML))).await
     }
 }
 
