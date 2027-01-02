@@ -2,8 +2,9 @@
 //! file finds the same place again; one that was drawn by hand is taken over by its name.
 
 use crate::book::{BUILDINGS, FLOORS, RACKS, ROOMS};
-use crate::run::{Put, Row, Run, both, same_name};
-use base::{Result, desk::Fields, desk::refuse, say};
+use crate::known::name_free;
+use crate::run::{Put, Row, Run, outcome, same_name};
+use base::{Result, desk::Fields, desk::refuse, say, text::within};
 use plan::{Building, Floor, Place, Room};
 
 const ROOM_KINDS: [&str; 7] = ["office", "shop", "server", "corridor", "meeting", "storage", "other"];
@@ -19,8 +20,7 @@ fn id_of(prefix: &str, code: &str) -> String {
             id.push_str(&format!("_{:x}", u32::from(c)));
         }
     }
-    id.truncate(40);
-    id
+    within(&id, 40)
 }
 
 /// Keeps a change of the plan only if the plan module accepts the whole of it.
@@ -28,8 +28,7 @@ pub(crate) fn change(run: &mut Run, edit: impl FnOnce(&mut plan::Doc)) -> Result
     let mut doc = run.doc.clone();
     edit(&mut doc);
     if doc != run.doc {
-        let specs = plan::specs(&plan::all(run.v.db)?);
-        run.doc = plan::check(doc, &specs)?;
+        run.doc = plan::check(doc, &run.known.specs)?;
     }
     Ok(())
 }
@@ -43,14 +42,6 @@ fn set(to: &mut String, text: &str) {
 fn set_number(to: &mut f64, n: Option<f64>) {
     if let Some(n) = n {
         *to = n;
-    }
-}
-
-fn changed(new: bool, differs: bool) -> Put {
-    match (new, differs) {
-        (true, _) => Put::Added,
-        (_, true) => Put::Changed,
-        _ => Put::Same,
     }
 }
 
@@ -86,7 +77,8 @@ pub(crate) fn building(run: &mut Run, row: &Row) -> Result<Option<Put>> {
         }
     })?;
     run.remember(BUILDINGS, &row.code, &id)?;
-    Ok(Some(both(changed(found.is_none(), before != run.doc), registered)))
+    // What was drawn by hand and is now found by its code is a change too: from here on the file leads it.
+    Ok(Some(outcome(found.is_none(), known.as_deref() != Some(&id) || before != run.doc, registered)))
 }
 
 pub(crate) fn floor(run: &mut Run, row: &Row) -> Result<Option<Put>> {
@@ -132,7 +124,8 @@ pub(crate) fn floor(run: &mut Run, row: &Row) -> Result<Option<Put>> {
         }
     })?;
     run.remember(FLOORS, &row.code, &id)?;
-    Ok(Some(both(changed(found.is_none(), before != run.doc), registered)))
+    // What was drawn by hand and is now found by its code is a change too: from here on the file leads it.
+    Ok(Some(outcome(found.is_none(), known.as_deref() != Some(&id) || before != run.doc, registered)))
 }
 
 /// The first spot of the building where a room of this size covers no other one.
@@ -197,7 +190,8 @@ pub(crate) fn room(run: &mut Run, row: &Row) -> Result<Option<Put>> {
         }
     })?;
     run.remember(ROOMS, &row.code, &id)?;
-    Ok(Some(both(changed(found.is_none(), before != run.doc), registered)))
+    // What was drawn by hand and is now found by its code is a change too: from here on the file leads it.
+    Ok(Some(outcome(found.is_none(), known.as_deref() != Some(&id) || before != run.doc, registered)))
 }
 
 /// Where something stands on the floor of a room. Without X and Y it stays where it is on that floor, and comes
@@ -229,10 +223,14 @@ pub(crate) fn rack(run: &mut Run, row: &Row) -> Result<Option<Put>> {
     let (x, y) = (run.number(row, "X (m)", -FAR, FAR)?, run.number(row, "Y (m)", -FAR, FAR)?);
     let turn = run.number(row, "Hướng quay", -360.0, 360.0)?;
     run.number(row, "Số U", 1.0, 100.0)?;
-    let all = plan::all(run.v.db)?;
     let known = run.value(RACKS, &row.code)?;
-    let found = all.iter().find(|d| known.as_deref() == Some(&d.id)).or_else(|| all.iter().find(|d| d.r#type == "rack" && same_name(&d.name, name)));
-    let mut fields = vec![("id", found.map_or("", |d| &d.id)), ("name", name)];
+    let found = known.as_deref().and_then(|id| run.known.get(id)).or_else(|| run.known.named(name).find(|d| d.r#type == "rack")).cloned();
+    if let Some(d) = &found
+        && d.name != name
+    {
+        name_free(run, &d.id, name)?;
+    }
+    let mut fields = vec![("id", found.as_ref().map_or("", |d| &d.id)), ("name", name)];
     if found.is_none() {
         fields.push(("type", "rack"));
     }
@@ -243,8 +241,10 @@ pub(crate) fn rack(run: &mut Run, row: &Row) -> Result<Option<Put>> {
     }
     let sent = Fields(fields.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect());
     let id = plan::save(run.v.db, run.v.now, &run.v.who.name, &sent)?;
-    let kept = |d: &plan::Device| plan::all(run.v.db).is_ok_and(|a| a.iter().any(|n| n.id == id && format!("{n:?}") == format!("{d:?}")));
-    let differs = found.is_none_or(|d| !kept(d));
+    // The register names measured devices only, so what it is checked against does not change with a rack.
+    run.known.read(run.v.db, &id)?;
+    let text = |d: Option<&plan::Device>| d.map(|d| format!("{d:?}"));
+    let differs = text(found.as_ref()) != text(run.known.get(&id));
     let mut moved = false;
     if let Some(room) = room {
         let now = run.doc.places.get(&id).cloned();
@@ -265,5 +265,5 @@ pub(crate) fn rack(run: &mut Run, row: &Row) -> Result<Option<Put>> {
     }
     let registered = run.register(row)?;
     run.remember(RACKS, &row.code, &id)?;
-    Ok(Some(both(changed(found.is_none(), differs || moved), registered)))
+    Ok(Some(outcome(found.is_none(), known.as_deref() != Some(&id) || differs || moved, registered)))
 }

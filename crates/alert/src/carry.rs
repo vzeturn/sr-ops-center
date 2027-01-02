@@ -46,5 +46,9 @@ pub(crate) fn carry(db: &Connection, now: i64) -> Result<()> {
 
     base::back::setting(db, PROXY)?;
     let on: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM main.alert_way WHERE kind=?1 AND active)", params![SNOW], |r| r.get(0))?;
-    db::set(db, ON, if on { "1" } else { "" })
+    let on = if on { "1" } else { "" };
+    if db::setting(db, ON)?.unwrap_or_default() != on {
+        db::set(db, ON, on)?;
+    }
+    Ok(())
 }

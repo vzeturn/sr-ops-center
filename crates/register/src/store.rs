@@ -108,11 +108,14 @@ pub fn put(db: &Connection, now: i64, who: &str, kind: &str, code: &str, values:
     Many::load(db)?.put(db, now, who, kind, code, values)
 }
 
+/// The rows of each device, as key and code.
+type Held = HashMap<i64, Vec<(String, String)>>;
+
 /// What a row is checked against, read once for many rows: for one transaction in which no device changes.
 pub struct Many {
     devices: Devices,
-    /// Per kind: the rows of each device, as key and code.
-    held: HashMap<&'static str, HashMap<i64, Vec<(String, String)>>>,
+    /// Per kind.
+    held: HashMap<&'static str, Held>,
     /// How many rows were written; a caller who takes some back loads anew.
     pub wrote: usize,
 }
@@ -125,7 +128,7 @@ impl Many {
     /// The row of `kind` with another code that is about this device.
     fn other(&mut self, db: &Connection, kind: &'static Kind, device: i64, key: &str) -> Result<Option<String>> {
         if !self.held.contains_key(kind.id) {
-            let mut held: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+            let mut held = Held::new();
             for row in rows(db, Some(kind))? {
                 for of in row.devices(&self.devices) {
                     held.entry(of).or_default().push((row.code.to_lowercase(), row.code.clone()));
@@ -192,6 +195,7 @@ pub(crate) fn clean_code(code: &str) -> Result<String> {
 }
 
 /// The id of the row and what happened. With `keeps`, an empty value leaves the column as it is; else it empties it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn save(
     db: &Connection,
     many: &mut Many,

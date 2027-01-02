@@ -94,6 +94,65 @@ fn a_module_that_is_off_has_no_page_and_keeps_its_data() {
     assert_eq!(wall::board(&db, &modules, Lang::Vi, now()).unwrap().scenes[0].say, "7");
 }
 
+/// Works only while nobody else does.
+const LONE: Module = Module {
+    id: "lone",
+    name: ("Một mình", "Alone"),
+    migrations: &[],
+    wall: None,
+    jobs: &[Job { name: "lone.work", every: 20, work: Work::Alone { due: asked, work: lone } }],
+    desk: None,
+    old: &[],
+    carry: None,
+};
+
+fn asked(db: &base::rusqlite::Connection, _: i64) -> Result<bool> {
+    Ok(db::setting(db, "lone")?.as_deref() == Some("asked"))
+}
+
+fn lone(db: &mut base::rusqlite::Connection, _: &[Module], _: i64) -> Result<()> {
+    let n = |db: &base::rusqlite::Connection| db.query_row("SELECT n FROM tiny_count", [], |r| r.get::<_, i64>(0));
+    let before = n(db)?;
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    db::set(db, "lone", if n(db)? == before { "was alone" } else { "was not alone" })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_has_to_be_alone_is_and_all_others_begin_anew_after_it() {
+    let folder = std::env::temp_dir().join(format!("sr-ops-alone-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("t.db");
+    let modules = Arc::new(vec![TINY, LONE]);
+    let mut db = db::open(&path).unwrap();
+    db::migrate(&mut db, &modules).unwrap();
+    let (tell, stop) = tokio::sync::watch::channel(false);
+    let all = tokio::spawn(job::run_all(path, modules, stop));
+    let n = |db: &base::rusqlite::Connection| db.query_row("SELECT n FROM tiny_count", [], |r| r.get::<_, i64>(0)).unwrap();
+    let wait = || tokio::time::sleep(std::time::Duration::from_millis(50));
+    for _ in 0..2 {
+        let from = n(&db);
+        for _ in 0..400 {
+            if n(&db) > from + 2 {
+                break;
+            }
+            wait().await;
+        }
+        assert!(n(&db) > from + 2, "the others work, also after the one that was alone");
+        db::set(&db, "lone", "asked").unwrap();
+        for _ in 0..400 {
+            if !asked(&db, 0).unwrap() {
+                break;
+            }
+            wait().await;
+        }
+        assert_eq!(db::setting(&db, "lone").unwrap().as_deref(), Some("was alone"));
+    }
+    tell.send(true).unwrap();
+    all.await.unwrap().unwrap();
+    drop(db);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn jobs_run_beside_a_failing_one_and_rest_while_their_module_is_off() {
     let folder = std::env::temp_dir().join(format!("sr-ops-jobs-{}", std::process::id()));

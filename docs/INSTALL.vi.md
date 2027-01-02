@@ -28,7 +28,7 @@ Lệnh đầu chỉ nêu những gì còn thiếu và những gì sẽ làm, ch�
     & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" old D:\kuma-dash.db
     & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" old D:\kuma-dash.db go
 
-**Quay về một bản sao:** dữ liệu được sao mỗi đêm vào `C:\ProgramData\SR Ops Center\copies`. Lệnh dưới đây giữ lại dữ liệu đang có rồi mới thay; mọi thứ ghi sau bản sao đó, kể cả quyền của người dùng, trở về như lúc sao:
+**Quay về một bản sao:** dữ liệu được sao mỗi đêm vào `C:\ProgramData\SR Ops Center\copies`. Lệnh dưới đây giữ lại dữ liệu đang có (3 bản mới nhất) rồi mới thay. Những gì ghi sau bản sao đó sẽ mất; quyền của người dùng, khóa, màn hình và các kết nối đã tắt giữ nguyên như hiện tại, mọi người đăng nhập lại. Nếu dữ liệu đang có bị hỏng thì các phần này cũng lấy theo bản sao:
 
     & "C:\Program Files\SR Ops Center\bin\sr-ops-service.exe" back "C:\ProgramData\SR Ops Center\copies\<tệp>.db"
     Restart-Service SROpsCenter

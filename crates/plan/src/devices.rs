@@ -320,7 +320,8 @@ fn taken(db: &Connection, but: Option<i64>, column: &str, value: &str) -> Result
         .prepare(&format!("SELECT id,{column} FROM base_asset WHERE removed IS NULL"))?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
-    Ok(all.iter().any(|(n, other)| Some(*n) != but && fold(other) == fold(value)))
+    let value = fold(value);
+    Ok(all.iter().any(|(n, other)| Some(*n) != but && fold(other) == value))
 }
 
 /// A new measured device goes in the way a list of devices does.

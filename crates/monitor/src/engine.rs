@@ -78,14 +78,15 @@ pub struct Keeper {
 impl Keeper {
     /// Begins with what was stored. The clock may have been set back since then: nothing that is still open begins in the future.
     pub fn start(db: &Connection, now: i64) -> Result<Keeper> {
-        db.execute_batch(&format!(
-            "SAVEPOINT cut;
-             UPDATE monitor_state SET since=MIN(since,{now}),first_up=MIN(first_up,{now}),slow_since=MIN(slow_since,{now}) WHERE MAX(COALESCE(since,0),COALESCE(first_up,0),COALESCE(slow_since,0))>{now};
+        // All of it or nothing, also when the database is busy: what was begun is then given up.
+        let tx = db.unchecked_transaction()?;
+        tx.execute_batch(&format!(
+            "UPDATE monitor_state SET since=MIN(since,{now}),first_up=MIN(first_up,{now}),slow_since=MIN(slow_since,{now}) WHERE MAX(COALESCE(since,0),COALESCE(first_up,0),COALESCE(slow_since,0))>{now};
              UPDATE monitor_fault SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
              UPDATE monitor_loss SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
-             UPDATE OR REPLACE monitor_rest SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};
-             RELEASE cut;"
+             UPDATE OR REPLACE monitor_rest SET began=MIN(began,{now}),ended=MIN(ended,{now}) WHERE MAX(began,COALESCE(ended,0))>{now};"
         ))?;
+        tx.commit()?;
         let mut k = Keeper {
             park: Park::default(),
             devices: HashMap::new(),
