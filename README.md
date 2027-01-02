@@ -27,6 +27,7 @@ It takes the place of two separate dashboards, [kuma-dash](https://github.com/vz
 | Plan editor: buildings, floors, rooms and their layout, racks with the units of each device, a list of all devices (also by CSV) to put on the map or take off it; draft, undo, versions | works; see [the use test](docs/USE-TEST.md) |
 | What plain answers tell of a device that gives nothing else: lost packets, delay, drops in a day and a week, what goes down together with it | works |
 | Devices by hand, from Excel or CSV, from Uptime Kuma | works |
+| The whole infrastructure from one Excel workbook (page "Nhập hạ tầng"): a trial names every error by sheet, row and column; then it is written in one go, with a copy before and a way back; a second import makes no doubles | works |
 | Ask exactly the addresses of a pasted list and take in the ticked devices; looks through whole ranges are off as installed | new, tried in tests only |
 | Incidents from faults and by hand, four levels with limits, handed to a person, with steps and solutions; a list for Excel by month | works |
 | History of every device: day, week, month and year, with a forecast of when a volume is full or a battery worn | works |

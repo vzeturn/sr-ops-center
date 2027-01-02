@@ -4,12 +4,12 @@
 One dashboard for an IT department behind IIS, with one sign-in (the Windows account): monitoring by ping, port and web page, planned maintenance, a map of the network, trends, incidents with four levels, risk register with Excel, a register of suppliers and contracts, people on duty, history with forecast, messages of devices (syslog), device connections with accounts that only read, alerts by mail, Teams, Telegram and webhook, tickets in ServiceNow (proven against a stand-in, not yet against a real one), a copy of the data every night, pages for a TV on the wall, a page for auditors, Vietnamese and English. The data of kuma-dash and grc-dashboard can be taken over.
 
 ## New in this version
-- **Servers and VMware**: iLO, iDRAC and ESXi read with an account that only reads; virtual machines shown in their host
-- **Register**: suppliers, contracts, licences and software with their end days, tests of restoring with person, day and result; what runs out is told as many days ahead as an administrator chooses
-- **On duty**: a rotation with changes of turn; an alert goes to the person on duty. Changes are planned in a calendar, with the approval of a second person where that is asked for, and raise no alert while they run
+- **The whole infrastructure from one Excel workbook** (page "Nhập hạ tầng", administrators only): places, devices, register, service checks, log rules, settings, duty, maintenance, risks and tasks. First a trial that changes nothing and names every error by sheet, row and column. Then everything or nothing, with a copy of the data before and a way back. A second import of the same file makes no doubles. A filled sample and an empty workbook are on the page
+- The workbook asks for no password, key or community: accounts for reading devices and the ways of alerts are still typed in by hand
 
 ## What was not tried yet
 - Device connections on real devices: every maker was tried against a simulator or with sample answers only
+- The workbook with a real infrastructure; only the sample was taken in
 - A real ServiceNow, and Windows Server 2016 and 2019
 - A run of 24 hours with exactly this version; an earlier build ran for 29 hours with 500 made-up devices
 
