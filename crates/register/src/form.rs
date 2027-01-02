@@ -46,7 +46,14 @@ fn input(v: &Visit, devices: &Devices, kind: &Kind, field: &Field, stored: &str)
     Ok(match field.kind {
         Type::Long => area(&name, &label, stored),
         Type::Date => base::desk::field(&name, &label, stored, &say!(v, "năm-tháng-ngày, ví dụ 2027-01-31", "year-month-day, for example 2027-01-31")),
-        Type::Text | Type::Number { .. } => base::desk::field(&name, &label, stored, ""),
+        Type::Text | Type::Number { .. } => {
+            let hint = if field.key == "life" {
+                say!(v, "Để trống thì không có nhắc thay pin.", "Left empty, nobody is told to change the battery.")
+            } else {
+                String::new()
+            };
+            base::desk::field(&name, &label, stored, &hint)
+        }
         Type::YesNo => select([("có", "yes"), ("không", "no")].map(|c| (c.0.into(), v.lang.pick(c).into())).into(), stored),
         Type::Choice(all) => select(all.iter().map(|c| (c.0.into(), v.lang.pick(*c).into())).collect(), stored),
         Type::Ref(to) => {
@@ -127,7 +134,8 @@ fn history(v: &Visit, id: i64) -> Result<Html> {
 }
 
 pub(crate) fn item(v: &Visit) -> Result<Answer> {
-    let Some(row) = v.id.map(|id| store::one(v.db, id)).transpose()?.flatten() else { return Ok(Answer::Missing) };
+    let Some(mut row) = v.id.map(|id| store::one(v.db, id)).transpose()?.flatten() else { return Ok(Answer::Missing) };
+    row.hide(v);
     let kind = row.kind;
     let name = v.lang.pick((kind.vi, kind.en));
     let main = if v.may(base::user::Role::Operator) {

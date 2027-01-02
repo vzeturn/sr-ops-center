@@ -120,9 +120,11 @@ fn round(db: &mut Connection, now: i64, own: bool, missed: &Missed) -> Result<()
         // Written first: a stop of this program in between does not make it ask again and again.
         db.execute("UPDATE connect_link SET next=?2 WHERE id=?1", [d.id, now + EVERY])?;
         let mut known = Known { ranges, ..Known::default() };
-        let mut had =
-            db.prepare_cached("SELECT key,detailed,state='refused',detailed IS NOT NULL OR state IN ('on','off') FROM connect_thing WHERE link=?1")?;
-        let mut had = had.query([d.id])?;
+        let mut had = db.prepare_cached(
+            "SELECT key,detailed,state='refused',detailed IS NOT NULL OR state IN ('on','off'),CASE WHEN ?2='redfish' THEN detail END
+                 FROM connect_thing WHERE link=?1",
+        )?;
+        let mut had = had.query(params![d.id, d.kind])?;
         while let Some(r) = had.next()? {
             let key: String = r.get(0)?;
             if let Some(at) = r.get(1)? {
@@ -130,6 +132,9 @@ fn round(db: &mut Connection, now: i64, own: bool, missed: &Missed) -> Result<()
                 if now - at < OLD {
                     known.fresh.insert(key.clone());
                 }
+            }
+            if let Some(text) = r.get(4)? {
+                known.earlier.insert(key.clone(), text);
             }
             if r.get(3)? {
                 known.met.insert(key.clone());

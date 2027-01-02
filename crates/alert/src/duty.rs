@@ -6,7 +6,7 @@ use base::{
     rusqlite::{Connection, OptionalExtension, params},
     serde_json, text,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 /// `first`, `last`: days as "2027-01-04". `hour`, `begin`, `finish`: minutes of the day. `days`: a bit per weekday,
 /// Monday first. `begin` equal to `finish` means the whole day.
@@ -136,16 +136,20 @@ pub fn who(roster: &Roster, at: i64) -> Vec<i64> {
             on.push(p);
         }
     }
-    for s in roster.swaps.iter().filter(|s| s.from <= at && at < s.until) {
-        if let Some(i) = on.iter().position(|p| *p == s.instead) {
-            if on.contains(&s.person) {
-                on.remove(i);
-            } else {
-                on[i] = s.person;
-            }
+    let swaps: HashMap<i64, i64> = roster.swaps.iter().filter(|s| s.from <= at && at < s.until).map(|s| (s.instead, s.person)).collect();
+    let mut instead = Vec::new();
+    for first in on {
+        // Who stands in may be replaced too. Two who change with each other do not come back to where they began.
+        let mut passed = vec![first];
+        while let Some(next) = passed.last().and_then(|p| swaps.get(p)).filter(|p| !passed.contains(p)) {
+            passed.push(*next);
+        }
+        let last = passed[passed.len() - 1];
+        if !instead.contains(&last) {
+            instead.push(last);
         }
     }
-    on
+    instead
 }
 
 /// The time between `from` and `until` in pieces in which the same people are on duty.
@@ -174,7 +178,7 @@ pub fn spans(roster: &Roster, from: i64, until: i64) -> Vec<(i64, i64, Vec<i64>)
     out
 }
 
-/// Whose own ways are used for a fault. `reach`: the people one of whose ways can tell about it.
+/// Whose own ways are used for a fault. `reach`: the people one of whose ways says something about this fault.
 /// Only those on duty, as long as each of them can be reached; else all of the roster; else anybody who has a way.
 pub fn told(on: &[i64], roster: &[i64], reach: &[i64]) -> Vec<i64> {
     if !on.is_empty() && on.iter().all(|p| reach.contains(p)) {
@@ -447,6 +451,8 @@ pub struct State {
     pub on: Vec<i64>,
     /// People who have a way of alerting that can tell them by itself.
     pub reachable: Vec<i64>,
+    /// Those of them who hear of every fault, not only of grave ones or of some buildings.
+    pub hears_all: Vec<i64>,
     /// Whether anything depends on the duty: a rotation, or a way that belongs to a person.
     pub used: bool,
 }
@@ -454,12 +460,16 @@ pub struct State {
 impl State {
     pub fn load(db: &Connection, now: i64) -> Result<State> {
         let roster = Roster::load(db)?;
-        let reachable: Vec<i64> = db
-            .prepare_cached("SELECT DISTINCT person FROM alert_way WHERE person IS NOT NULL AND active AND only_major<>?1")?
-            .query_map([crate::NEVER], |r| r.get(0))?
+        let ways: Vec<(i64, bool)> = db
+            .prepare_cached(
+                "SELECT person,MAX(only_major=?2 AND sites='[]') FROM alert_way WHERE person IS NOT NULL AND active AND only_major<>?1 GROUP BY person",
+            )?
+            .query_map([crate::NEVER, crate::EVERY], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<Result<_, _>>()?;
+        let reachable = ways.iter().map(|w| w.0).collect();
+        let hears_all = ways.iter().filter(|w| w.1).map(|w| w.0).collect();
         let owned: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM alert_way WHERE person IS NOT NULL)", [], |r| r.get(0))?;
-        Ok(State { on: who(&roster, now), used: owned || !roster.rotas.is_empty(), people: people(db)?, roster, reachable })
+        Ok(State { on: who(&roster, now), used: owned || !roster.rotas.is_empty(), people: people(db)?, roster, reachable, hears_all })
     }
 
     pub fn name(&self, id: i64) -> &str {
@@ -468,6 +478,18 @@ impl State {
 
     pub fn names(&self, ids: &[i64]) -> String {
         ids.iter().map(|id| self.name(*id)).collect::<Vec<_>>().join(", ")
+    }
+
+    /// Who is on duty now and hears only of some faults, in plain words.
+    pub fn partly(&self) -> Option<(String, String)> {
+        let some: Vec<i64> = self.on.iter().copied().filter(|p| self.reachable.contains(p) && !self.hears_all.contains(p)).collect();
+        let names = self.names(&some);
+        (!some.is_empty()).then(|| {
+            (
+                format!("Kênh của {names} chỉ nhận một phần sự cố. Sự cố khác được báo cho mọi người trong lịch trực."),
+                format!("The ways of {names} tell only some faults. The others go to everybody on the roster."),
+            )
+        })
     }
 
     /// What is wrong with the duty now, in plain words.

@@ -299,6 +299,7 @@ Written before the code. The name in square brackets is the test that holds the 
 239. A server tells by Redfish its model, temperatures, fans, power supplies and disks, also an older iLO that keeps its disks elsewhere; one that is off is told. Only pages under /redfish/v1/ of the same address are read, and one refusal stops. [connect: a_server_tells_by_redfish_how_its_parts_are, the_disks_of_an_older_ilo_are_found_and_a_server_that_is_off_is_told, a_page_elsewhere_is_not_asked_and_one_refusal_stops]
 240. A VMware host is read with its machines and stores; the password goes out once and the session is always ended. A full store and a failed power supply open one fault of the host; a machine that is switched off opens none. An account that sees no host is told so. [connect: an_esxi_host_is_read_with_its_machines_and_stores, an_account_that_sees_no_host_is_told_so_and_signs_out]
 241. A real iLO, iDRAC, ESXi host and vCenter are read with an account that only reads. Not tried yet.
+281. A page of parts that fails or may not be read hides these parts only: the server is read, an open fault of them stays, and the page says what was not read. [connect: a_page_of_parts_that_cannot_be_read_hides_neither_the_server_nor_an_open_fault]
 
 ## Infrastructure register, deadlines and restore proofs
 242. The importer adds a row, changes it and finds it the same the second time; an empty value keeps what is there. [register: a_row_is_added_once_changed_and_kept_where_the_value_is_empty]
@@ -310,24 +311,27 @@ Written before the code. The name in square brackets is the test that holds the 
 248. The number of days written on a row counts before the general one. [register: the_number_of_days_of_a_row_counts_before_the_general_one]
 249. Contract, licence, certificate and UPS battery dates are deadlines with the person who is responsible; a removed device has none. [register: every_kind_of_date_is_a_deadline_with_who_is_responsible]
 250. A reminder set aside by a person, or a removed row, ends the fault. [register: a_reminder_set_aside_or_a_removed_row_ends_the_fault]
-251. A backup without a restore test that worked within the set number of days is due; an untested one counts from the day it was written down. [register: a_backup_is_due_until_a_restore_test_has_worked]
+251. A backup is due the set number of days after its newest restore test that worked, after the day in its row, or after it was written down; a newest test that failed makes it due at once; a backup that was removed and comes back has no test. [register: a_backup_is_due_until_a_restore_test_has_worked]
 252. A restore test is written once, kept in its own history, and told to the control that it names. [register: a_restore_test_is_written_once_and_tells_the_control]
 253. A reader sees the register and cannot change it. [register: only_an_operator_may_change]
+282. Mail address and phone of a person are shown from operator up, in lists, files and the search, and never stand in the log. [register: how_to_reach_a_person_is_for_who_works_with_the_register_and_never_in_the_log]
 254. The form adds, changes and removes a row and does not write over a change made meanwhile. [register: the_form_adds_changes_and_removes_and_does_not_write_over_another_change]
 255. A list is searched, sorted with numbers in order, and taken out as CSV. [register: a_list_is_searched_and_sorted_by_numbers]
 256. With demo data every page of the register has something to show in both languages. [register: the_demo_fills_every_page_in_both_languages]
 257. A restore test that worked sets the last test day of the control and adds the evidence once. [risk: a_restore_that_worked_sets_the_day_and_adds_the_evidence_once]
 258. A restore test that did not work is added as evidence and does not move the day. [risk: a_restore_that_did_not_work_is_evidence_and_does_not_move_the_day]
-259. An older proof never moves the day back, and an unknown control code changes nothing. [risk: an_older_proof_never_moves_the_day_back_and_an_unknown_code_changes_nothing]
+259. An older proof never moves the day back; an unknown control code changes nothing and stands in the log. [risk: an_older_proof_never_moves_the_day_back_and_an_unknown_code_changes_nothing]
 260. When the evidence is full, old lines of the register make room and what a person wrote stays. [risk: a_full_evidence_drops_old_lines_of_the_register_and_never_what_a_person_wrote]
 
 ## On duty, instructions and the change calendar
 
 261. The turn of a rotation passes on at its hour of change; an exception replaces only who is on duty then. [alert: the_turn_passes_on_at_the_hour_of_change_and_an_exception_replaces_one]
+284. Two who change with each other both have duty; who stands in can be replaced too. [alert: two_who_change_with_each_other_both_have_duty_and_who_stands_in_can_be_replaced]
 262. Outside the weekdays and hours, after the last day and with an empty or broken rotation nobody is on duty. [alert: a_gap_and_an_empty_or_broken_rotation_leave_nobody]
 263. The ways of people who are not on duty are quiet; a way of nobody stays as it was. [alert: only_the_person_on_duty_hears_and_a_way_of_nobody_stays_as_it_was]
 264. With nobody on duty, or no way to who is on duty, all of the roster are told and the pages say so. [alert: with_nobody_on_duty_or_no_way_to_the_one_on_duty_the_whole_roster_is_told]
 265. A change of duty in an open fault tells the new one; the end also reaches who was told before; nothing twice. [alert: a_change_of_duty_in_an_open_fault_tells_the_new_one_and_the_end_reaches_both_once]
+283. A fault that the way of who is on duty does not tell (only major, only when everything is down) goes to the roster, and the page says so. [alert: a_fault_that_the_way_of_the_one_on_duty_does_not_tell_goes_to_the_roster]
 266. Taking in a person or exception twice changes nothing; a person with a rotation or way is not removed. [alert: saved_twice_is_once_and_what_is_still_used_is_not_removed]
 267. The calendar file of 90 days names who is on duty. [alert: the_calendar_file_names_who_is_on_duty]
 268. An incident shows the instruction that fits best: device, then trouble, then kind of device. [incidents: the_one_that_fits_best_is_shown]

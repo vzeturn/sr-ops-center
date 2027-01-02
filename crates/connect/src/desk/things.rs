@@ -308,21 +308,22 @@ fn gear_cards(v: &Visit, t: &Thing) -> Html {
         let heads = [say!(v, "Ổ", "Volume"), say!(v, "Đã dùng", "Used"), say!(v, "Dung lượng", "Size")];
         out.push(card(&say!(v, "Dung lượng", "Space"), table(&heads.each_ref().map(String::as_str), volumes, "")));
     }
+    let kind = |of: &str| match of {
+        "disk" => say!(v, "Ổ đĩa", "Disk"),
+        "raid" => say!(v, "Nhóm đĩa", "Volume"),
+        "fan" => say!(v, "Quạt", "Fan"),
+        "power" => say!(v, "Nguồn", "Power supply"),
+        "warm" => say!(v, "Nhiệt độ", "Temperature"),
+        "member" => say!(v, "Thành viên cụm", "Cluster member"),
+        "vpn" => say!(v, "Đường VPN", "VPN tunnel"),
+        "sensor" => say!(v, "Cảm biến", "Sensor"),
+        _ => say!(v, "Hệ thống", "System"),
+    };
+    let unread = list("unread").iter().filter_map(|k| k.as_str()).map(kind).collect::<Vec<_>>().join(", ");
     let parts: Vec<Html> = list("parts")
         .iter()
         .map(|p| {
             let word = |of: &str| p[of].as_str().unwrap_or("").to_string();
-            let kind = match p["what"].as_str().unwrap_or("") {
-                "disk" => say!(v, "Ổ đĩa", "Disk"),
-                "raid" => say!(v, "Nhóm đĩa", "Volume"),
-                "fan" => say!(v, "Quạt", "Fan"),
-                "power" => say!(v, "Nguồn", "Power supply"),
-                "warm" => say!(v, "Nhiệt độ", "Temperature"),
-                "member" => say!(v, "Thành viên cụm", "Cluster member"),
-                "vpn" => say!(v, "Đường VPN", "VPN tunnel"),
-                "sensor" => say!(v, "Cảm biến", "Sensor"),
-                _ => say!(v, "Hệ thống", "System"),
-            };
             let mark = match p["how"].as_str().unwrap_or("") {
                 "good" => Mark(Look::Good, say!(v, "Tốt", "Good")),
                 "look" => Mark(Look::Warn, say!(v, "Cần xem", "Needs a look")),
@@ -330,12 +331,23 @@ fn gear_cards(v: &Visit, t: &Thing) -> Html {
                 "rest" => Mark(Look::Quiet, say!(v, "Không nối", "Not connected")),
                 _ => Mark(Look::Quiet, say!(v, "Không rõ", "Not known")),
             };
-            row(&[two(plain(&word("name")), &kind), mark.html(), plain(&word("more"))])
+            row(&[two(plain(&word("name")), &kind(&word("what"))), mark.html(), plain(&word("more"))])
         })
         .collect();
-    if !parts.is_empty() {
+    if !parts.is_empty() || !unread.is_empty() {
+        let note = if unread.is_empty() {
+            Html::new()
+        } else {
+            let text = say!(
+                v,
+                "Lần đọc gần nhất, máy không cho xem hết: {unread}. Trạng thái của chúng là của lần trước. Kiểm tra quyền của tài khoản đọc.",
+                "The last reading did not get all of: {unread}. Their state is the one from before. Check what the account may read."
+            );
+            html!("<p>{} {}</p>", Mark(Look::Warn, say!(v, "Chưa đọc đủ", "Not all read")).html(), text)
+        };
         let heads = [say!(v, "Bộ phận", "Part"), say!(v, "Trạng thái", "State"), say!(v, "Chi tiết", "Details")];
-        out.push(card(&say!(v, "Bộ phận", "Parts"), table(&heads.each_ref().map(String::as_str), parts, "")));
+        let table = table(&heads.each_ref().map(String::as_str), parts, "");
+        out.push(card(&say!(v, "Bộ phận", "Parts"), html!("{}{}", note, table)));
     }
     let said: Vec<Html> = list("alerts").iter().filter_map(|a| Some(row(&[plain(a.as_str()?)]))).collect();
     if !said.is_empty() {

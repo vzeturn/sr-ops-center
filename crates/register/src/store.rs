@@ -6,9 +6,12 @@ use crate::{
     value,
 };
 use base::{
-    Result, db, refuse,
+    Result, db,
+    desk::Visit,
+    refuse,
     rusqlite::{Connection, OptionalExtension, params},
-    serde_json,
+    say, serde_json,
+    user::Role,
 };
 use std::collections::{BTreeMap, HashSet};
 
@@ -206,6 +209,28 @@ pub(crate) fn save(db: &Connection, now: i64, who: &str, kind: &'static Kind, co
     })
 }
 
+/// How a person is reached: for those who work with the register, and never in the log, which everybody may read.
+fn private(kind: &Kind, key: &str) -> bool {
+    kind.id == "person" && matches!(key, "email" | "phone")
+}
+
+impl Row {
+    /// Takes out what this visitor may not see.
+    pub fn hide(&mut self, v: &Visit) {
+        if !v.may(Role::Operator) {
+            let hidden = say!(v, "(ẩn)", "(hidden)");
+            self.values.iter_mut().filter(|(key, _)| private(self.kind, key)).for_each(|(_, value)| value.clone_from(&hidden));
+        }
+    }
+}
+
+/// The rows as this visitor may see them.
+pub(crate) fn seen(v: &Visit, kind: Option<&Kind>) -> Result<Vec<Row>> {
+    let mut all = rows(v.db, kind)?;
+    all.iter_mut().for_each(|r| r.hide(v));
+    Ok(all)
+}
+
 /// The kind, the code and, for a change, what each column was and is.
 fn detail(kind: &Kind, devices: &Devices, code: &str, before: Option<&Values>, after: &Values) -> String {
     let mut out = format!("{} {code}", kind.vi);
@@ -215,7 +240,10 @@ fn detail(kind: &Kind, devices: &Devices, code: &str, before: Option<&Values>, a
             .fields
             .iter()
             .filter(|f| before.get(f.key) != after.get(f.key))
-            .map(|f| format!("{}: {} → {}", f.vi, show(before.get(f.key)), show(after.get(f.key))))
+            .map(|f| match private(kind, f.key) {
+                true => format!("{}: đã đổi", f.vi),
+                false => format!("{}: {} → {}", f.vi, show(before.get(f.key)), show(after.get(f.key))),
+            })
             .collect();
         out = format!("{out}: {}", changes.join("; "));
     }

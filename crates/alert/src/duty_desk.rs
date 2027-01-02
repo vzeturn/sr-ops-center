@@ -60,6 +60,9 @@ pub(crate) fn duty_page(v: &Visit) -> Result<Answer> {
         let text = v.lang.pick((&what.0, &what.1));
         body.push(html!("<p>{} {}</p>", Mark(Look::Bad, say!(v, "Cần sửa", "To be set right")).html(), text));
     }
+    if let Some(what) = state.partly() {
+        body.push(html!("<p>{} {}</p>", Mark(Look::Warn, say!(v, "Lưu ý", "Note")).html(), v.lang.pick((&what.0, &what.1))));
+    }
     let next = spans.iter().find(|s| s.2 != state.on);
     let next = match next {
         Some(s) => {
@@ -93,24 +96,24 @@ pub(crate) fn duty_page(v: &Visit) -> Result<Answer> {
         v.db.prepare("SELECT name,person FROM alert_way WHERE person IS NOT NULL AND active ORDER BY name")?
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect::<std::result::Result<_, _>>()?;
+    let (name, own) = (say!(v, "Tên", "Name"), say!(v, "Kênh cảnh báo riêng", "Own ways of alerting"));
+    let user = say!(v, "Người dùng", "User");
+    let heads: &[&str] = if admin { &[&name, &user, &own] } else { &[&name, &own] };
     let rows = state
         .people
         .iter()
         .map(|p| {
             let own: Vec<&str> = ways.iter().filter(|w| w.1 == p.id).map(|w| w.0.as_str()).collect();
-            let own = if own.is_empty() { Mark(Look::Warn, say!(v, "Chưa có kênh", "No way yet")).html() } else { plain(&own.join(", ")) };
-            let name = if admin { link(&format!("/alert/duty-person/{}", p.id), &p.name) } else { plain(&p.name) };
-            row(&[two(name, &p.note), plain(&p.user), own])
+            let own = match own.is_empty() {
+                true => Mark(Look::Warn, say!(v, "Chưa có kênh", "No way yet")).html(),
+                false if admin => plain(&own.join(", ")),
+                false => plain(&say!(v, "Có", "Yes")),
+            };
+            // How to reach somebody and how they sign in is for those who set it up.
+            if admin { row(&[two(link(&format!("/alert/duty-person/{}", p.id), &p.name), &p.note), plain(&p.user), own]) } else { row(&[plain(&p.name), own]) }
         })
         .collect();
-    body.push(card(
-        &say!(v, "Người trực", "People on duty"),
-        table(
-            &[&say!(v, "Tên", "Name"), &say!(v, "Người dùng", "User"), &say!(v, "Kênh cảnh báo riêng", "Own ways of alerting")],
-            rows,
-            &say!(v, "Chưa có ai.", "Nobody yet."),
-        ),
-    ));
+    body.push(card(&say!(v, "Người trực", "People on duty"), table(heads, rows, &say!(v, "Chưa có ai.", "Nobody yet."))));
 
     let rows = state
         .roster

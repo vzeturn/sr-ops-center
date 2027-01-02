@@ -258,21 +258,35 @@ fn prove(db: &Connection, sent: &[(&str, String)]) -> base::Result<String> {
 #[test]
 fn a_backup_is_due_until_a_restore_test_has_worked() {
     let mut db = database();
-    add(&db, "backup", "BK-01", &[("Tên", "Sao lưu"), ("Lần thử khôi phục", &day(-1))]);
+    let due_of = |db: &Connection| due::all(db, T).unwrap()[0].due.clone();
+    add(&db, "backup", "BK-01", &[("Tên", "Sao lưu")]);
     let backup = id(&db, "BK-01");
     tick(&mut db, T);
     assert_eq!(count(&db, OPEN), 0);
     db.execute("UPDATE register_row SET created=created-180*86400000", []).unwrap();
     tick(&mut db, T);
     assert_eq!(count(&db, OPEN), 1);
-    prove(&db, &test_of(backup, "failed", 0, "")).unwrap();
-    prove(&db, &test_of(backup, "partly", 0, "")).unwrap();
-    tick(&mut db, T);
-    assert_eq!(count(&db, OPEN), 1);
+    add(&db, "backup", "BK-01", &[("Lần thử khôi phục", &day(-1))]);
+    assert_eq!(due_of(&db), day(179), "what the workbook says counts until a test is written here");
     prove(&db, &test_of(backup, "worked", -10, "")).unwrap();
     tick(&mut db, T);
-    assert_eq!(count(&db, OPEN), 0);
-    assert_eq!(due::all(&db, T).unwrap()[0].due, day(170));
+    assert_eq!((due_of(&db), count(&db, OPEN)), (day(170), 0));
+    // The newest one counts: a restore that failed is to be tried again now, whatever worked before.
+    for result in ["failed", "partly"] {
+        prove(&db, &test_of(backup, result, 0, "")).unwrap();
+        tick(&mut db, T);
+        assert_eq!((due_of(&db), count(&db, OPEN)), (day(0), 1), "{result}");
+    }
+    prove(&db, &test_of(backup, "worked", 0, "")).unwrap();
+    tick(&mut db, T);
+    assert_eq!((due_of(&db), count(&db, OPEN)), (day(180), 0));
+    // A backup that was removed and written down again has no test yet.
+    store::remove(&db, T, "lan", backup).unwrap();
+    add(&db, "backup", "BK-01", &[("Tên", "Sao lưu mới"), ("Lần thử khôi phục", &day(-100))]);
+    assert_eq!(id(&db, "BK-01"), backup);
+    db.execute("UPDATE register_row SET created=created+1", []).unwrap();
+    assert_eq!(due_of(&db), day(80));
+    db.execute("UPDATE register_row SET created=created-1", []).unwrap();
     db::set(&db, due::RESTORE_DAYS, "20").unwrap();
     tick(&mut db, T);
     assert_eq!((due::all(&db, T).unwrap()[0].due.clone(), count(&db, OPEN)), (day(10), 1));
@@ -319,6 +333,24 @@ fn only_an_operator_may_change() {
         let work = open(&db, Lang::En, Role::Operator, path, id, &sent);
         assert!(work.contains("method=\"post\"") || work.contains("/register/new"), "{path}");
     }
+}
+
+#[test]
+fn how_to_reach_a_person_is_for_who_works_with_the_register_and_never_in_the_log() {
+    let db = database();
+    add(&db, "person", "NV-01", &[("Họ tên", "Nguyễn Văn An"), ("Email", "an@example.com"), ("Điện thoại", "0900000000")]);
+    add(&db, "person", "NV-01", &[("Email", "an2@example.com"), ("Điện thoại", "0900000001")]);
+    let row = Some(id(&db, "NV-01"));
+    for (path, id, sent) in [("row", row, vec![]), ("list", None, vec![("kind", "person")]), ("csv", None, vec![("kind", "person")])] {
+        for (role, may) in [(Role::Reader, false), (Role::Operator, true)] {
+            let seen = open(&db, Lang::En, role, path, id, &sent);
+            assert!(seen.contains("Nguyễn Văn An"), "{path}: {seen}");
+            assert_eq!((seen.contains("an2@example.com"), seen.contains("0900000001")), (may, may), "{path}");
+        }
+    }
+    let found = |words: &str, role| visit(&db, Lang::En, role, None, &[], |v| crate::share::search(v, words).unwrap().len());
+    assert_eq!((found("0900000001", Role::Reader), found("0900000001", Role::Operator), found("nv-01", Role::Reader)), (0, 1, 1));
+    assert_eq!(count(&db, "SELECT count(*) FROM base_audit WHERE detail LIKE '%090000000%' OR detail LIKE '%@example.com%'"), 0);
 }
 
 #[test]

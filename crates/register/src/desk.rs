@@ -95,7 +95,7 @@ fn overview(v: &Visit) -> Result<Answer> {
 /// The rows of the asked kind that fit the search, in the asked order. A column is a key, "" for the code.
 fn listed(v: &Visit, kind: &'static Kind, devices: &Devices) -> Result<Vec<(Row, Vec<String>)>> {
     let words = fold(v.sent.get("q"));
-    let mut out: Vec<(Row, Vec<String>)> = store::rows(v.db, Some(kind))?
+    let mut out: Vec<(Row, Vec<String>)> = store::seen(v, Some(kind))?
         .into_iter()
         .map(|r| {
             let values: Vec<String> = kind.fields.iter().map(|f| shown(v.lang, devices, f, r.get(f.key))).collect();
@@ -291,7 +291,11 @@ fn restores(v: &Visit) -> Result<Answer> {
                     "control",
                     &say!(v, "Mã biện pháp", "Control code"),
                     "",
-                    &say!(v, "Mã trong Sổ rủi ro; có thể để trống.", "The code in the risk register; may be empty."),
+                    &say!(
+                        v,
+                        "Viết đúng mã của biện pháp trong Sổ rủi ro; có thể để trống. Mã không có ở đó thì lần thử vẫn được lưu nhưng không thành bằng chứng.",
+                        "Exactly the code of the control in the risk register; may be empty. With a code that is not there the test is kept but is no proof."
+                    ),
                 ),
                 html!(
                     "<p class=\"hint\">{}</p>",

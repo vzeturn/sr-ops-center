@@ -192,11 +192,19 @@ pub(crate) fn edit(v: &Visit) -> Result<Answer> {
     };
     let (id, g) = old.map_or((None, Guide::default()), |(id, g)| (Some(id), g));
     let any = say!(v, "(không chọn)", "(none)");
-    let names = devices(v)?;
-    let kinds: Vec<String> =
+    let mut names = devices(v)?;
+    if let Some(asset) = g.asset.filter(|a| !names.iter().any(|n| n.0 == *a)) {
+        let name: Option<String> = v.db.query_row("SELECT name FROM base_asset WHERE id=?1", [asset], |r| r.get(0)).optional()?;
+        let name = name.unwrap_or_else(|| "?".into());
+        names.push((asset, say!(v, "{name} (đã bỏ khỏi danh sách)", "{name} (removed)")));
+    }
+    let mut kinds: Vec<String> =
         v.db.prepare_cached("SELECT DISTINCT kind FROM base_asset WHERE removed IS NULL AND kind<>'' ORDER BY kind")?
             .query_map([], |r| r.get(0))?
             .collect::<base::rusqlite::Result<_>>()?;
+    if !g.kind.is_empty() && !kinds.contains(&g.kind) {
+        kinds.push(g.kind.clone());
+    }
     let number = |n: Option<i64>| n.map(|n| n.to_string()).unwrap_or_default();
     let body = html!(
         "{}{}{}{}{}{}{}",

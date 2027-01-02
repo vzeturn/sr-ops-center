@@ -119,6 +119,40 @@ fn a_server_tells_by_redfish_how_its_parts_are() {
 }
 
 #[test]
+fn a_page_of_parts_that_cannot_be_read_hides_neither_the_server_nor_an_open_fault() {
+    let work = Runtime::new().unwrap();
+    let (it, _) = Device::start(&work, 0, server("Critical", "On", false));
+    let mut db = read("redfish", &it);
+    round(&mut db, NOW + 5 * MINUTE, true).unwrap();
+    let faults = "SELECT count(*) FROM connect_worry WHERE fault IS NOT NULL";
+    assert_eq!(one::<i64>(&db, faults), 1);
+
+    // The account may not read the disks, and the page of the power supplies fails.
+    let whole = server("OK", "On", false);
+    it.now_says(move |path| match path {
+        p if p.contains("/Storage") => (403, json!({})),
+        p if p.ends_with("/Power") => (500, json!({})),
+        p => whole(p),
+    });
+    for n in 2..=4 {
+        round(&mut db, NOW + n * 5 * MINUTE, true).unwrap();
+    }
+    assert_eq!((why(&db), one::<i64>(&db, faults)), (None, 1), "it is still read, and the disk is still broken");
+    let seen = page(&db, NOW + 20 * MINUTE, "thing", Some(one(&db, "SELECT id FROM connect_thing")));
+    for part in ["Disk bay 2 has a fault", "PSU 1", "RAID5", "Fan 1", "did not get all of: Disk, Power supply, Volume"] {
+        assert!(seen.contains(part), "{part}: {seen}");
+    }
+    assert_eq!(seen.matches("Fan 1").count(), 1, "no part twice");
+
+    it.now_says(server("OK", "On", false));
+    for n in 5..=6 {
+        round(&mut db, NOW + n * 5 * MINUTE, true).unwrap();
+    }
+    assert_eq!(one::<i64>(&db, faults), 0);
+    assert!(!page(&db, NOW + 30 * MINUTE, "thing", Some(one(&db, "SELECT id FROM connect_thing"))).contains("did not get all"));
+}
+
+#[test]
 fn the_disks_of_an_older_ilo_are_found_and_a_server_that_is_off_is_told() {
     let work = Runtime::new().unwrap();
     let (it, _) = Device::start(&work, 0, server("Warning", "Off", true));

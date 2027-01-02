@@ -369,6 +369,12 @@ fn one(v: &Visit, id: i64) -> Result<Answer> {
     }
     let mut facts = Vec::new();
     let answered = w.answered_by.as_ref().map(|by| format!("{by}, {}", w.answered_at.map(|t| moment(v, t)).unwrap_or_default()));
+    // The approval was given to another text.
+    let later: bool =
+        v.db.prepare_cached("SELECT EXISTS(SELECT 1 FROM base_audit WHERE ref=?1 AND action='work.plan' AND at>?2)")?
+            .query_row(rusqlite::params![format!("work:{id}"), w.answered_at], |r| r.get(0))?;
+    let answered = answered
+        .map(|a| if later && w.ok == APPROVED { a + &say!(v, " (nội dung được sửa sau khi duyệt)", " (the text was changed after that)") } else { a });
     let changed = if w.changed_by != w.by { w.changed_by.clone() } else { String::new() };
     for (name, value) in [
         (say!(v, "Vì sao", "Why"), w.why.clone()),

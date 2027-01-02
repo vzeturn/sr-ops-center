@@ -38,6 +38,21 @@ fn the_turn_passes_on_at_the_hour_of_change_and_an_exception_replaces_one() {
 }
 
 #[test]
+fn two_who_change_with_each_other_both_have_duty_and_who_stands_in_can_be_replaced() {
+    let at = t("2027-01-05T12:00");
+    let swap = |person, instead| Swap { id: 1, from: at, until: at + MINUTE, person, instead, note: String::new() };
+    for (swaps, on) in [
+        (vec![swap(2, 1), swap(1, 2)], vec![2, 1]),
+        (vec![swap(2, 1)], vec![2]),
+        (vec![swap(3, 1), swap(4, 3)], vec![4, 2]),
+        (vec![swap(2, 1), swap(3, 2)], vec![3]),
+    ] {
+        let roster = Roster { rotas: vec![(1, rota(&[1])), (2, rota(&[2]))], swaps };
+        assert_eq!(who(&roster, at), on);
+    }
+}
+
+#[test]
 fn a_gap_and_an_empty_or_broken_rotation_leave_nobody() {
     let office = Rota { days: days("2-6").unwrap(), begin: 8 * 60, finish: 18 * 60, ..rota(&[1]) };
     let roster = Roster { rotas: vec![(1, office)], swaps: vec![] };
@@ -123,6 +138,35 @@ fn with_nobody_on_duty_or_no_way_to_the_one_on_duty_the_whole_roster_is_told() {
     assert!(State::load(&db, NOW).unwrap().trouble().is_some());
     fault(&db);
     assert_eq!(said(&mut db, 1), ["binh began", "desk began"]);
+}
+
+#[test]
+fn a_fault_that_the_way_of_the_one_on_duty_does_not_tell_goes_to_the_roster() {
+    let (an, both) = (["an began", "desk began"], ["binh began", "desk began"]);
+    for (least, major, everything, heard) in [
+        (EVERY, false, false, an),
+        (ONLY_MAJOR, false, false, both),
+        (ONLY_MAJOR, true, false, an),
+        (ONLY_MAJOR, false, true, an),
+        (ONLY_ALL, false, false, both),
+        (ONLY_ALL, true, false, both),
+        (ONLY_ALL, false, true, an),
+        (NEVER, false, false, both),
+        (NEVER, true, false, both),
+        (NEVER, false, true, both),
+    ] {
+        let (mut db, ..) = two_and_a_desk(0);
+        db.execute("UPDATE alert_way SET only_major=?1 WHERE name='an'", [least]).unwrap();
+        let data = base::json!({"began": NOW, "place": "Floor 2", "major": major, "everything": everything, "devices": 1, "assets": []});
+        db::event(&db, NOW, "fault.began", "a", &data).unwrap();
+        assert_eq!(said(&mut db, 1), heard, "{least} {major} {everything}");
+        let state = State::load(&db, NOW).unwrap();
+        assert_eq!(
+            (state.partly().is_some(), state.trouble().is_some()),
+            (matches!(least, ONLY_MAJOR | ONLY_ALL), least == NEVER),
+            "the page says it: {least}"
+        );
+    }
 }
 
 #[test]

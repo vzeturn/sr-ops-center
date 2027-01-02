@@ -11,7 +11,7 @@ const MOST: usize = 4000;
 /// How the lines of the register begin. Only such lines are ever dropped to make room, never what a person wrote.
 const OWN: &str = "Thử khôi phục ";
 
-/// A result other than success is kept as evidence and does not move the day. A code that no control has is passed over.
+/// A result other than success is kept as evidence and does not move the day. A code that no control has is only told in the log.
 pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<()> {
     job::events(db, "risk.proof", |tx, e| {
         if e.kind != "control.proof" {
@@ -24,7 +24,9 @@ pub(crate) fn tick(db: &mut Connection, now: i64) -> Result<()> {
                 Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?))
             })
             .optional()?;
-        let Some((id, risk, tested, evidence)) = found else { return Ok(()) };
+        let Some((id, risk, tested, evidence)) = found else {
+            return db::audit(tx, now, "service", "risk.control-unknown", "risk", &format!("{code} {day}"));
+        };
         let worked = said("result") == "worked" && day.len() == 10 && text::days_until(0, &day).is_some();
         let tested_new = if worked && day > tested { day.clone() } else { tested.clone() };
         let evidence_new = with(&evidence, &words).unwrap_or_else(|| evidence.clone());
@@ -108,6 +110,8 @@ mod tests {
         let before = control(&db);
         told(&mut db, "C-9", "2026-12-30", "worked", "Thử khôi phục khác");
         assert_eq!((control(&db), changes(&db)), (before, 2));
+        let log: String = db.query_row("SELECT detail FROM base_audit WHERE action='risk.control-unknown'", [], |r| r.get(0)).unwrap();
+        assert_eq!(log, "C-9 2026-12-30", "but the log says it");
     }
 
     #[test]

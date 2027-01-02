@@ -43,7 +43,7 @@ pub(crate) fn todo(v: &Visit) -> Result<Vec<Todo>> {
 /// Every row that hangs on the device.
 pub(crate) fn about(v: &Visit, asset: i64) -> Result<Vec<Line>> {
     let devices = Devices::load(v.db)?;
-    let rows = store::rows(v.db, None)?.into_iter().filter(|r| r.devices(&devices).contains(&asset));
+    let rows = store::seen(v, None)?.into_iter().filter(|r| r.devices(&devices).contains(&asset));
     Ok(rows
         .map(|r| {
             let filled = r.kind.fields.iter().filter(|f| !r.get(f.key).is_empty() && !matches!(f.kind, Type::Device)).take(4);
@@ -57,7 +57,7 @@ pub(crate) fn about(v: &Visit, asset: i64) -> Result<Vec<Line>> {
 pub(crate) fn search(v: &Visit, words: &str) -> Result<Vec<Hit>> {
     let devices = Devices::load(v.db)?;
     let mut out = Vec::new();
-    for r in store::rows(v.db, None)? {
+    for r in store::seen(v, None)? {
         let values: Vec<String> = r.kind.fields.iter().filter(|f| !r.get(f.key).is_empty()).map(|f| shown(v.lang, &devices, f, r.get(f.key))).collect();
         let all = fold(&format!("{} {}", r.code, values.join(" ")));
         if words.split(' ').all(|w| all.contains(w)) {

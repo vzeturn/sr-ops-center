@@ -4,7 +4,10 @@
 use super::{By, Field, Kind, Known, Seen, State, Thing, Tried, snmp::note, text};
 use crate::reach::{Line, STRANGE, Trouble, other};
 use base::{Value, json};
-use std::time::{Duration, Instant};
+use std::{
+    collections::BTreeSet,
+    time::{Duration, Instant},
+};
 
 pub const KIND: Kind = Kind {
     id: "redfish",
@@ -31,10 +34,12 @@ const MANY: usize = 64;
 /// After this time no more is asked: what was known of the parts stays.
 const DETAILS: Duration = Duration::from_secs(25);
 
+const CLOSED: &str = "the account may not read this";
+
 fn bad(status: u16, _: &Value) -> Trouble {
     match status {
         401 => Trouble::Denied("the account or its password is refused"),
-        403 => Trouble::Denied("the account may not read this"),
+        403 => Trouble::Denied(CLOSED),
         429 => Trouble::Slower,
         n => other(format!("it answers {n}")),
     }
@@ -59,8 +64,20 @@ async fn there(line: &mut Line, v: &Value, all: &str) -> Result<Value, Trouble> 
     }
 }
 
+/// The same for a page that tells of some parts only: one that fails, or that this account may not read, hides these parts and not
+/// the server. A refused account still stops everything.
+async fn part(line: &mut Line, v: &Value, all: &str, of: &[&'static str], unread: &mut BTreeSet<&'static str>) -> Result<Value, Trouble> {
+    match there(line, v, all).await {
+        Err(Trouble::Denied(CLOSED) | Trouble::Other(_)) => {
+            unread.extend(of);
+            Ok(Value::Null)
+        }
+        other => other,
+    }
+}
+
 /// Each of a list: as it stands there if the device sent it whole, else asked for.
-async fn each(line: &mut Line, list: &Value, until: Instant) -> Result<Option<Vec<Value>>, Trouble> {
+async fn each(line: &mut Line, list: &Value, until: Instant, of: &[&'static str], unread: &mut BTreeSet<&'static str>) -> Result<Option<Vec<Value>>, Trouble> {
     let mut out = Vec::new();
     for v in list.as_array().map(Vec::as_slice).unwrap_or_default().iter().take(MANY) {
         if v.as_object().is_some_and(|o| o.len() > 1) {
@@ -70,7 +87,7 @@ async fn each(line: &mut Line, list: &Value, until: Instant) -> Result<Option<Ve
         if Instant::now() > until {
             return Ok(None);
         }
-        out.push(there(line, v, "").await?);
+        out.push(part(line, v, "", of, unread).await?);
     }
     Ok(Some(out))
 }
@@ -80,9 +97,20 @@ struct Parts {
     parts: Vec<Value>,
     notes: Vec<Value>,
     warm: Option<i64>,
+    /// The kinds of parts that could not be read, or not all of them.
+    unread: BTreeSet<&'static str>,
 }
 
 impl Parts {
+    /// Of what could not be read this time the last state stays, so that no fault seems to be gone.
+    fn keep(&mut self, old: &Value) {
+        let seen: Vec<(Value, Value)> = self.parts.iter().map(|p| (p["what"].clone(), p["name"].clone())).collect();
+        for (list, of, into) in [("parts", "what", &mut self.parts), ("notes", "part", &mut self.notes)] {
+            let hidden = |v: &&Value| v[of].as_str().is_some_and(|k| self.unread.contains(k)) && !seen.contains(&(v[of].clone(), v["name"].clone()));
+            into.extend(old[list].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter(hidden).cloned());
+        }
+    }
+
     /// One part with the state that the server itself gives it. An empty slot is none.
     fn add(&mut self, what: &str, name: &str, v: &Value, more: &str) {
         let state = v["Status"]["State"].as_str().unwrap_or("Enabled");
@@ -151,34 +179,36 @@ impl Parts {
 
 /// Disks and volumes, by the standard, and by the older way of HPE if the standard one brings none. False: there was no time.
 async fn disks(line: &mut Line, system: &Value, all: &str, until: Instant, out: &mut Parts) -> Result<bool, Trouble> {
-    let stores = there(line, &system["Storage"], all).await?;
-    let Some(stores) = each(line, &stores["Members"], until).await? else { return Ok(false) };
+    const BOTH: &[&str] = &["disk", "raid"];
+    let stores = part(line, &system["Storage"], all, BOTH, &mut out.unread).await?;
+    let Some(stores) = each(line, &stores["Members"], until, BOTH, &mut out.unread).await? else { return Ok(false) };
     let mut any = false;
     for store in &stores {
-        let Some(drives) = each(line, &store["Drives"], until).await? else { return Ok(false) };
+        let Some(drives) = each(line, &store["Drives"], until, &["disk"], &mut out.unread).await? else { return Ok(false) };
         any |= !drives.is_empty();
         drives.iter().for_each(|d| out.disk(d));
-        let volumes = there(line, &store["Volumes"], all).await?;
-        let Some(volumes) = each(line, &volumes["Members"], until).await? else { return Ok(false) };
+        let volumes = part(line, &store["Volumes"], all, &["raid"], &mut out.unread).await?;
+        let Some(volumes) = each(line, &volumes["Members"], until, &["raid"], &mut out.unread).await? else { return Ok(false) };
         volumes.iter().for_each(|d| out.volume(d));
     }
     let links = ["Hpe", "Hp"].into_iter().map(|m| &system["Oem"][m]["Links"]["SmartStorage"]).find(|v| place(v).is_some());
     let Some(smart) = links.filter(|_| !any) else { return Ok(true) };
-    let smart = there(line, smart, "").await?;
-    let list = there(line, &smart["Links"]["ArrayControllers"], "").await?;
-    let Some(list) = each(line, &list["Members"], until).await? else { return Ok(false) };
+    let smart = part(line, smart, "", BOTH, &mut out.unread).await?;
+    let list = part(line, &smart["Links"]["ArrayControllers"], "", BOTH, &mut out.unread).await?;
+    let Some(list) = each(line, &list["Members"], until, BOTH, &mut out.unread).await? else { return Ok(false) };
     for one in &list {
-        for (of, disk) in [("PhysicalDrives", true), ("LogicalDrives", false)] {
-            let found = there(line, &one["Links"][of], "").await?;
-            let Some(found) = each(line, &found["Members"], until).await? else { return Ok(false) };
-            found.iter().for_each(|d| if disk { out.disk(d) } else { out.volume(d) });
+        for (at, of) in [("PhysicalDrives", "disk"), ("LogicalDrives", "raid")] {
+            let found = part(line, &one["Links"][at], "", &[of], &mut out.unread).await?;
+            let Some(found) = each(line, &found["Members"], until, &[of], &mut out.unread).await? else { return Ok(false) };
+            found.iter().for_each(|d| if of == "disk" { out.disk(d) } else { out.volume(d) });
         }
     }
     Ok(true)
 }
 
 /// The details of one server; nothing if the time was over before all was read, so that no fault seems to be gone.
-async fn details(line: &mut Line, system: &Value, all: &str, until: Instant) -> Result<Option<Value>, Trouble> {
+/// `old`: what was read before.
+async fn details(line: &mut Line, system: &Value, all: &str, until: Instant, old: &Value) -> Result<Option<Value>, Trouble> {
     let mut out = Parts::default();
     for (what, of) in [("Processor", "ProcessorSummary"), ("Memory", "MemorySummary")] {
         let (one, n) = (&system[of], &system[of]);
@@ -188,10 +218,11 @@ async fn details(line: &mut Line, system: &Value, all: &str, until: Instant) -> 
         };
         out.add("", what, one, &more.unwrap_or_default());
     }
-    let Some(boxes) = each(line, &system["Links"]["Chassis"], until).await? else { return Ok(None) };
+    let Some(boxes) = each(line, &system["Links"]["Chassis"], until, &["fan", "warm", "power"], &mut out.unread).await? else { return Ok(None) };
     for one in &boxes {
-        let (thermal, power) = (there(line, &one["Thermal"], "").await?, there(line, &one["Power"], "").await?);
+        let thermal = part(line, &one["Thermal"], "", &["fan", "warm"], &mut out.unread).await?;
         out.cooling(&thermal);
+        let power = part(line, &one["Power"], "", &["power"], &mut out.unread).await?;
         out.power(&power);
         if Instant::now() > until {
             return Ok(None);
@@ -200,6 +231,7 @@ async fn details(line: &mut Line, system: &Value, all: &str, until: Instant) -> 
     if !disks(line, system, all, until, &mut out).await? {
         return Ok(None);
     }
+    out.keep(old);
     // The server says that something is wrong, and none of the parts above is it.
     if out.notes.is_empty() {
         let whole = json!({"Status": {"Health": system["Status"]["HealthRollup"].as_str().or(system["Status"]["Health"].as_str())}});
@@ -209,7 +241,7 @@ async fn details(line: &mut Line, system: &Value, all: &str, until: Instant) -> 
     }
     let serial = [text(&system["SerialNumber"]), text(&system["SKU"])].into_iter().find(|t| !t.is_empty());
     Ok(Some(
-        json!({"maker": text(&system["Manufacturer"]), "serial": serial, "warm": out.warm, "parts": out.parts, "notes": out.notes, "ports": [], "radios": []}),
+        json!({"maker": text(&system["Manufacturer"]), "serial": serial, "warm": out.warm, "parts": out.parts, "notes": out.notes, "unread": out.unread, "ports": [], "radios": []}),
     ))
 }
 
@@ -230,9 +262,10 @@ pub async fn read(line: &mut Line, known: &Known) -> Result<Seen, Trouble> {
     // The ones whose parts are not known go first, if the time is not enough for all of a chassis.
     systems.sort_by_key(|(key, _)| known.fresh.contains(key));
     let only = systems.len() == 1;
+    let old = |key: &str| known.earlier.get(key).and_then(|t| base::serde_json::from_str(t).ok()).unwrap_or_default();
     let mut things = Vec::new();
     for (key, v) in systems {
-        let detail = if Instant::now() < until { details(line, &v, all, until).await? } else { None };
+        let detail = if Instant::now() < until { details(line, &v, all, until, &old(&key)).await? } else { None };
         let state = match v["PowerState"].as_str() {
             Some("On") => State::On,
             Some("Off") => State::Off,
