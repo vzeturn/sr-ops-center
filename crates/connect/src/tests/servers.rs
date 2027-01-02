@@ -277,9 +277,11 @@ fn an_esxi_host_is_read_with_its_machines_and_stores() {
     }
     assert!(!host.contains("CPU voltage"), "what is well and says nothing is left out");
     let all = page(&db, NOW, "gear", None);
-    for part in ["vm-mail", "vm-old", "192.0.2.50", "Virtual machine"] {
+    for part in ["vm-mail", "vm-old", "Virtual machine"] {
         assert!(all.contains(part), "{part}: {all}");
     }
+    let machine = page(&db, NOW, "thing", Some(one(&db, "SELECT id FROM connect_thing WHERE name='vm-mail'")));
+    assert!(machine.contains("192.0.2.50") && machine.contains("esx-sample.example"), "{machine}");
     assert_eq!(one::<String>(&db, "SELECT place FROM connect_thing WHERE name='vm-mail'"), "esx-sample.example");
     assert_eq!(
         (one::<f64>(&db, "SELECT cpu FROM connect_thing WHERE name='vm-mail'"), one::<f64>(&db, "SELECT memory FROM connect_thing WHERE name='vm-mail'")),

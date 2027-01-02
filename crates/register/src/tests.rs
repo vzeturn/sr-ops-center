@@ -261,6 +261,9 @@ fn a_backup_is_due_until_a_restore_test_has_worked() {
     add(&db, "backup", "BK-01", &[("Tên", "Sao lưu"), ("Lần thử khôi phục", &day(-1))]);
     let backup = id(&db, "BK-01");
     tick(&mut db, T);
+    assert_eq!(count(&db, OPEN), 0);
+    db.execute("UPDATE register_row SET created=created-180*86400000", []).unwrap();
+    tick(&mut db, T);
     assert_eq!(count(&db, OPEN), 1);
     prove(&db, &test_of(backup, "failed", 0, "")).unwrap();
     prove(&db, &test_of(backup, "partly", 0, "")).unwrap();

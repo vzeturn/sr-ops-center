@@ -78,13 +78,10 @@ pub(crate) fn all(db: &Connection, now: i64) -> Result<Vec<Due>> {
                 let life: Option<u32> = row.get("life").parse().ok();
                 ("battery", parse(row.get("battery")).zip(life).and_then(|(d, years)| d.checked_add_months(Months::new(12 * years))))
             }
-            // Without a test that worked it is due from the day the backup was written down.
+            // Without a test that worked the days count from when the backup was written down.
             "backup" => (
                 "restore",
-                match tested.get(&row.id) {
-                    Some(day) => parse(day).and_then(|d| d.checked_add_days(Days::new(restore_days))),
-                    None => parse(&text::day(row.created)),
-                },
+                tested.get(&row.id).map_or_else(|| parse(&text::day(row.created)), |day| parse(day)).and_then(|d| d.checked_add_days(Days::new(restore_days))),
             ),
             _ => continue,
         };
