@@ -11,7 +11,8 @@ use base::{
 };
 
 pub const KEEP: i64 = 30 * DAY;
-pub const MOST_ROWS: i64 = 2_000_000;
+/// With the longest text in each this is about 2 GB.
+pub const MOST_ROWS: i64 = 1_000_000;
 /// So many old rows go at once, so that the file is not locked for long.
 const AT_ONCE: i64 = 5000;
 /// So many matches are kept for the thresholds, whatever floods in.

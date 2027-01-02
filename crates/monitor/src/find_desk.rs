@@ -63,6 +63,7 @@ fn state(v: &Visit, l: &Look) -> String {
         (_, "noping") => {
             say!(v, "Xong, nhưng máy chủ không gửi được ping: chỉ thử các cổng", "Done, but this server could not ping: only the ports were tried")
         }
+        (_, "off") => say!(v, "Dừng ở {how_far}: việc hỏi cả dải đang tắt", "Ended at {how_far}: asking whole ranges is switched off"),
         (_, "range") => say!(v, "Không chạy: dải địa chỉ không hợp lệ", "Not run: the range is not valid"),
         _ => say!(v, "Xong: {how_far}", "Done: {how_far}"),
     }

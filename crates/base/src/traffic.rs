@@ -102,7 +102,7 @@ pub fn page(v: &Visit) -> Result<Answer> {
 }
 
 pub fn file(v: &Visit) -> Result<Answer> {
-    let (all, _) = all(v)?;
+    let (all, failed) = all(v)?;
     let own = own(&all);
     let heads =
         v.lang.pick(("Chiều|Máy chủ này|Đầu kia|Giao thức, cổng|Bao lâu một lần|Để làm gì", "Way|This server|Other side|Protocol, port|How often|What for"));
@@ -110,6 +110,10 @@ pub fn file(v: &Visit) -> Result<Answer> {
     out += &text::csv_line(&heads.split('|').collect::<Vec<_>>());
     for t in &all {
         out += &text::csv_line(&[v.lang.pick(if t.comes { ("vào", "in") } else { ("ra", "out") }), &own, &t.to, &t.how, &t.every, &t.why]);
+    }
+    if !failed.is_empty() {
+        let which = failed.join(", ");
+        out += &text::csv_line(&[&say!(v, "Thiếu phần của: {which}", "Missing here: {which}")]);
     }
     Ok(Answer::File { name: "sr-ops-ket-noi.csv".into(), kind: "text/csv; charset=utf-8", bytes: out.into_bytes() })
 }

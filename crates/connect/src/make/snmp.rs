@@ -98,6 +98,13 @@ pub fn wide(address: &str) -> bool {
     targets(address).is_some_and(|all| all.iter().any(|t| !t.named))
 }
 
+/// What of them is asked now: an address of a range only while ranges are allowed, and only in a private network. What
+/// answered before stays watched.
+pub fn allowed(all: Vec<Target>, ranges: bool, met: &HashSet<String>, own: bool) -> Vec<Target> {
+    let private = |t: &Target| own || t.host.parse::<Ipv4Addr>().is_ok_and(|ip| ip.is_private());
+    all.into_iter().filter(|t| t.named || met.contains(&t.key) || ranges && private(t)).collect()
+}
+
 /// "192.168.2.31, 192.168.2.40-60, printer-lobby, 10.0.0.0/24:1161" one by one.
 pub fn targets(address: &str) -> Option<Vec<Target>> {
     let mut all: Vec<Target> = Vec::new();
@@ -151,7 +158,10 @@ enum Heard {
 }
 
 pub async fn read(kind: &str, address: &str, config: &Config, known: &Known, own: bool) -> Result<Seen, Trouble> {
-    let all = targets(address).ok_or_else(|| other(crate::reach::NO_NAME))?;
+    let all = allowed(targets(address).ok_or_else(|| other(crate::reach::NO_NAME))?, known.ranges, &known.met, own);
+    if all.is_empty() {
+        return Err(other(crate::reach::NO_RANGE));
+    }
     let (access, room) = (Arc::new(access(kind, config)), Arc::new(Semaphore::new(BESIDE)));
     let (mut seen, mut asked) = (Seen::default(), JoinSet::new());
     for t in all {

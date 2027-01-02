@@ -37,7 +37,8 @@ const SETTINGS: &[Setting] = &[
 pub const DESK: Part = Part {
     group: ("Vận hành", "Operations"),
     views: &[
-        View { path: "", menu: Some(("Tin nhắn thiết bị", "Device messages")), need: Role::Reader, build: messages },
+        // What devices say may name people.
+        View { path: "", menu: Some(("Tin nhắn thiết bị", "Device messages")), need: Role::Operator, build: messages },
         View { path: "rules", menu: Some(("Luật phát hiện", "Detection rules")), need: Role::Admin, build: rules },
     ],
     acts: &[Act { path: "rule", need: Role::Admin, run: save_rule }],

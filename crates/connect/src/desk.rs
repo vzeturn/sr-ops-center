@@ -100,6 +100,7 @@ fn reason(v: &Visit, why: &str) -> String {
         (CERTIFICATE, "chứng chỉ đang chờ một người xác nhận"),
         (reach::NO_ANSWER, "không có trả lời"),
         (reach::NO_NAME, "không tìm thấy tên này"),
+        (reach::NO_RANGE, "việc hỏi cả dải đang tắt"),
         (reach::NEAR, "địa chỉ này là của chính máy chủ hoặc không phải của thiết bị"),
         (reach::NO_TLS, "không tạo được kết nối bảo mật"),
         (reach::UNTRUSTED, "chứng chỉ của dịch vụ cloud không hợp lệ trên máy chủ này"),
@@ -219,7 +220,7 @@ fn todo(v: &Visit) -> Result<Vec<Todo>> {
 }
 
 fn talks(v: &Visit) -> Result<Vec<Talk>> {
-    let minutes = EVERY / MINUTE;
+    let (minutes, ranges) = (EVERY / MINUTE, base::net::ranges_on(v.db)?);
     let mut out = Vec::new();
     for w in all(v)?.into_iter().filter(|w| w.active) {
         let named = kind(&w.kind).map_or("", |k| k.name);
@@ -233,7 +234,12 @@ fn talks(v: &Visit) -> Result<Vec<Talk>> {
             });
         };
         if by(&w.kind) == By::Snmp {
-            for (host, port) in snmp::targets(&w.address).unwrap_or_default().iter().map(snmp::Target::place) {
+            let met =
+                v.db.prepare_cached("SELECT key FROM connect_thing WHERE link=?1 AND (detailed IS NOT NULL OR state IN ('on','off'))")?
+                    .query_map([w.id], |r| r.get(0))?
+                    .collect::<std::result::Result<_, _>>()?;
+            let all = snmp::allowed(snmp::targets(&w.address).unwrap_or_default(), ranges, &met, false);
+            for (host, port) in all.iter().map(snmp::Target::place) {
                 add(host.into(), format!("SNMP, UDP {port}"));
             }
         } else {

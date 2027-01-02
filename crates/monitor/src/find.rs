@@ -263,7 +263,8 @@ async fn look(db: &mut Connection, id: i64, hosts: Vec<Ipv4Addr>, ports: &[u16],
                 fresh.extend(answer.ok().flatten());
             }
             _ = tick.tick() => {
-                if !block_in_place(|| write(db, id, done, &mut fresh, None))? {
+                let over = (!block_in_place(|| net::ranges_on(db))?).then_some("off");
+                if !block_in_place(|| write(db, id, done, &mut fresh, over))? || over.is_some() {
                     return Ok(());
                 }
             }
@@ -305,6 +306,10 @@ pub async fn run(path: PathBuf, mut stop: watch::Receiver<bool>) -> Result<()> {
                 continue;
             }
             match range(&text) {
+                // It may have been switched off since somebody asked, or never on before an update.
+                Ok(_) if !block_in_place(|| net::ranges_on(&db))? => {
+                    block_in_place(|| write(&mut db, id, 0, &mut Vec::new(), Some("off")))?;
+                }
                 Ok(hosts) => look(&mut db, id, hosts, &PORTS, &mut stop).await?,
                 Err(_) => {
                     block_in_place(|| write(&mut db, id, 0, &mut Vec::new(), Some("range")))?;
@@ -389,6 +394,42 @@ mod tests {
         close_cut(&db, now()).unwrap();
         let fault: String = db.query_row("SELECT fault FROM monitor_find WHERE id=?1", [cut], |r| r.get(0)).unwrap();
         assert_eq!(fault, "cut");
+        drop(db);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_range_is_asked_after_it_was_switched_off() {
+        let path = std::env::temp_dir().join(format!("sr-ops-find-off-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut db = db::open(&path).unwrap();
+        db::migrate(&mut db, &[crate::MODULE]).unwrap();
+        let how = |db: &Connection, id: i64| -> (i64, Option<String>) {
+            db.query_row("SELECT done,fault FROM monitor_find WHERE id=?1 AND ended IS NOT NULL", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((-1, None))
+        };
+        // One that runs ends within a second.
+        db::set(&db, net::RANGES, "on").unwrap();
+        let id = ask(&db, now(), "admin", "127.0.0.0/22").unwrap();
+        claim(&db, now()).unwrap();
+        db::set(&db, net::RANGES, "off").unwrap();
+        let (halt, mut stop) = watch::channel(false);
+        look(&mut db, id, range("127.0.0.0/22").unwrap(), &[1], &mut stop).await.unwrap();
+        let (done, fault) = how(&db, id);
+        assert!(done < 1022 && fault.as_deref() == Some("off"), "{done} {fault:?}");
+        // One that waits is not begun.
+        db::set(&db, net::RANGES, "on").unwrap();
+        let id = ask(&db, now(), "admin", "127.0.0.1-3").unwrap();
+        db::set(&db, net::RANGES, "off").unwrap();
+        let service = tokio::spawn(run(path.clone(), stop));
+        for _ in 0..50 {
+            if how(&db, id).0 >= 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        assert_eq!(how(&db, id), (0, Some("off".into())));
+        halt.send(true).unwrap();
+        service.await.unwrap().unwrap();
         drop(db);
         let _ = std::fs::remove_file(&path);
     }

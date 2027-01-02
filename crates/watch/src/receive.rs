@@ -30,6 +30,8 @@ pub(crate) const PER_SENDER: u32 = 50;
 pub(crate) const IN_TOTAL: u32 = 500;
 /// So many wait to be written.
 const QUEUE: usize = 5000;
+/// So often in a row writing may fail, half a second each.
+const TRIES: u32 = 60;
 const CONNECTIONS: usize = 64;
 const PER_ADDRESS: usize = 4;
 /// A connection that says nothing for this long is closed.
@@ -89,27 +91,42 @@ fn hosts(db: &Connection) -> Result<Vec<(String, i64)>> {
     Ok(block_in_place(|| Park::load(db))?.assets.iter().map(|a| (park::host(&a.address), a.id)).collect())
 }
 
-/// The addresses of the listed devices. A device that is listed by a name is known by what the name stands for now.
-async fn allowed(listed: Vec<(String, i64)>) -> HashMap<IpAddr, i64> {
+/// The addresses of the listed devices. A device that is listed by a name is known by what the name stood for last.
+fn allowed(listed: &[(String, i64)], names: &HashMap<String, Vec<IpAddr>>) -> HashMap<IpAddr, i64> {
     let mut all = HashMap::new();
-    let mut names = Vec::new();
     for (host, id) in listed {
-        match host.parse::<IpAddr>() {
-            Ok(ip) => {
-                all.entry(ip.to_canonical()).or_insert(id);
-            }
-            Err(_) if !host.is_empty() => names.push((host, id)),
-            Err(_) => {}
+        if let Ok(ip) = host.parse::<IpAddr>() {
+            all.entry(ip.to_canonical()).or_insert(*id);
         }
     }
-    for (host, id) in names {
-        if let Ok(Ok(found)) = timeout(Duration::from_secs(1), tokio::net::lookup_host((host.as_str(), 0))).await {
-            for a in found {
-                all.entry(a.ip().to_canonical()).or_insert(id);
-            }
+    for (host, id) in listed {
+        for ip in names.get(host).into_iter().flatten() {
+            all.entry(*ip).or_insert(*id);
         }
     }
     all
+}
+
+/// Asks what the names stand for, beside the writing. A name that is not answered for now keeps its last address.
+async fn look_up(gate: Shared, mut list: watch::Receiver<Vec<(String, i64)>>) {
+    let mut names: HashMap<String, Vec<IpAddr>> = HashMap::new();
+    loop {
+        let listed = list.borrow_and_update().clone();
+        locked(&gate).allowed = allowed(&listed, &names);
+        names.retain(|host, _| listed.iter().any(|l| l.0 == *host));
+        for (host, _) in listed.iter().filter(|l| !l.0.is_empty() && l.0.parse::<IpAddr>().is_err()) {
+            if let Ok(Ok(found)) = timeout(Duration::from_secs(1), tokio::net::lookup_host((host.as_str(), 0))).await {
+                let found: Vec<IpAddr> = found.map(|a| a.ip().to_canonical()).collect();
+                if !found.is_empty() {
+                    names.insert(host.clone(), found);
+                }
+            }
+        }
+        locked(&gate).allowed = allowed(&listed, &names);
+        if list.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 fn hand_on(gate: &Shared, queue: &mpsc::Sender<Heard>, ip: IpAddr, bytes: &[u8]) {
@@ -148,6 +165,9 @@ async fn connection(mut stream: TcpStream, ip: IpAddr, gate: Shared, queue: mpsc
             hand_on(&gate, &queue, ip, &message);
         }
     }
+    if let Some(last) = framer.rest() {
+        hand_on(&gate, &queue, ip, &last);
+    }
     let mut gate = locked(&gate);
     if let Some(n) = gate.open.get_mut(&ip) {
         *n -= 1;
@@ -183,16 +203,16 @@ async fn tcp(listener: TcpListener, gate: Shared, queue: mpsc::Sender<Heard>) {
     }
 }
 
-/// Writes what waits and what was turned away.
-fn flush(db: &mut Connection, gate: &Shared, queue: &mut mpsc::Receiver<Heard>) -> Result<()> {
-    let mut batch = Vec::new();
+/// Writes what waits and what was turned away. What could not be written stays in the batch.
+fn flush(db: &mut Connection, gate: &Shared, queue: &mut mpsc::Receiver<Heard>, batch: &mut Vec<Heard>) -> Result<()> {
     while batch.len() < 1000
         && let Ok(h) = queue.try_recv()
     {
         batch.push(h);
     }
     if !batch.is_empty() {
-        store::write(db, &batch)?;
+        store::write(db, batch)?;
+        batch.clear();
     }
     let (strange, dropped) = {
         let mut g = locked(gate);
@@ -218,8 +238,8 @@ pub(crate) fn wanted(db: &Connection) -> Result<Option<u16>> {
 async fn serve(db: &mut Connection, port: u16, stop: &mut watch::Receiver<bool>) -> Result<()> {
     let gate = Shared::default();
     let listed = hosts(db)?;
-    let list = allowed(listed).await;
-    locked(&gate).allowed = list;
+    locked(&gate).allowed = allowed(&listed, &HashMap::new());
+    let (list, lists) = watch::channel(listed);
     let at = (Ipv4Addr::UNSPECIFIED, port);
     let (socket, listener) = (UdpSocket::bind(at).await?, TcpListener::bind(at).await?);
     let (send, mut queue) = mpsc::channel(QUEUE);
@@ -227,27 +247,34 @@ async fn serve(db: &mut Connection, port: u16, stop: &mut watch::Receiver<bool>)
     let mut hearing = JoinSet::new();
     hearing.spawn(udp(socket, gate.clone(), send.clone()));
     hearing.spawn(tcp(listener, gate.clone(), send));
+    hearing.spawn(look_up(gate.clone(), lists));
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut beat = 0u32;
+    let (mut beat, mut failed, mut batch) = (0u32, 0, Vec::new());
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             () = async { let _ = stop.wait_for(|s| *s).await; } => break,
         }
-        block_in_place(|| flush(db, &gate, &mut queue))?;
+        // A busy file is tried again; the queue holds what comes meanwhile, and counts what it has no room for.
+        match block_in_place(|| flush(db, &gate, &mut queue, &mut batch)) {
+            Ok(()) => failed = 0,
+            Err(e) if failed >= TRIES => return Err(e),
+            Err(e) => {
+                eprintln!("watch.syslog: {} messages wait to be written: {e}", batch.len());
+                failed += 1;
+            }
+        }
         beat += 1;
         if beat.is_multiple_of(4) && block_in_place(|| wanted(db))? != Some(port) {
             break;
         }
         if beat.is_multiple_of(60) {
-            let listed = hosts(db)?;
-            let list = allowed(listed).await;
-            locked(&gate).allowed = list;
+            list.send_replace(hosts(db)?);
         }
     }
     drop(hearing);
-    block_in_place(|| flush(db, &gate, &mut queue))
+    block_in_place(|| flush(db, &gate, &mut queue, &mut batch))
 }
 
 pub async fn run(path: PathBuf, mut stop: watch::Receiver<bool>) -> Result<()> {

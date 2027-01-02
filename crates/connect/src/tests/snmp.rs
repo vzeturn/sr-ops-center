@@ -293,6 +293,33 @@ fn a_range_is_taken_only_when_it_is_allowed() {
 }
 
 #[test]
+fn a_range_that_was_saved_is_not_asked_while_ranges_are_off() {
+    let it = Agent::start("sample-word", printer());
+    let (mut db, now) = (for_test(&[MODULE]), 1_800_000_000_000);
+    let asked = || it.asked.lock().unwrap().len();
+    let to = |db: &Connection| visit(db, now, None, &[], MODULE.desk.as_ref().unwrap().talks.unwrap()).unwrap().len();
+    base::db::set(&db, base::net::RANGES, "on").unwrap();
+    save(&db, now, "snmp", &format!("127.0.0.1-1:{}", it.port));
+    base::db::set(&db, base::net::RANGES, "off").unwrap();
+    round(&mut db, now, true).unwrap();
+    assert_eq!((asked(), to(&db)), (0, 0));
+    base::db::set(&db, base::net::RANGES, "on").unwrap();
+    round(&mut db, now + 6 * MINUTE, true).unwrap();
+    let met = asked();
+    assert!(met > 0);
+    // What was found stays watched.
+    base::db::set(&db, base::net::RANGES, "off").unwrap();
+    round(&mut db, now + 12 * MINUTE, true).unwrap();
+    assert!(asked() > met && to(&db) == 1);
+}
+
+#[test]
+fn a_range_outside_private_networks_is_never_asked() {
+    let all = |to| allowed(targets(to).unwrap(), true, &Default::default(), false).len();
+    assert_eq!((all("192.0.2.0/28"), all("10.0.0.0/28"), all("192.0.2.5")), (0, 14, 1));
+}
+
+#[test]
 fn an_answer_without_a_signature_is_no_device_of_version_3() {
     let it = Agent::start("", Says::new());
     it.lies.store(true, Ordering::Relaxed);

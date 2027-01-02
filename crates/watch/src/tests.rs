@@ -55,6 +55,14 @@ fn both_formats_are_read_and_broken_bytes_are_harmless() {
     framer.push(b"\nlast\n", &mut out);
     assert_eq!(out, [b"ab\ncd".to_vec(), b"line".to_vec(), b"last".to_vec()]);
     assert_eq!(framer.long, 2);
+    // A sender that closes without an end of the line has said all; half of a counted message is none.
+    for (said, last) in [(&b"<38>bye"[..], Some(b"<38>bye".to_vec())), (b"9 half", None), (b"12", None), (b"done\n", None)] {
+        framer.push(said, &mut out);
+        assert_eq!(framer.rest(), last);
+    }
+    // What is no text grows when it is read, and is kept no longer for that.
+    let long = parse::read(&[0xffu8; parse::LONGEST]).unwrap().text.len();
+    assert!((2000..=2048).contains(&long), "{long}");
 }
 
 #[test]

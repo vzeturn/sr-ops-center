@@ -114,11 +114,12 @@ fn round(db: &mut Connection, now: i64, own: bool, missed: &Missed) -> Result<()
     if due.is_empty() {
         return wrong.map_or(Ok(()), Err);
     }
+    let ranges = base::net::ranges_on(db)?;
     let mut asked = Vec::new();
     for d in due {
         // Written first: a stop of this program in between does not make it ask again and again.
         db.execute("UPDATE connect_link SET next=?2 WHERE id=?1", [d.id, now + EVERY])?;
-        let mut known = Known::default();
+        let mut known = Known { ranges, ..Known::default() };
         let mut had =
             db.prepare_cached("SELECT key,detailed,state='refused',detailed IS NOT NULL OR state IN ('on','off') FROM connect_thing WHERE link=?1")?;
         let mut had = had.query([d.id])?;

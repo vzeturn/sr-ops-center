@@ -3,6 +3,8 @@
 
 /// A longer message is cut.
 pub const LONGEST: usize = 8 * 1024;
+/// So much of its text is kept, in bytes as they are written down.
+const KEPT: usize = 2048;
 
 #[derive(Debug, PartialEq)]
 pub struct Message {
@@ -33,6 +35,7 @@ pub fn read(bytes: &[u8]) -> Option<Message> {
     }
     let (app, text) = newer(rest).unwrap_or_else(|| older(rest));
     let text = text.trim();
+    let text = &text[..(0..=KEPT.min(text.len())).rev().find(|n| text.is_char_boundary(*n)).unwrap_or(0)];
     (!text.is_empty()).then(|| Message { severity, app: app.chars().take(48).collect(), text: text.to_string() })
 }
 
@@ -118,6 +121,12 @@ impl Framer {
                 self.long += 1;
             }
         }
+    }
+
+    /// A last line without an end, when the sender closes. Half of a counted message is none.
+    pub fn rest(&mut self) -> Option<Vec<u8>> {
+        let line = !self.counted() && !self.held.iter().all(u8::is_ascii_digit);
+        Some(std::mem::take(&mut self.held)).filter(|_| line)
     }
 
     /// The length that the held bytes begin with, and where the message begins.
