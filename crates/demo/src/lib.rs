@@ -265,7 +265,8 @@ mod tests {
             show.step(t + s * SECOND).unwrap();
         }
         let empty = db::for_test(&MODULES);
-        let (who, sent) = (Who { name: "admin".into(), role: Role::Admin, way: Way::Setup }, Fields(vec![]));
+        // The lists of the register are asked for with their kind.
+        let (who, sent) = (Who { name: "admin".into(), role: Role::Admin, way: Way::Setup }, Fields(vec![("kind".into(), "contract".into())]));
         let modules: Vec<&Module> = MODULES.iter().collect();
         let parts = MODULES.iter().filter_map(|m| Some((m.id, m.desk.as_ref()?))).chain([("base", base::web::base_part())]);
         let mut wrong = Vec::new();
